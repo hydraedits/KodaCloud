@@ -1,0 +1,20 @@
+name: UI polish
+description: Improve appearance, interaction, artwork, or usability.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: request
+    attributes:
+      label: What should look or feel different?
+      description: Include the screen name and what you would prefer.
+    validations:
+      required: true
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Current screenshot and reference
+      description: Screenshots or a sketch help. Remove private information first.
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: What should we check on iPhone?

@@ -1,0 +1,26 @@
+name: Bug
+description: Something is broken or behaves unexpectedly.
+labels: [bug]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happens, and what should happen?
+      description: Rough notes are fine. Keep one problem per issue.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps, screenshots, or a sample track
+      description: Include the provider and a public track link if useful. Remove private information.
+  - type: input
+    id: build
+    attributes:
+      label: App build and iOS version
+      placeholder: KodaCloud 0.4.1 (5), iOS 27.3
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: How will we know it is fixed?
+      description: Add a short phone check if you can; the assistant can help refine it.

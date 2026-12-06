@@ -1,10 +1,14 @@
-# Koda — map for Claude
+# KodaCloud — map for Claude
+
+## Shared workflow
+
+Read `AGENTS.md` before making changes. It is the canonical issue, branch, validation, handoff, and shipping workflow for both Codex and Claude. See `docs/WORKFLOW.md` for the owner-facing board and resume prompts, and `docs/UPSTREAM.md` for the exact incorporated iKoda baseline. Keep one issue in Working, preserve progress in GitHub, and leave app-change issues open in Test on iPhone until the owner confirms acceptance. These are KodaCloud's instructions; do not restore the upstream author's identity or machine-specific release process when integrating updates.
 
 ## KodaCloud integration
 
 `KodaCore/Tests/KodaCoreTests/SoundCloudLiveTests.swift` is an opt-in read-only check of public search, a full approved sample stream, and original artwork; CI runs it with `KODACLOUD_LIVE=1`. Lock-screen artwork requests up to 1200 pixels. SoundCloud songs can join local mixed playlists but are never submitted as YouTube playlist IDs.
 
-`KodaCore/SoundCloud/SoundCloud.swift` supplies namespaced `sc:` songs, public search, complete Likes pagination, best supported full AAC/MP3 streaming, original artwork candidates, and strict YouTube fallback matching. `Song.soundCloud` is optional so old libraries and queues decode. HLS bypasses the progressive file cache and uses the existing AVQueuePlayer and Now Playing controls.
+`KodaCore/Sources/KodaCore/SoundCloud/SoundCloud.swift` supplies namespaced `sc:` songs, public search, complete Likes pagination, best supported full AAC/MP3 streaming, original artwork candidates, and strict YouTube fallback matching. `Song.soundCloud` is optional so old libraries and queues decode. HLS bypasses the progressive file cache and uses the existing AVQueuePlayer and Now Playing controls.
 
 `Koda/App/SoundCloudStore.swift` keeps a separate account mirror/outbox in each profile's `soundcloud.json`, with web-session tokens only in the device Keychain. SoundCloud changes are routed away from the YouTube outbox/history. `Screens/SoundCloudSettingsView.swift` has manual website sign-in, public-profile import, sync feedback and a Likes list; Settings and Library expose it directly. Search scopes are All, YouTube Music, SoundCloud and Your Library on iPhone and Mac. Full SoundCloud downloads/radio and CarPlay browsing are not implemented. No API tokens or developer app secrets belong in source, build configuration or logs. Product display name is KodaCloud; bundle IDs stay compatible with installed Koda. Update checks target hydraedits/KodaCloud.
 
@@ -158,64 +162,16 @@ Koda-Info.plist      extra Info.plist keys: URL scheme koda://, background audio
 - **Share into Koda (iPhone):** `KodaShare` shows Koda in the share sheet for a web link or text holding one, and opens `koda://open?url=<link>` through `UIApplication.open` found on the responder chain (an extension has no API to open its app; this is what works from iOS 18). It links nothing from KodaCore: the app decides. `AppModel.open(url)` unwraps it (`YouTubeLink.unwrapped`); with Video Mode on, a link to YouTube itself (`YouTubeLink.isVideoSite`: youtube.com, youtu.be) opens the watch page or channel on the video tabs, otherwise (YouTube Music links, videos off) a song plays and a channel is an artist, as before.
 - **Share Lyrics:** `LyricsShareSheet` scrolls to the line it was opened from; on the Mac it has its own layout (preview left, lines right, Cancel/Copy Image/Share in the foot, `.presentationSizing(.fitted)`).
 - **App icon:** `Koda/AppIcon.icon` (Icon Composer, Liquid Glass layers), used by the app's AppIcon setting; no asset-catalog icon (two named AppIcon would clash). Xcode 26's actool crashes on Xcode 27-only keys (top-level `features`, per-group `specular`), and Xcode 27 can't run on the Intel dev Mac, so strip those keys when re-exporting. `docs/icon.png` (README) is the 256 px render from the built app's AppIcon.icns.
-- **Updates:** `AppModel.updates` (`UpdateCenter`, App/Updates.swift) reads github.com/Ivorisnoob/iKoda's latest release 8 s after launch and then hourly if a day has passed (`koda.updates.automatic`, default on; `.lastCheck`, `.skipped`, `.remindAfter`); a check that's asked for always answers and offers a skipped/postponed version again. `offered` brings it up. Mac (Mac/MacUpdater.swift): `offered` opens the Software Update window (`Window` scene, not in the Window menu, not restored at launch; starts a check if opened idle), Koda → Check for Updates… and Settings → About; Skip This Version / Remind Me Later (1 day) / Install and Relaunch: downloads the release's .dmg with progress (`DiskImageDownload`, a delegate session), mounts it hidden, checks bundle id, version = the release's and `codesign --verify --deep --strict`, `ditto`s it beside the running app, runs a /bin/sh helper that waits for Koda to quit, swaps it in (puts the old back on failure), clears quarantine and opens it; then `saveState` and terminate. Can't update from the disk image / App Translocation / a folder it can't write (says so). iPhone: `UpdateNoticeView` sheet (from the root after a daily check, never over onboarding or Settings; Settings → About → Check for Updates shows it itself): notes, Get (opens the release page; AltStore installs the .ipa), Remind Me in a Week, Skip This Version (More menu); swiping it away leaves it for the next day's check. `ReleaseNotesView` draws GitHub's Markdown (headings, bullets, paragraphs, inline styles).
+- **Updates:** `AppModel.updates` (`UpdateCenter`, App/Updates.swift) reads github.com/hydraedits/KodaCloud's latest release 8 s after launch and then hourly if a day has passed (`koda.updates.automatic`, default on; `.lastCheck`, `.skipped`, `.remindAfter`); a check that's asked for always answers and offers a skipped/postponed version again. `offered` brings it up. Mac (Mac/MacUpdater.swift): `offered` opens the Software Update window (`Window` scene, not in the Window menu, not restored at launch; starts a check if opened idle), Koda → Check for Updates… and Settings → About; Skip This Version / Remind Me Later (1 day) / Install and Relaunch: downloads the release's .dmg with progress (`DiskImageDownload`, a delegate session), mounts it hidden, checks bundle id, version = the release's and `codesign --verify --deep --strict`, `ditto`s it beside the running app, runs a /bin/sh helper that waits for Koda to quit, swaps it in (puts the old back on failure), clears quarantine and opens it; then `saveState` and terminate. Can't update from the disk image / App Translocation / a folder it can't write (says so). iPhone: `UpdateNoticeView` sheet (from the root after a daily check, never over onboarding or Settings; Settings → About → Check for Updates shows it itself): notes, Get (opens the release page; AltStore installs the .ipa), Remind Me in a Week, Skip This Version (More menu); swiping it away leaves it for the next day's check. `ReleaseNotesView` draws GitHub's Markdown (headings, bullets, paragraphs, inline styles).
 - **AltStore / SideStore source:** https://ivorisnoob.github.io/iKoda/source.json, rebuilt by `altstore-source.yml` from every published release's `Koda.ipa`. Version, build number, minimum iOS and usage strings are read from each IPA's own Info.plist (AltStore refuses an install that differs from the source), size from the asset; the entitlement list (the app group) is in the template and must grow with anything CI's signature adds. Bump `CURRENT_PROJECT_VERSION` with every release, or AltStore won't see an update.
 - **Install window (.dmg):** Lavender: a pale tint of the indigo with the mark huge behind, wordmark, arrow and Open Anyway note in indigo, 640×420, icons 112 pt at (176, 214) and (464, 214) (kept in step between the two Packaging files). Must stay light: Finder draws icon labels in black whatever the background or appearance (dark designs were tried; the labels vanished). `make-dmg.sh` builds a UDRW HFS+ image, has Finder set the view (no toolbar/status bar, bounds = size + 32 pt title bar, nothing selected), then adds the volume icon (only after Finder: it deletes a .VolumeIcon.icns present while it lays the window out) and converts to ULFO.
 - **Persistence:** queue (`Player.persistQueue`), library JSON and audio store are flushed in `AppModel.saveState()` when the app leaves the screen.
 
-## Machines
+## Environment, building, and shipping
 
-Work happens on two machines. Check which one you're on before building anything.
+Use `AGENTS.md` and the current `.github/workflows/build.yml`. Windows cannot compile the native Apple app or run the complete Apple-framework test suite; use the existing CI Build workflow and verify its test/build logs. On a supported Mac, run `swift test` in `KodaCore` and the relevant Xcode schemes. Use one issue branch and PR instead of a shared `beta` branch. The owner currently installs CI IPAs through Sideloadly; retain the bundle identity, app groups, saved library, and account data.
 
-### The Intel Mac
-
-- Slow. Quick checks only: `swift build`/`swift test` in `KodaCore`, or an incremental Debug Mac build (`-scheme KodaMac -destination 'platform=macOS' -derivedDataPath build/native`). An unsigned iPhone compile check works too (`-destination 'generic/platform=iOS' -derivedDataPath build/ios CODE_SIGNING_ALLOWED=NO`, about 5 minutes incremental).
-- **The iOS simulator can't be used to look at the iPhone UI here:** it builds and installs, but `simctl launch` hangs and screenshots come out black (tried November 2026, iPhone 17, iOS 26.5). iPhone layouts are checked on the person's phone.
-- **Checking things you can't see:** add a temporary probe behind an environment variable that writes to stderr, run the Debug Mac build, read the output, then remove the probe before committing.
-
-### The Windows PC
-
-- **Windows 11, no Mac, no iOS simulator.** Nothing in `Koda/` can be compiled or run here; CI is the only build.
-- **WSL Ubuntu 24.04** lives on `E:\WSL\Ubuntu` (distro `Ubuntu-24.04`, use `-u root`). It has Swift 6.4.1 (swiftly: `. /root/.local/share/swiftly/env.sh`), `xtool`, `usbmuxd` and libimobiledevice.
-  - xtool can't build the app yet: it needs Apple's iOS SDK from an `Xcode.xip` that the person downloads with their Apple ID into `E:\Xcode\`. When that file exists, run `xtool sdk install` on it and add an xtool package setup next to the Xcode project, leaving the project and CI as they are.
-  - Even with xtool, install through AltStore, not `xtool install`: signing with the same free Apple ID can revoke AltStore's certificate (it happened once).
-- **Quick Linux type-check of KodaCore** before pushing core changes (catches compile errors in seconds rather than a CI round trip). Copy the portable files into a throwaway package in WSL and `swift build`: `Models/Models.swift JSON/JSON.swift Library/*.swift Lyrics/Lyrics.swift Playback/PlayQueue.swift`. Files using AVFoundation, MediaPlayer, URLSession networking, XMLParser or NSDataDetector don't build on Linux; that is expected, not an error.
-- **Shells are fragile here; write files with the file tools.** Git Bash heredocs break on Swift source (quotes, `\(…)` interpolation, backslashes): a heredoc fed to `python -` or `cat` failed with "unexpected EOF while looking for matching `''". PowerShell has its own traps (backtick escapes, `$` expansion, here-string closers that must sit at column 0, different quoting for native commands). So create and change files with Write and Edit; if a script must transform a file, write the script to `.scratchpad/` with Write and run it by path. Keep shell commands short and single-purpose: git, gh, grep, running a script.
-- **The iPhone's live log (like `adb logcat`):** WSL can't see USB, but Windows' Apple Mobile Device Service (AltServer installs it) serves usbmuxd on `127.0.0.1:27015`. Bridge it to WSL's side with `python -I .scratchpad/usbmux-bridge.py 172.31.96.1` (Windows' address on the WSL network, `ip route` default gateway in WSL), then in WSL `USBMUXD_SOCKET_ADDRESS=172.31.96.1:27015 idevicesyslog --no-colors -p Koda -p mediaplaybackd -p audiomxd` (`.scratchpad/koda-syslog.sh`). It reuses the phone's existing trust of this PC (AMDS serves the pair record). AVPlayer's audio renders in `mediaplaybackd`, so its lines are the ones that explain silent playback.
-- **Large downloads** (more than 2–3 GB) go on `E:`, never `C:`.
-- Headless Edge renders HTML to images: `msedge.exe --headless=new --hide-scrollbars --window-size=1600,900 --virtual-time-budget=8000 --screenshot=out.png file:///…`. Python with Pillow is available.
-
-### Both
-
-- **Scratch work** (drafts, artwork, probe responses, test scripts, anything that is not part of the app) goes in `.scratchpad/` at the repository root. It is git-ignored; create it if missing, never commit from it, and never point the app or CI at it.
-
-## Building and shipping
-
-The optimized .ipa and .dmg come only from CI; never ship or test a local Debug build as the app.
-
-1. Work on **`beta`**. Commit and `git push origin beta`. The `Build` workflow starts on its own (about 3–5 minutes).
-2. Find the run: `gh run list --branch beta --limit 1` (check its title matches the commit), then wait for it: `gh run watch <run-id> --exit-status`.
-3. **Read the log, not just the status**: `gh run view <run-id> --log | grep -E 'Test run with|BUILD SUCCEEDED|BUILD FAILED|error:'`. A run is good only with the test line and `BUILD SUCCEEDED` for each job. The build steps use `set -o pipefail`; keep it, or a failed build passes. On failure, `gh run view <run-id> --log-failed`.
-4. Download and rename so Downloads holds just two short files, `Koda-<short-sha>.ipa` and `Koda-<short-sha>.dmg` (`~/Downloads` on the Mac, `%USERPROFILE%\Downloads` on Windows). gh nests each artifact in a folder named with the full SHA (`Koda-<sha>/Koda.ipa`, `Koda-mac-<sha>/Koda.dmg`), so always flatten it:
-   ```sh
-   sha=$(git rev-parse --short HEAD); tmp=$(mktemp -d)
-   gh run download <run-id> --dir "$tmp"
-   mv "$tmp"/Koda-mac-*/Koda.dmg ~/Downloads/Koda-$sha.dmg   # Mac, universal
-   mv "$tmp"/Koda-[0-9a-f]*/Koda.ipa ~/Downloads/Koda-$sha.ipa # iPhone, unsigned
-   rm -r "$tmp"
-   ```
-   Tell the person the folder path.
-5. Install:
-   - **iPhone:** from the **AltStore app on the phone** (My Apps → +). Not AltServer's "Sideload .ipa" on the PC, which issues a new certificate and breaks AltStore.
-   - **Mac:** open the .dmg, drag Koda to Applications (replace the old one). It's ad-hoc signed and not notarized, so the first launch needs System Settings → Privacy & Security → **Open Anyway**.
-6. **Release**: when the person says so, fast-forward `main` to `beta`, push, wait for the `main` run, download its IPA, check `CFBundleShortVersionString` inside it, then `gh release create vX.Y <ipa> --target main` with notes. The version is `MARKETING_VERSION` in `Koda.xcodeproj/project.pbxproj`. **Before every release, raise both `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` (the build number, 4 for 0.4)**: AltStore and SideStore tell an update by the build number, and the source lists what's inside each IPA. Publishing the release rebuilds the AltStore source by itself (`altstore-source.yml`); afterwards check that run passed and that https://ivorisnoob.github.io/iKoda/source.json lists the new version. Keep `beta` level with `main` afterwards.
-7. Push to `beta` freely for CI; merging to `main` and publishing releases are public, so do them only when asked.
-
-### Git
-
-- Commit as **Ivorisnoob** `<179814302+Ivorisnoob@users.noreply.github.com>`. Never with another identity: history was rewritten once to remove commits made under the person's other account.
-- Commit messages: a short subject, then what changed and why, in plain sentences.
-- Pull before starting: work happens on both machines, so `beta` may have moved.
+Use the authenticated contributor's configured Git identity, never the original author's identity. Fetch before beginning, preserve unrelated work, and use the issue/PR to record progress. For docs/templates-only changes, validate structure and links without rebuilding the app. Scratch probes and temporary files go in `.scratchpad/`, which stays uncommitted. Shipping, release publication, and upstream integration follow the owner's requested scope; passing CI is not on-device acceptance.
 
 ### Probing YouTube
 

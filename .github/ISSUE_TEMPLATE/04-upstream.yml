@@ -1,0 +1,24 @@
+name: Upstream update
+description: Review original iKoda changes before bringing them into KodaCloud.
+labels: [enhancement]
+body:
+  - type: input
+    id: target
+    attributes:
+      label: Original iKoda release or commit
+      description: Paste the upstream release or commit link.
+    validations:
+      required: true
+  - type: textarea
+    id: changes
+    attributes:
+      label: Changes worth bringing over
+  - type: textarea
+    id: baseline
+    attributes:
+      label: Current baseline and conflicts to review
+      description: See docs/UPSTREAM.md. Check SoundCloud, playback, artwork, saved data, and CI.
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Build and phone acceptance checks
