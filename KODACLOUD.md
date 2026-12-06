@@ -4,9 +4,11 @@ An iKoda fork that keeps its native iPhone interface and adds SoundCloud alongsi
 
 ## Connect
 
-Open Settings → Music Sources → SoundCloud → Connect SoundCloud. Sign in yourself on SoundCloud's website, then tap Done. The session is validated against `/me` and saved in this device's Keychain. Likes and unlikes on SoundCloud songs use the connected SoundCloud account; YouTube songs keep using the existing YouTube integration. Sessions and pending changes are separated by Koda profile.
+Open Settings → Music Sources → SoundCloud → Connect SoundCloud. Sign in yourself on SoundCloud's website. The window closes automatically after the account is validated against `/me` and the session is saved in this device's Keychain; Likes import continues in the background. A failed connection shows the reason and offers Try Again. Likes and unlikes on SoundCloud songs use the connected SoundCloud account; YouTube songs keep using the existing YouTube integration. Sessions and pending changes are separated by Koda profile.
 
 Alternatively enter a public SoundCloud profile URL and sync without signing in. This imports public Likes but cannot write account changes. Sync brings in a complete snapshot, keeps unsent changes from being undone, and displays any difference between SoundCloud's reported count and the tracks its API returns. Open Library → SoundCloud Likes, or the normal mixed Liked Songs list.
+
+SoundCloud Likes refresh automatically at launch, when you return to the app, and when you open Library or SoundCloud Likes. Automatic checks have a 30-second cooldown between attempts. Pull down in Library or SoundCloud Likes for an immediate refresh, including during that cooldown. This checks on those actions rather than continuously polling or running while the app is in the background. Likes changed inside KodaCloud still send immediately.
 
 When a pending Like is already reflected in a complete SoundCloud read, sync clears that pending change without sending it again indefinitely. Failed writes retain their reason (including an HTTP status where available) alongside the pending count. The client supports the website's alternate Like route when the legacy route is unavailable; actual account compatibility still needs on-device verification. Edits and manual sync send account changes sequentially, and newer edits made during a read remain pending.
 
@@ -21,11 +23,14 @@ SoundCloud audio stays on the existing AVQueuePlayer pipeline, including Lock Sc
 ## Limits and validation
 
 - Authentication uses SoundCloud's website session and undocumented web API. It can require reconnecting when SoundCloud changes or expires the session. No Artist Pro developer app is embedded; no token is sent to Cloudflare or this repository.
+- Account changes use the signed-in browser session. If SoundCloud requires verification, complete it in the Verify SoundCloud window before syncing again; pending Likes remain saved.
 - This does not unlock Go+ tracks or manufacture lossless audio. Available quality depends on the account and provider.
 - SoundCloud downloads, offline caching and radio are not included; the existing YouTube versions remain available.
 - Full CarPlay browsing is not implemented or verified.
 - Native sign-in, account writes and playback on a real iPhone need a signed-in device test. Fixture tests do not establish live account compatibility.
 
 Run `cd KodaCore && swift test`. The GitHub build also compiles the native iOS app and produces an unsigned IPA for Sideloadly, SideStore or AltStore.
+
+Build 0.4.1 (7) includes mobile sign-in with automatic dismissal, browser-session account writes, and automatic foreground refresh. The owner confirmed the simulator behavior. Simulator checks verified Still Life Like/Unlike writes, website-to-app Unlike/re-Like, zero pending changes, foreground refresh, and pull to refresh during the automatic cooldown. The complete local core suite passed 338 tests in 54 suites. These results do not replace the signed-in physical iPhone checks in issue #2; the YouTube Music account/channel picker remains separate in #5.
 
 The browser-session approach was checked against SoundCloud's web API behavior and the public SoundClear client's protocol documentation (https://github.com/gaboxdev/soundcloudapp); no SoundClear implementation is included. CI's optional `KODACLOUD_LIVE=1` test makes read-only requests for the approved public sample to validate search, full HLS duration and original artwork. It never signs in or changes an account.

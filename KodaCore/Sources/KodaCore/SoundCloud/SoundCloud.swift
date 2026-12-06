@@ -23,7 +23,9 @@ extension Song {
 
 public enum SoundCloudError: LocalizedError, Equatable {
     case signedOut, unavailable, invalidProfile, incomplete, network, noMatch
+    case verificationRequired
     case requestFailed(Int)
+    case secureStorage(Int32)
     public var errorDescription: String? {
         switch self {
         case .signedOut: "Connect to SoundCloud again to sync your account."
@@ -32,8 +34,10 @@ public enum SoundCloudError: LocalizedError, Equatable {
         case .incomplete: "SoundCloud did not return a complete Likes list. Your library has not changed."
         case .network: "SoundCloud could not be reached. Please try again."
         case .noMatch: "No confident full-length YouTube match was found for this SoundCloud upload."
+        case .verificationRequired: "SoundCloud requires browser verification before it can save account changes. Open SoundCloud settings to complete verification, then sync again."
         case .requestFailed(429): "SoundCloud is limiting requests (HTTP 429). Try syncing again later."
         case .requestFailed(let status): "SoundCloud rejected the request (HTTP \(status))."
+        case .secureStorage(let status): "Could not save SoundCloud sign-in securely on this device (Keychain error \(status))."
         }
     }
 }
@@ -70,6 +74,34 @@ public struct SoundCloudSnapshot: Sendable {
 
 /// Shared parsing and matching rules are also used by the fixture tests.
 public enum SoundCloudRules {
+    /// Mobile sign-in sets a host-scoped cookie rather than the desktop domain cookie.
+    public static func sessionTokens(from cookies: [HTTPCookie]) -> [String] {
+        let hosts: Set<String> = ["soundcloud.com", "www.soundcloud.com", "m.soundcloud.com", "secure.soundcloud.com"]
+        var tokens: [String] = []
+        for cookie in cookies where cookie.name == "oauth_token" {
+            let domain = cookie.domain.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+            guard hosts.contains(domain), cookie.expiresDate.map({ $0 > Date() }) ?? true else { continue }
+            let value = cookie.value.removingPercentEncoding ?? cookie.value
+            if !value.isEmpty && !tokens.contains(value) { tokens.append(value) }
+        }
+        return tokens
+    }
+
+    /// Mobile website JWTs are bound to their issuing public client, not the desktop client.
+    /// This claim only selects a client ID; the server still validates the complete token.
+    public static func sessionClientID(_ token: String) -> String? {
+        let parts = token.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts[1].count <= 16_384 else { return nil }
+        var payload = String(parts[1]).replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        payload += String(repeating: "=", count: (4 - payload.count % 4) % 4)
+        guard let data = Data(base64Encoded: payload),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let identifier = object["client_id"] as? String,
+              (20...128).contains(identifier.count),
+              identifier.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) }) else { return nil }
+        return identifier
+    }
+
     public static func likeDate(_ text: String?) -> Date? {
         guard let text else { return nil }
         let iso = ISO8601DateFormatter()
@@ -169,15 +201,25 @@ private final class SoundCloudRedirects: NSObject, URLSessionTaskDelegate, @unch
 }
 
 /// Public reads and user-approved web-session writes go directly to SoundCloud. No token reaches our hosting.
+public struct SoundCloudAccountResponse: Sendable {
+    public var data: Data
+    public var status: Int
+    public init(data: Data, status: Int) { self.data = data; self.status = status }
+}
+
+public typealias SoundCloudAccountWrite = @Sendable (URLRequest) async throws -> SoundCloudAccountResponse
+
 public actor SoundCloudClient {
     private let session: URLSession
     private let token: String?
+    private let accountWrite: SoundCloudAccountWrite?
     private var publicID: String?
     private var publicIDAt = Date.distantPast
     private var discovery: Task<String, Error>?
 
-    public init(token: String? = nil, session: URLSession? = nil, clientID: String? = nil) {
+    public init(token: String? = nil, session: URLSession? = nil, clientID: String? = nil, accountWrite: SoundCloudAccountWrite? = nil) {
         self.token = token
+        self.accountWrite = accountWrite
         self.publicID = clientID
         if clientID != nil { self.publicIDAt = Date() }
         let config = URLSessionConfiguration.ephemeral
@@ -188,6 +230,7 @@ public actor SoundCloudClient {
     public var connected: Bool { token != nil }
 
     private func clientID() async throws -> String {
+        if let token, let identifier = SoundCloudRules.sessionClientID(token) { return identifier }
         if let publicID, Date().timeIntervalSince(publicIDAt) < 6 * 3600 { return publicID }
         if let discovery { return try await discovery.value }
         let session = session
@@ -217,9 +260,10 @@ public actor SoundCloudClient {
     }
 
     private func api(_ path: String, query: [URLQueryItem] = [], method: String = "GET", authenticated: Bool = false,
-                     body: Data? = nil, decodeResponse: Bool = true) async throws -> JSON {
-        guard var url = URLComponents(string: path.hasPrefix("https:") ? path : "https://api-v2.soundcloud.com" + path),
-              url.scheme == "https", url.host == "api-v2.soundcloud.com", url.user == nil, url.password == nil, url.port == nil else { throw SoundCloudError.incomplete }
+                     body: Data? = nil, decodeResponse: Bool = true, mobileAccountWrite: Bool = false) async throws -> JSON {
+        let host = mobileAccountWrite ? "api-mobi.soundcloud.com" : "api-v2.soundcloud.com"
+        guard var url = URLComponents(string: path.hasPrefix("https:") ? path : "https://" + host + path),
+              url.scheme == "https", url.host == host, url.user == nil, url.password == nil, url.port == nil else { throw SoundCloudError.incomplete }
         if authenticated, token == nil { throw SoundCloudError.signedOut }
         for attempt in 0..<2 {
             let identifier = try await clientID()
@@ -233,9 +277,19 @@ public actor SoundCloudClient {
             request.setValue("application/json", forHTTPHeaderField: "Accept")
             request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
             if method != "GET" { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
+            if mobileAccountWrite {
+                request.setValue("https://m.soundcloud.com", forHTTPHeaderField: "Origin")
+                request.setValue("https://m.soundcloud.com/", forHTTPHeaderField: "Referer")
+            }
             if let token { request.setValue("OAuth " + token, forHTTPHeaderField: "Authorization") }
-            let (data, response) = try await session.data(for: request)
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let data: Data, status: Int
+            if authenticated, method != "GET", let accountWrite {
+                let result = try await accountWrite(request)
+                data = result.data; status = result.status
+            } else {
+                let result = try await session.data(for: request)
+                data = result.0; status = (result.1 as? HTTPURLResponse)?.statusCode ?? 0
+            }
             if status == 401 || status == 403 {
                 if token != nil {
                     throw status == 401 || method == "GET" ? SoundCloudError.signedOut : SoundCloudError.requestFailed(status)
@@ -303,14 +357,16 @@ public actor SoundCloudClient {
     public func setLiked(trackID: String, userID: String, liked: Bool) async throws {
         guard !trackID.isEmpty, trackID.allSatisfy(\.isNumber), !userID.isEmpty, userID.allSatisfy(\.isNumber) else { throw SoundCloudError.incomplete }
         let method = liked ? "PUT" : "DELETE"
+        // SoundCloud's mobile website uses ApiWeb's mobile host for these account writes.
+        let mobile = token.flatMap(SoundCloudRules.sessionClientID) != nil
         do {
-            _ = try await api("/users/\(userID)/track_likes/\(trackID)", method: method, authenticated: true, decodeResponse: false)
+            _ = try await api("/users/\(userID)/track_likes/\(trackID)", method: method, authenticated: true, decodeResponse: false, mobileAccountWrite: mobile)
         } catch SoundCloudError.requestFailed(let status) where [404, 405, 422].contains(status) {
             // SoundCloud's website has used both routes. Only try the alternate on an
             // unsupported route/schema, never on auth, rate-limit, or transient failures.
             guard try await me().id == userID else { throw SoundCloudError.signedOut }
             let body = liked ? try JSONSerialization.data(withJSONObject: ["item_urn": "soundcloud:tracks:\(trackID)"]) : nil
-            _ = try await api("/me/likes/\(trackID)", method: method, authenticated: true, body: body, decodeResponse: false)
+            _ = try await api("/me/likes/\(trackID)", method: method, authenticated: true, body: body, decodeResponse: false, mobileAccountWrite: mobile)
         }
     }
 

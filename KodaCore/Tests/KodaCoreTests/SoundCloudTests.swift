@@ -3,6 +3,40 @@ import Testing
 @testable import KodaCore
 
 @Suite struct SoundCloudRulesTests {
+    @Test(arguments: ["soundcloud.com", ".soundcloud.com", "m.soundcloud.com", ".m.soundcloud.com", "secure.soundcloud.com"])
+    func signInAcceptsDesktopAndMobileSoundCloudSessions(domain: String) throws {
+        let cookie = try #require(HTTPCookie(properties: [
+            .name: "oauth_token", .value: "test%2Dsession", .domain: domain, .path: "/"
+        ]))
+        #expect(SoundCloudRules.sessionTokens(from: [cookie, cookie]) == ["test-session"])
+    }
+
+    @Test func unrelatedOrExpiredCookiesCannotCompleteSignIn() throws {
+        let impostor = try #require(HTTPCookie(properties: [
+            .name: "oauth_token", .value: "test-session", .domain: "soundcloud.com.evil.test", .path: "/"
+        ]))
+        let unrelated = try #require(HTTPCookie(properties: [
+            .name: "other_session", .value: "test-session", .domain: "soundcloud.com", .path: "/"
+        ]))
+        let expired = try #require(HTTPCookie(properties: [
+            .name: "oauth_token", .value: "test-session", .domain: "m.soundcloud.com", .path: "/",
+            .expires: Date(timeIntervalSince1970: 0)
+        ]))
+        #expect(SoundCloudRules.sessionTokens(from: [impostor, unrelated, expired]).isEmpty)
+    }
+
+    @Test func mobileSessionKeepsItsIssuingClientAndMalformedClaimsAreIgnored() throws {
+        let identifier = "MobileClient0123456789ABCDEF"
+        let payload = try JSONSerialization.data(withJSONObject: ["client_id": identifier])
+            .base64EncodedString().replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+        #expect(SoundCloudRules.sessionClientID("header.\(payload).signature") == identifier)
+        #expect(SoundCloudRules.sessionClientID("legacy-session") == nil)
+        #expect(SoundCloudRules.sessionClientID("header.invalid.signature") == nil)
+        let invalid = Data(#"{"client_id":"https://evil.test"}"#.utf8).base64EncodedString()
+        #expect(SoundCloudRules.sessionClientID("header.\(invalid).signature") == nil)
+    }
+
     @Test func likeTimestampsUseTheServerDateAndNotTheTracksUploadDate() {
         #expect(SoundCloudRules.likeDate("2026/12/05 23:00:00 +0000") == SoundCloudRules.likeDate("2026-12-05T23:00:00Z"))
         #expect(SoundCloudRules.likeDate("2026-12-05T23:00:00.000Z") == SoundCloudRules.likeDate("2026-12-05T23:00:00Z"))

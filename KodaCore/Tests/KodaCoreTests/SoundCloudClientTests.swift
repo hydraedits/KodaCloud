@@ -8,7 +8,7 @@ private final class SoundCloudFixtureProtocol: URLProtocol, @unchecked Sendable 
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
     override func startLoading() {
-        guard let url = request.url, url.host == "api-v2.soundcloud.com" else {
+        guard let url = request.url, ["api-v2.soundcloud.com", "api-mobi.soundcloud.com"].contains(url.host ?? "") else {
             client?.urlProtocol(self, didFailWithError: SoundCloudError.incomplete); return
         }
         let owner: [String: Any] = ["kind": "user", "id": 7, "username": "Fixture", "permalink_url": "https://soundcloud.com/fixture", "likes_count": 1450]
@@ -18,7 +18,10 @@ private final class SoundCloudFixtureProtocol: URLProtocol, @unchecked Sendable 
         let scenario = request.value(forHTTPHeaderField: "X-Fixture") ?? ""
         var response: Any = owner, status = 200
         var rawBody: Data?
-        if request.httpMethod == "PUT" || request.httpMethod == "DELETE" {
+        if scenario.hasPrefix("mobile-"), url.path == "/me" {
+            let identifier = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "client_id" }?.value
+            status = identifier == "MobileClient0123456789ABCDEF" && request.value(forHTTPHeaderField: "Authorization")?.hasPrefix("OAuth header.") == true ? 200 : 401
+        } else if request.httpMethod == "PUT" || request.httpMethod == "DELETE" {
             func requestBody() -> Data {
                 if let body = request.httpBody { return body }
                 guard let stream = request.httpBodyStream else { return Data() }
@@ -34,7 +37,15 @@ private final class SoundCloudFixtureProtocol: URLProtocol, @unchecked Sendable 
             let primary = url.path == "/users/7/track_likes/42"
             let alternate = url.path == "/me/likes/42"
             status = 401
-            if request.value(forHTTPHeaderField: "Authorization") == "OAuth fixture-session" {
+            if scenario.hasPrefix("mobile-") {
+                let identifier = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "client_id" }?.value
+                let valid = url.host == "api-mobi.soundcloud.com" && primary
+                    && identifier == "MobileClient0123456789ABCDEF"
+                    && request.value(forHTTPHeaderField: "Authorization")?.hasPrefix("OAuth header.") == true
+                    && request.value(forHTTPHeaderField: "Origin") == "https://m.soundcloud.com"
+                // An alternate call returning success would expose an incorrect retry after 403.
+                status = alternate ? 204 : valid && scenario != "mobile-forbidden" ? 204 : 403
+            } else if request.value(forHTTPHeaderField: "Authorization") == "OAuth fixture-session" {
                 if primary {
                     status = 204
                     if scenario.hasPrefix("alternate-") || scenario.hasPrefix("stop-") {
@@ -81,6 +92,65 @@ private final class SoundCloudFixtureProtocol: URLProtocol, @unchecked Sendable 
 }
 
 @Suite struct SoundCloudClientTests {
+    private actor BrowserWrites {
+        var requests: [URLRequest] = []
+        let status: Int
+        init(status: Int = 204) { self.status = status }
+        func send(_ request: URLRequest) -> SoundCloudAccountResponse {
+            requests.append(request)
+            return SoundCloudAccountResponse(data: Data(), status: status)
+        }
+    }
+
+    @Test func accountWritesUseTheBrowserSessionWhileReadsStayOnTheReadTransport() async throws {
+        let browser = BrowserWrites()
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [SoundCloudFixtureProtocol.self]
+        let api = SoundCloudClient(token: "fixture-session", session: URLSession(configuration: config), clientID: "fixture-client-id",
+                                   accountWrite: { request in await browser.send(request) })
+        #expect(try await api.me().id == "7")
+        #expect(await browser.requests.isEmpty)
+        try await api.setLiked(trackID: "42", userID: "7", liked: true)
+        try await api.setLiked(trackID: "42", userID: "7", liked: false)
+        await #expect(throws: SoundCloudError.incomplete) { try await api.setLiked(trackID: "bad/path", userID: "7", liked: true) }
+        let requests = await browser.requests
+        #expect(requests.map(\.httpMethod) == ["PUT", "DELETE"])
+        #expect(requests.allSatisfy { $0.url?.path == "/users/7/track_likes/42" })
+    }
+
+    @Test func aForbiddenBrowserWriteIsNotReplayedOnAnotherRoute() async {
+        let browser = BrowserWrites(status: 403)
+        let api = SoundCloudClient(token: "fixture-session", clientID: "fixture-client-id",
+                                   accountWrite: { request in await browser.send(request) })
+        await #expect(throws: SoundCloudError.requestFailed(403)) { try await api.setLiked(trackID: "42", userID: "7", liked: true) }
+        #expect(await browser.requests.count == 1)
+    }
+
+    private func mobileClient(_ scenario: String = "mobile-session") -> SoundCloudClient {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [SoundCloudFixtureProtocol.self]
+        config.httpAdditionalHeaders = ["X-Fixture": scenario]
+        let payload = Data(#"{"client_id":"MobileClient0123456789ABCDEF"}"#.utf8)
+            .base64EncodedString().replacingOccurrences(of: "=", with: "")
+        return SoundCloudClient(token: "header.\(payload).signature", session: URLSession(configuration: config), clientID: "desktop-fixture-client")
+    }
+
+    @Test func mobileSessionValidationUsesItsOwnClientInsteadOfTheDesktopClient() async throws {
+        #expect(try await mobileClient().me().id == "7")
+    }
+
+    @Test func mobileLikesAndUnlikesUseTheMobileAccountWriteHost() async throws {
+        let api = mobileClient()
+        try await api.setLiked(trackID: "42", userID: "7", liked: true)
+        try await api.setLiked(trackID: "42", userID: "7", liked: false)
+    }
+
+    @Test func forbiddenMobileWriteDoesNotTryAnotherRoute() async {
+        await #expect(throws: SoundCloudError.requestFailed(403)) {
+            try await mobileClient("mobile-forbidden").setLiked(trackID: "42", userID: "7", liked: true)
+        }
+    }
+
     private func client(_ scenario: String = "") -> SoundCloudClient {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [SoundCloudFixtureProtocol.self]
