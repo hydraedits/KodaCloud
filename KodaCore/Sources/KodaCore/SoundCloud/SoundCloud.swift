@@ -56,6 +56,9 @@ public struct SoundCloudSnapshot: Sendable {
         for change in captured {
             guard case .liked(let song, let on) = change, song.isSoundCloud,
                   liked.contains(song.id) == on else { continue }
+            // Presence proves a Like. Absence cannot prove an Unlike when SoundCloud
+            // omits inaccessible uploads and reports more Likes than it returns.
+            guard on || profile.reportedLikes == songs.count else { continue }
             mirror.sent(change)
         }
     }

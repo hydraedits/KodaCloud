@@ -56,7 +56,7 @@ import Testing
     private let original = Song(id: "sc:1918400846", title: "Still Life", artistLine: "Kane Parsons")
 
     private func snapshot(_ songs: [Song]) -> SoundCloudSnapshot {
-        SoundCloudSnapshot(profile: SoundCloudProfile(id: "7", name: "Fixture", url: URL(string: "https://soundcloud.com/fixture")!), songs: songs)
+        SoundCloudSnapshot(profile: SoundCloudProfile(id: "7", name: "Fixture", url: URL(string: "https://soundcloud.com/fixture")!, reportedLikes: songs.count), songs: songs)
     }
 
     @Test func aRemoteLikeConfirmsAnUnacknowledgedLocalLike() throws {
@@ -97,6 +97,25 @@ import Testing
         snapshot([original, youtube]).confirmPendingLikes(in: &mirror, captured: next)
         #expect(mirror.pending.contains(.liked(original, false)))
         #expect(mirror.pending.contains(.liked(youtube, true)))
+    }
+
+    @Test func omittedUploadsCannotFalselyConfirmAnUnlike() {
+        var mirror = AccountMirror()
+        mirror.queue(.liked(original, false))
+        let captured = mirror.pending
+        var omitted = snapshot([])
+        omitted.profile.reportedLikes = 1
+        omitted.confirmPendingLikes(in: &mirror, captured: captured)
+        #expect(mirror.pending == captured)
+        omitted.profile.reportedLikes = nil
+        omitted.confirmPendingLikes(in: &mirror, captured: captured)
+        #expect(mirror.pending == captured)
+        mirror.queue(.liked(original, true))
+        let like = mirror.pending
+        var present = snapshot([original])
+        present.profile.reportedLikes = 1443
+        present.confirmPendingLikes(in: &mirror, captured: like)
+        #expect(mirror.pending.isEmpty)
     }
 
     @Test func anUnconfirmedLikeSurvivesAnEmptyReadAndLaterUnlikeStillWins() {
