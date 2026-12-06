@@ -289,6 +289,7 @@ public actor SoundCloudClient {
         } catch SoundCloudError.requestFailed(let status) where [404, 405, 422].contains(status) {
             // SoundCloud's website has used both routes. Only try the alternate on an
             // unsupported route/schema, never on auth, rate-limit, or transient failures.
+            guard try await me().id == userID else { throw SoundCloudError.signedOut }
             let body = liked ? try JSONSerialization.data(withJSONObject: ["item_urn": "soundcloud:tracks:\(trackID)"]) : nil
             _ = try await api("/me/likes/\(trackID)", method: method, authenticated: true, body: body, decodeResponse: false)
         }

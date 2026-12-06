@@ -47,6 +47,8 @@ private final class SoundCloudFixtureProtocol: URLProtocol, @unchecked Sendable 
                     let parsed = try? JSONSerialization.jsonObject(with: body) as? [String: String]
                     let valid = request.httpMethod == "PUT" ? parsed == ["item_urn": "soundcloud:tracks:42"] : body.isEmpty
                     status = valid ? 204 : 422
+                } else if scenario == "alternate-account", url.path == "/users/8/track_likes/42" {
+                    status = 404
                 }
             }
             response = [:]
@@ -112,6 +114,11 @@ private final class SoundCloudFixtureProtocol: URLProtocol, @unchecked Sendable 
     }
     @Test func successfulNonJSONWriteAcknowledgementIsNotRetried() async throws {
         try await client("success-text").setLiked(trackID: "42", userID: "7", liked: true)
+    }
+    @Test func theMeRouteCannotReplayAnotherAccountsQueuedChange() async {
+        await #expect(throws: SoundCloudError.signedOut) {
+            try await client("alternate-account").setLiked(trackID: "42", userID: "8", liked: true)
+        }
     }
     @Test func bestAvailableAndDataSaverResolveDifferentSupportedRenditions() async throws {
         let api = client(), song = Song(id: "sc:42", title: "Fixture", artistLine: "Artist")
