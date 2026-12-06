@@ -23,6 +23,7 @@ extension Song {
 
 public enum SoundCloudError: LocalizedError, Equatable {
     case signedOut, unavailable, invalidProfile, incomplete, network, noMatch
+    case requestFailed(Int)
     public var errorDescription: String? {
         switch self {
         case .signedOut: "Connect to SoundCloud again to sync your account."
@@ -31,6 +32,8 @@ public enum SoundCloudError: LocalizedError, Equatable {
         case .incomplete: "SoundCloud did not return a complete Likes list. Your library has not changed."
         case .network: "SoundCloud could not be reached. Please try again."
         case .noMatch: "No confident full-length YouTube match was found for this SoundCloud upload."
+        case .requestFailed(429): "SoundCloud is limiting requests (HTTP 429). Try syncing again later."
+        case .requestFailed(let status): "SoundCloud rejected the request (HTTP \(status))."
         }
     }
 }
@@ -45,6 +48,17 @@ public struct SoundCloudProfile: Codable, Sendable, Equatable {
 public struct SoundCloudSnapshot: Sendable {
     public var profile: SoundCloudProfile
     public var songs: [Song]
+
+    /// A failed/ambiguous write may already have reached SoundCloud, or the listener may
+    /// have made the same change there. Only confirm changes captured before this read.
+    public func confirmPendingLikes(in mirror: inout AccountMirror, captured: [LibraryChange]) {
+        let liked = Set(songs.map(\.id))
+        for change in captured {
+            guard case .liked(let song, let on) = change, song.isSoundCloud,
+                  liked.contains(song.id) == on else { continue }
+            mirror.sent(change)
+        }
+    }
 }
 
 /// Shared parsing and matching rules are also used by the fixture tests.
@@ -182,7 +196,8 @@ public actor SoundCloudClient {
         return found
     }
 
-    private func api(_ path: String, query: [URLQueryItem] = [], method: String = "GET", authenticated: Bool = false) async throws -> JSON {
+    private func api(_ path: String, query: [URLQueryItem] = [], method: String = "GET", authenticated: Bool = false,
+                     body: Data? = nil, decodeResponse: Bool = true) async throws -> JSON {
         guard var url = URLComponents(string: path.hasPrefix("https:") ? path : "https://api-v2.soundcloud.com" + path),
               url.scheme == "https", url.host == "api-v2.soundcloud.com", url.user == nil, url.password == nil, url.port == nil else { throw SoundCloudError.incomplete }
         if authenticated, token == nil { throw SoundCloudError.signedOut }
@@ -193,6 +208,8 @@ public actor SoundCloudClient {
             guard let address = url.url else { throw SoundCloudError.network }
             var request = URLRequest(url: address)
             request.httpMethod = method
+            request.httpBody = body
+            request.cachePolicy = .reloadIgnoringLocalCacheData
             request.setValue("application/json", forHTTPHeaderField: "Accept")
             request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
             if method != "GET" { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
@@ -200,11 +217,18 @@ public actor SoundCloudClient {
             let (data, response) = try await session.data(for: request)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             if status == 401 || status == 403 {
-                if token != nil { throw SoundCloudError.signedOut }
+                if token != nil {
+                    throw status == 401 || method == "GET" ? SoundCloudError.signedOut : SoundCloudError.requestFailed(status)
+                }
                 if attempt == 0 { publicID = nil; continue }
             }
-            guard (200..<300).contains(status) else { throw status == 404 ? SoundCloudError.unavailable : SoundCloudError.network }
+            guard (200..<300).contains(status) else {
+                throw status == 404 && method == "GET" ? SoundCloudError.unavailable : SoundCloudError.requestFailed(status)
+            }
             guard data.count <= 20 * 1024 * 1024 else { throw SoundCloudError.incomplete }
+            // Write acknowledgements need no JSON; a successful response can have an empty
+            // or non-JSON body and must not be retried as though the mutation failed.
+            if !decodeResponse { return .null }
             return data.isEmpty ? .null : try JSON(data: data)
         }
         throw SoundCloudError.network
@@ -256,7 +280,15 @@ public actor SoundCloudClient {
 
     public func setLiked(trackID: String, userID: String, liked: Bool) async throws {
         guard !trackID.isEmpty, trackID.allSatisfy(\.isNumber), !userID.isEmpty, userID.allSatisfy(\.isNumber) else { throw SoundCloudError.incomplete }
-        _ = try await api("/users/\(userID)/track_likes/\(trackID)", method: liked ? "PUT" : "DELETE", authenticated: true)
+        let method = liked ? "PUT" : "DELETE"
+        do {
+            _ = try await api("/users/\(userID)/track_likes/\(trackID)", method: method, authenticated: true, decodeResponse: false)
+        } catch SoundCloudError.requestFailed(let status) where [404, 405, 422].contains(status) {
+            // SoundCloud's website has used both routes. Only try the alternate on an
+            // unsupported route/schema, never on auth, rate-limit, or transient failures.
+            let body = liked ? try JSONSerialization.data(withJSONObject: ["item_urn": "soundcloud:tracks:\(trackID)"]) : nil
+            _ = try await api("/me/likes/\(trackID)", method: method, authenticated: true, body: body, decodeResponse: false)
+        }
     }
 
     public func stream(for song: Song, quality: StreamQuality = .high) async throws -> ResolvedStream {

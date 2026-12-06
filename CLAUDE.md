@@ -6,6 +6,8 @@ Read `AGENTS.md` before making changes. It is the canonical issue, branch, valid
 
 ## KodaCloud integration
 
+SoundCloud Like writes try the website's alternate `/me/likes/<id>` route with an `item_urn` body only when the legacy route rejects its schema/path (404/405/422). Successful mutation bodies are ignored; auth/rate-limit/server failures are retained with safe HTTP-status feedback. Manual sync and edits share one write chain. A complete same-account snapshot acknowledges matching pending Likes captured before the read, preserving newer edits and provider isolation. The observed store state keeps pending counts current. Regression fixtures live in `SoundCloudClientTests.swift` and `SoundCloudTests.swift`; authenticated device retesting remains required for issue #2.
+
 `KodaCore/Tests/KodaCoreTests/SoundCloudLiveTests.swift` is an opt-in read-only check of public search, a full approved sample stream, and original artwork; CI runs it with `KODACLOUD_LIVE=1`. Lock-screen artwork requests up to 1200 pixels. SoundCloud songs can join local mixed playlists but are never submitted as YouTube playlist IDs.
 
 `KodaCore/Sources/KodaCore/SoundCloud/SoundCloud.swift` supplies namespaced `sc:` songs, public search, complete Likes pagination, best supported full AAC/MP3 streaming, original artwork candidates, and strict YouTube fallback matching. `Song.soundCloud` is optional so old libraries and queues decode. HLS bypasses the progressive file cache and uses the existing AVQueuePlayer and Now Playing controls.

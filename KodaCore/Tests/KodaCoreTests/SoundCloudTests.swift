@@ -53,6 +53,71 @@ import Testing
 }
 
 @MainActor @Suite struct SoundCloudSyncTests {
+    private let original = Song(id: "sc:1918400846", title: "Still Life", artistLine: "Kane Parsons")
+
+    private func snapshot(_ songs: [Song]) -> SoundCloudSnapshot {
+        SoundCloudSnapshot(profile: SoundCloudProfile(id: "7", name: "Fixture", url: URL(string: "https://soundcloud.com/fixture")!), songs: songs)
+    }
+
+    @Test func aRemoteLikeConfirmsAnUnacknowledgedLocalLike() throws {
+        let library = Library(directory: nil)
+        var mirror = AccountMirror()
+        library.setLiked(original, true)
+        mirror.queue(.liked(original, true))
+        // A request timed out, or the listener made the same Like on SoundCloud.
+        mirror = try JSONDecoder().decode(AccountMirror.self, from: JSONEncoder().encode(mirror))
+        let captured = mirror.pending, incoming = snapshot([original])
+        incoming.confirmPendingLikes(in: &mirror, captured: captured)
+        library.reconcile(with: AccountLibrary(liked: incoming.songs), mirror: &mirror)
+        #expect(mirror.pending.isEmpty)
+        #expect(mirror.settling.isEmpty)
+        #expect(library.isLiked(original))
+    }
+
+    @Test func aRemoteUnlikeConfirmsAPendingUnlikeWithoutDroppingOtherWrites() {
+        var mirror = AccountMirror()
+        mirror.queue(.liked(original, false))
+        let another = Song(id: "sc:42", title: "Another", artistLine: "Artist")
+        mirror.queue(.liked(another, true))
+        let captured = mirror.pending
+        snapshot([]).confirmPendingLikes(in: &mirror, captured: captured)
+        #expect(mirror.pending == [.liked(another, true)])
+    }
+
+    @Test func aStaleReadCannotConfirmANewerOppositeEditOrADifferentProvider() {
+        var mirror = AccountMirror()
+        mirror.queue(.liked(original, true))
+        let captured = mirror.pending
+        mirror.queue(.liked(original, false))
+        snapshot([original]).confirmPendingLikes(in: &mirror, captured: captured)
+        #expect(mirror.pending == [.liked(original, false)])
+        let youtube = Song(id: "youtube", title: "Still Life", artistLine: "Kane Parsons")
+        mirror.queue(.liked(youtube, true))
+        let next = mirror.pending
+        snapshot([original, youtube]).confirmPendingLikes(in: &mirror, captured: next)
+        #expect(mirror.pending.contains(.liked(original, false)))
+        #expect(mirror.pending.contains(.liked(youtube, true)))
+    }
+
+    @Test func anUnconfirmedLikeSurvivesAnEmptyReadAndLaterUnlikeStillWins() {
+        let library = Library(directory: nil)
+        var mirror = AccountMirror()
+        library.setLiked(original, true)
+        mirror.queue(.liked(original, true))
+        let captured = mirror.pending
+        snapshot([]).confirmPendingLikes(in: &mirror, captured: captured)
+        library.reconcile(with: AccountLibrary(), mirror: &mirror)
+        #expect(mirror.pending == captured)
+        #expect(library.isLiked(original))
+        library.setLiked(original, false)
+        mirror.queue(.liked(original, false))
+        let next = mirror.pending
+        snapshot([original]).confirmPendingLikes(in: &mirror, captured: next)
+        library.reconcile(with: AccountLibrary(liked: [original]), mirror: &mirror)
+        #expect(!library.isLiked(original))
+        #expect(mirror.pending == next)
+    }
+
     @Test func largeSoundCloudAndYouTubeLibrariesDoNotEraseEachOther() {
         let library = Library(directory: nil)
         let youtube = Song(id: "youtube", title: "YT", artistLine: "Artist")
