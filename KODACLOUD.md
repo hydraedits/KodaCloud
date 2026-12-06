@@ -10,6 +10,8 @@ Alternatively enter a public SoundCloud profile URL and sync without signing in.
 
 When a pending Like is already reflected in a complete SoundCloud read, sync clears that pending change without sending it again indefinitely. Failed writes retain their reason (including an HTTP status where available) alongside the pending count. The client supports the website's alternate Like route when the legacy route is unavailable; actual account compatibility still needs on-device verification. Edits and manual sync send account changes sequentially, and newer edits made during a read remain pending.
 
+SoundCloud's Like timestamp can distinguish a new Like made there after an Unlike sent from KodaCloud. That later Like takes precedence over the older write's settling protection; an older or unknown timestamp does not silently undo the local action. Pending local changes still take priority until confirmed. Server timestamp availability/precision and device clock differences can affect this comparison and need on-device validation.
+
 ## Search and playback
 
 Search offers All, YouTube Music, SoundCloud and Your Library scopes. SoundCloud results retain upload IDs, titles, artists, cover art and share links. Streaming prefers the highest-bitrate full supported rendition; Data Saver chooses a lighter rendition. Original artwork is requested first, then a 500-pixel fallback.

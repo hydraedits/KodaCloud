@@ -56,7 +56,9 @@ private final class SoundCloudFixtureProtocol: URLProtocol, @unchecked Sendable 
             let offset = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "offset" })?.value.flatMap(Int.init) ?? 0
             if request.value(forHTTPHeaderField: "X-Fixture") == "partial", offset > 0 { status = 503; response = [:] }
             else {
-                var rows = (offset..<min(1443, offset + 200)).map { ["track": track($0 + 1)] }
+                var rows: [[String: Any]] = (offset..<min(1443, offset + 200)).map {
+                    ["track": track($0 + 1), "created_at": "2026/12/05 23:00:00 +0000"]
+                }
                 if offset > 0 { rows.insert(["track": track(offset)], at: 0) }
                 let next: Any = request.value(forHTTPHeaderField: "X-Fixture") == "foreign"
                     ? "https://evil.test/users/7/track_likes" : offset + 200 < 1443
@@ -91,6 +93,7 @@ private final class SoundCloudFixtureProtocol: URLProtocol, @unchecked Sendable 
         #expect(snapshot.songs.count == 1443)
         #expect(snapshot.songs.last?.id == "sc:1443")
         #expect(snapshot.profile.reportedLikes == 1450)
+        #expect(snapshot.likeDates["sc:42"] == SoundCloudRules.likeDate("2026-12-05T23:00:00Z"))
     }
     @Test func partialAndForeignPaginationThrowRatherThanReturningASnapshot() async {
         await #expect(throws: (any Error).self) { try await client("partial").likes() }

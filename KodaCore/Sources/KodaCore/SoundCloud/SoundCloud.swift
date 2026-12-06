@@ -48,10 +48,14 @@ public struct SoundCloudProfile: Codable, Sendable, Equatable {
 public struct SoundCloudSnapshot: Sendable {
     public var profile: SoundCloudProfile
     public var songs: [Song]
+    public var likeDates: [String: Date] = [:]
 
     /// A failed/ambiguous write may already have reached SoundCloud, or the listener may
     /// have made the same change there. Only confirm changes captured before this read.
     public func confirmPendingLikes(in mirror: inout AccountMirror, captured: [LibraryChange]) {
+        for song in songs where song.isSoundCloud {
+            if let date = likeDates[song.id] { mirror.observeLike(song, at: date) }
+        }
         let liked = Set(songs.map(\.id))
         for change in captured {
             guard case .liked(let song, let on) = change, song.isSoundCloud,
@@ -66,6 +70,19 @@ public struct SoundCloudSnapshot: Sendable {
 
 /// Shared parsing and matching rules are also used by the fixture tests.
 public enum SoundCloudRules {
+    public static func likeDate(_ text: String?) -> Date? {
+        guard let text else { return nil }
+        let iso = ISO8601DateFormatter()
+        if let date = iso.date(from: text) { return date }
+        iso.formatOptions.insert(.withFractionalSeconds)
+        if let date = iso.date(from: text) { return date }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyy/MM/dd HH:mm:ss Z"
+        return formatter.date(from: text)
+    }
+
     public static func profileURL(_ input: String) throws -> URL {
         guard let url = URL(string: input.trimmingCharacters(in: .whitespacesAndNewlines)),
               url.scheme == "https", ["soundcloud.com", "www.soundcloud.com", "m.soundcloud.com"].contains(url.host ?? ""),
@@ -262,7 +279,7 @@ public actor SoundCloudClient {
         else { owner = try await me() }
         let expected = "/users/\(owner.id)/track_likes"
         var page: String? = expected + "?limit=200&linked_partitioning=1"
-        var visited = Set<String>(), seen = Set<String>(), songs: [Song] = []
+        var visited = Set<String>(), seen = Set<String>(), songs: [Song] = [], likeDates: [String: Date] = [:]
         while let next = page {
             try Task.checkCancellation()
             guard visited.insert(next).inserted, visited.count <= 1000,
@@ -274,11 +291,13 @@ public actor SoundCloudClient {
                 let value = row["track"]
                 guard let song = SoundCloudRules.song(value) else { throw SoundCloudError.incomplete }
                 if seen.insert(song.id).inserted { songs.append(song) }
+                if let date = SoundCloudRules.likeDate(row["created_at"].string ?? row["liked_at"].string),
+                   likeDates[song.id].map({ date > $0 }) ?? true { likeDates[song.id] = date }
             }
             page = root["next_href"].nonEmpty
         }
         guard !songs.isEmpty || (owner.reportedLikes ?? 0) == 0 else { throw SoundCloudError.incomplete }
-        return SoundCloudSnapshot(profile: owner, songs: songs)
+        return SoundCloudSnapshot(profile: owner, songs: songs, likeDates: likeDates)
     }
 
     public func setLiked(trackID: String, userID: String, liked: Bool) async throws {

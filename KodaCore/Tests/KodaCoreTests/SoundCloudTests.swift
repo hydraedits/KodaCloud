@@ -3,6 +3,11 @@ import Testing
 @testable import KodaCore
 
 @Suite struct SoundCloudRulesTests {
+    @Test func likeTimestampsUseTheServerDateAndNotTheTracksUploadDate() {
+        #expect(SoundCloudRules.likeDate("2026/12/05 23:00:00 +0000") == SoundCloudRules.likeDate("2026-12-05T23:00:00Z"))
+        #expect(SoundCloudRules.likeDate("2026-12-05T23:00:00.000Z") == SoundCloudRules.likeDate("2026-12-05T23:00:00Z"))
+        #expect(SoundCloudRules.likeDate("not a date") == nil)
+    }
     @Test func profileAndMediaHostsAreBounded() throws {
         #expect(try SoundCloudRules.profileURL("https://soundcloud.com/example/likes").absoluteString == "https://soundcloud.com/example")
         for input in ["http://soundcloud.com/example", "https://evil.test/example", "https://soundcloud.com@evil.test/example", "https://soundcloud.com/you/likes"] {
@@ -57,6 +62,40 @@ import Testing
 
     private func snapshot(_ songs: [Song]) -> SoundCloudSnapshot {
         SoundCloudSnapshot(profile: SoundCloudProfile(id: "7", name: "Fixture", url: URL(string: "https://soundcloud.com/fixture")!, reportedLikes: songs.count), songs: songs)
+    }
+
+    @Test func aNewerSoundCloudLikeSupersedesAnAlreadySentUnlike() {
+        let library = Library(directory: nil)
+        var mirror = AccountMirror()
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        library.reconcile(with: AccountLibrary(liked: [original]), mirror: &mirror, at: start)
+        library.setLiked(original, false)
+        mirror.queue(.liked(original, false))
+        mirror.sent(.liked(original, false), at: start)
+        var stale = snapshot([original])
+        stale.likeDates = [original.id: start - 60]
+        stale.confirmPendingLikes(in: &mirror, captured: [])
+        library.reconcile(with: AccountLibrary(liked: stale.songs), mirror: &mirror, at: start + 5)
+        #expect(!library.isLiked(original))
+        var newer = snapshot([original])
+        newer.likeDates = [original.id: start + 10]
+        newer.confirmPendingLikes(in: &mirror, captured: [])
+        library.reconcile(with: AccountLibrary(liked: newer.songs), mirror: &mirror, at: start + 15)
+        #expect(library.isLiked(original))
+        #expect(mirror.settling.isEmpty)
+    }
+
+    @Test func aServerTimestampNeverCancelsANewerQueuedUnlike() {
+        var mirror = AccountMirror()
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        mirror.queue(.liked(original, false))
+        mirror.sent(.liked(original, false), at: start)
+        mirror.queue(.liked(original, false))
+        var newer = snapshot([original])
+        newer.likeDates = [original.id: start + 10]
+        let captured = mirror.pending
+        newer.confirmPendingLikes(in: &mirror, captured: captured)
+        #expect(mirror.pending == captured)
     }
 
     @Test func aRemoteLikeConfirmsAnUnacknowledgedLocalLike() throws {
