@@ -111,9 +111,14 @@ public enum SoundCloudRules {
                 .split { !$0.isLetter && !$0.isNumber }.map(String.init).filter { !["official", "audio", "video", "lyrics"].contains($0) })
         }
         let versions: Set<String> = ["live", "remix", "cover", "instrumental", "sped", "slowed", "nightcore", "acoustic", "edit", "remaster"]
-        let title = words(original.title), artist = words(original.artistLine)
+        func titleWords(_ song: Song) -> Set<String> {
+            let parts = song.title.replacingOccurrences(of: " – ", with: " - ").replacingOccurrences(of: " — ", with: " - ").components(separatedBy: " - ")
+            let title = parts.count > 1 && words(parts[0]) == words(song.artistLine) ? parts.dropFirst().joined(separator: " - ") : song.title
+            return Set(words(title).map { $0 == "remastered" ? "remaster" : $0 })
+        }
+        let title = titleWords(original), artist = words(original.artistLine)
         return candidates.filter { candidate in
-            let candidateTitle = words(candidate.title), candidateArtist = words(candidate.artistLine)
+            let candidateTitle = titleWords(candidate), candidateArtist = words(candidate.artistLine)
             guard !title.isEmpty, !artist.isEmpty,
                   title.intersection(versions) == candidateTitle.intersection(versions),
                   Double(title.intersection(candidateTitle).count) / Double(title.count) >= 0.85,
@@ -136,7 +141,6 @@ public actor SoundCloudClient {
     private var publicID: String?
     private var publicIDAt = Date.distantPast
     private var discovery: Task<String, Error>?
-    private var tracks: [String: JSON] = [:]
 
     public init(token: String? = nil, session: URLSession? = nil, clientID: String? = nil) {
         self.token = token
@@ -191,6 +195,7 @@ public actor SoundCloudClient {
             request.httpMethod = method
             request.setValue("application/json", forHTTPHeaderField: "Accept")
             request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+            if method != "GET" { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
             if let token { request.setValue("OAuth " + token, forHTTPHeaderField: "Authorization") }
             let (data, response) = try await session.data(for: request)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -220,7 +225,6 @@ public actor SoundCloudClient {
         let root = try await api("/search/tracks", query: [.init(name: "q", value: trimmed), .init(name: "limit", value: "40")])
         return root["collection"].array.filter { $0["kind"].string == "track" }.compactMap { value in
             guard let song = SoundCloudRules.song(value) else { return nil }
-            tracks[song.id] = value
             return song
         }
     }
@@ -242,11 +246,11 @@ public actor SoundCloudClient {
             for row in root["collection"].array {
                 let value = row["track"]
                 guard let song = SoundCloudRules.song(value) else { throw SoundCloudError.incomplete }
-                tracks[song.id] = value
                 if seen.insert(song.id).inserted { songs.append(song) }
             }
             page = root["next_href"].nonEmpty
         }
+        guard !songs.isEmpty || (owner.reportedLikes ?? 0) == 0 else { throw SoundCloudError.incomplete }
         return SoundCloudSnapshot(profile: owner, songs: songs)
     }
 

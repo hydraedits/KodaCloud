@@ -2,6 +2,8 @@
 
 ## KodaCloud integration
 
+`KodaCore/Tests/KodaCoreTests/SoundCloudLiveTests.swift` is an opt-in read-only check of public search, a full approved sample stream, and original artwork; CI runs it with `KODACLOUD_LIVE=1`. Lock-screen artwork requests up to 1200 pixels. SoundCloud songs can join local mixed playlists but are never submitted as YouTube playlist IDs.
+
 `KodaCore/SoundCloud/SoundCloud.swift` supplies namespaced `sc:` songs, public search, complete Likes pagination, best supported full AAC/MP3 streaming, original artwork candidates, and strict YouTube fallback matching. `Song.soundCloud` is optional so old libraries and queues decode. HLS bypasses the progressive file cache and uses the existing AVQueuePlayer and Now Playing controls.
 
 `Koda/App/SoundCloudStore.swift` keeps a separate account mirror/outbox in each profile's `soundcloud.json`, with web-session tokens only in the device Keychain. SoundCloud changes are routed away from the YouTube outbox/history. `Screens/SoundCloudSettingsView.swift` has manual website sign-in, public-profile import, sync feedback and a Likes list; Settings and Library expose it directly. Search scopes are All, YouTube Music, SoundCloud and Your Library on iPhone and Mac. Full SoundCloud downloads/radio and CarPlay browsing are not implemented. No API tokens or developer app secrets belong in source, build configuration or logs. Product display name is KodaCloud; bundle IDs stay compatible with installed Koda. Update checks target hydraedits/KodaCloud.

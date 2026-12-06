@@ -418,7 +418,7 @@ struct AddToPlaylistSheet: View {
     @State private var sending: Set<String> = []
 
     private var songIDs: Set<String> { Set(target.songs.map(\.id)) }
-    private var signedIn: Bool { app.roster.active.isSignedIn && !app.roster.active.isExpired }
+    private var signedIn: Bool { app.roster.active.isSignedIn && !app.roster.active.isExpired && !target.songs.contains(where: \.isSoundCloud) }
 
     var body: some View {
         NavigationStack {

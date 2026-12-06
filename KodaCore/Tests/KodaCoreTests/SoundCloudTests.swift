@@ -46,6 +46,9 @@ import Testing
         let preview = Song(id: "preview", title: "Still Life", artistLine: "Kane Parsons", duration: 30)
         #expect(SoundCloudRules.fallbackMatch(original: original, candidates: [live, preview, exact])?.id == exact.id)
         #expect(SoundCloudRules.fallbackMatch(original: original, candidates: [live, preview]) == nil)
+        var prefixed = original
+        prefixed.title = "Kane Parsons – Still Life"
+        #expect(SoundCloudRules.fallbackMatch(original: prefixed, candidates: [exact])?.id == exact.id)
     }
 }
 

@@ -343,12 +343,14 @@ extension AppModel {
     /// The account's own playlists, with whether each holds `songs` where YouTube says; nil
     /// signed out or when it couldn't be asked.
     func accountPlaylists(holding songs: [Song]) async -> [EditablePlaylist]? {
+        guard !songs.contains(where: \.isSoundCloud) else { return nil }
         let ids = songs.map(\.id)
         return await commentWrite { try await $0.editablePlaylists(for: ids) }
     }
 
     /// Add the songs to one of the account's playlists, or take them out; whether it went.
     func setSongs(_ songs: [Song], inAccountPlaylist playlistId: String, _ isIn: Bool) async -> Bool {
+        guard !songs.contains(where: \.isSoundCloud) else { return false }
         let ids = songs.map(\.id)
         return await commentWrite { music in
             if isIn {

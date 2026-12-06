@@ -194,11 +194,11 @@ final class AppModel {
             player.volume = UserDefaults.standard.float(forKey: "volume")
         }
         player.artworkLoader = { @MainActor url in
-            guard let image = await ImagePipeline.shared.image(url, pixels: 600) else { return nil }
+            guard let image = await ImagePipeline.shared.image(url, pixels: 1200) else { return nil }
             return ImagePipeline.nowPlayingArtwork(image)
         }
         player.animatedArtworkLoader = { @MainActor [weak self] song in
-            guard let self else { return [:] }
+            guard let self, !song.isSoundCloud else { return [:] }
             return await LockScreenAnimatedArt.artwork(for: song, app: self)
         }
         connectAccounts()

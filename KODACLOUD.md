@@ -23,3 +23,5 @@ SoundCloud audio stays on the existing AVQueuePlayer pipeline, including Lock Sc
 - Native sign-in, account writes and playback on a real iPhone need a signed-in device test. Fixture tests do not establish live account compatibility.
 
 Run `cd KodaCore && swift test`. The GitHub build also compiles the native iOS app and produces an unsigned IPA for Sideloadly, SideStore or AltStore.
+
+The browser-session approach was checked against SoundCloud's web API behavior and the public SoundClear client's protocol documentation (https://github.com/gaboxdev/soundcloudapp); no SoundClear implementation is included. CI's optional `KODACLOUD_LIVE=1` test makes read-only requests for the approved public sample to validate search, full HLS duration and original artwork. It never signs in or changes an account.

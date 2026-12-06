@@ -1602,7 +1602,7 @@ public final class Player {
         infoCenter.playbackState = wantsToPlay ? .playing : .paused
         updateRemoteCommandState()
 
-        if let url = song.artwork?.url(pixels: 600), nowPlayingArtworkFor != url, let loader = artworkLoader {
+        if let url = song.artwork?.url(pixels: 1200), nowPlayingArtworkFor != url, let loader = artworkLoader {
             nowPlayingArtworkFor = url
             let songId = song.id
             Task {

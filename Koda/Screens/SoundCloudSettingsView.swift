@@ -100,6 +100,9 @@ private struct SoundCloudSignIn: View {
         self.profileID = profileID; self.complete = complete
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = WKWebsiteDataStore(forIdentifier: profileID)
+        #if os(iOS)
+        configuration.defaultWebpagePreferences.preferredContentMode = .desktop
+        #endif
         _webView = State(initialValue: WKWebView(frame: .zero, configuration: configuration))
     }
     var body: some View {

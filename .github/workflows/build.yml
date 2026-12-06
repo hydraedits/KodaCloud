@@ -38,6 +38,10 @@ jobs:
             build 2>&1 | tee build.log | tail -n 40 \
             || { echo "::group::Errors"; grep -E "error:" build.log | sort -u | head -100; echo "::endgroup::"; exit 1; }
 
+      - name: Check live public SoundCloud search, stream and artwork
+        working-directory: KodaCore
+        run: KODACLOUD_LIVE=1 swift test --filter SoundCloudLiveTests
+
       # The app and its widgets share a folder (an App Group) so the Now Playing widget can show
       # what's playing. The installer's signer only gives the app what the bundle says it wants,
       # and reads that from the code signature: so each bundle gets an ad-hoc one that carries
