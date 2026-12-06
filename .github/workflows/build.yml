@@ -63,12 +63,15 @@ jobs:
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/Koda.app Payload/
           zip -qry Koda.ipa Payload
+          shasum -a 256 Koda.ipa > SHA256.txt
           ls -lh Koda.ipa
 
       - uses: actions/upload-artifact@v7
         with:
-          name: Koda-${{ github.sha }}
-          path: Koda.ipa
+          name: KodaCloud-${{ github.sha }}
+          path: |
+            Koda.ipa
+            SHA256.txt
           retention-days: 30
 
   # The Mac app: SwiftUI on AppKit (target KodaMac), one binary for Apple silicon and Intel.

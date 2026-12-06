@@ -14,6 +14,8 @@ public struct ResolvedStream: Sendable, Equatable {
     public var expiresAt: Date?
     /// The lighter format Data Saver picked: never kept as the song's file, which should be the best one.
     public var isDataSaver = false
+    /// HLS is handed directly to AVFoundation, never to the progressive file cache.
+    public var isHLS = false
 
     func isFresh(at now: Date = Date()) -> Bool {
         guard let expiresAt else { return true }

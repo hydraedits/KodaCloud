@@ -1,5 +1,11 @@
 # Koda — map for Claude
 
+## KodaCloud integration
+
+`KodaCore/SoundCloud/SoundCloud.swift` supplies namespaced `sc:` songs, public search, complete Likes pagination, best supported full AAC/MP3 streaming, original artwork candidates, and strict YouTube fallback matching. `Song.soundCloud` is optional so old libraries and queues decode. HLS bypasses the progressive file cache and uses the existing AVQueuePlayer and Now Playing controls.
+
+`Koda/App/SoundCloudStore.swift` keeps a separate account mirror/outbox in each profile's `soundcloud.json`, with web-session tokens only in the device Keychain. SoundCloud changes are routed away from the YouTube outbox/history. `Screens/SoundCloudSettingsView.swift` has manual website sign-in, public-profile import, sync feedback and a Likes list; Settings and Library expose it directly. Search scopes are All, YouTube Music, SoundCloud and Your Library on iPhone and Mac. Full SoundCloud downloads/radio and CarPlay browsing are not implemented. No API tokens or developer app secrets belong in source, build configuration or logs. Product display name is KodaCloud; bundle IDs stay compatible with installed Koda. Update checks target hydraedits/KodaCloud.
+
 A YouTube Music client in SwiftUI: an iPhone app plus a native Mac app (SwiftUI on AppKit, macOS 26, universal; Catalyst was dropped in 0.4). iOS 26 deployment target, Liquid Glass. Swift 6, `@Observable`, no third-party packages. The Apple sibling of Koda for Android (`E:\Ivors\Developement\open-source\Koda`), built for Apple's platforms rather than ported: copy Android's ideas where they serve users here, never its layouts or habits.
 
 ## Rules

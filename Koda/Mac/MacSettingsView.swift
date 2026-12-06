@@ -5,13 +5,14 @@ import UniformTypeIdentifiers
 
 /// A part of the Mac's Settings window.
 enum MacSettingsPane: String, CaseIterable, Identifiable {
-    case profile, playback, lyrics, appearance, lastFM, discord, privacy, storage, backup, about
+    case profile, soundcloud, playback, lyrics, appearance, lastFM, discord, privacy, storage, backup, about
 
     var id: Self { self }
 
     var title: String {
         switch self {
         case .profile: "Profiles"
+        case .soundcloud: "SoundCloud"
         case .playback: "Playback"
         case .lyrics: "Lyrics"
         case .appearance: "Appearance"
@@ -27,6 +28,7 @@ enum MacSettingsPane: String, CaseIterable, Identifiable {
     var systemImage: String {
         switch self {
         case .profile: "person.crop.circle.fill"
+        case .soundcloud: "cloud.fill"
         case .playback: "play.fill"
         case .lyrics: "quote.bubble.fill"
         case .appearance: "circle.lefthalf.filled"
@@ -42,6 +44,7 @@ enum MacSettingsPane: String, CaseIterable, Identifiable {
     var tint: Color {
         switch self {
         case .profile: .accentColor
+        case .soundcloud: .orange
         case .playback: .indigo
         case .lyrics: .purple
         case .appearance: .blue
@@ -137,6 +140,7 @@ struct MacSettingsView: View {
     private func paneContent(_ pane: MacSettingsPane) -> some View {
         switch pane {
         case .profile: MacProfilePane()
+        case .soundcloud: NavigationStack { SoundCloudSettingsView() }
         case .playback: MacPlaybackPane()
         case .lyrics: MacLyricsPane()
         case .appearance: MacAppearancePane()

@@ -6,7 +6,7 @@ import SwiftUI
 final class SearchModel {
     /// YouTube Music's catalogue, or the listener's own library, as Music's two search scopes.
     enum Scope: Hashable {
-        case catalog, library
+        case catalog, youtube, soundcloud, library
     }
 
     var query = ""
@@ -15,6 +15,8 @@ final class SearchModel {
     var scope: Scope = .catalog
     private(set) var suggestions: [String] = []
     private(set) var results: LoadState<SearchResults>?
+    private(set) var soundCloudResults: LoadState<[Song]>?
+    private let guestSoundCloud = SoundCloudClient()
     /// Last launch's moods first, so the tiles are there at once; refreshed once per model.
     private(set) var moods: [Mood] = SearchModel.launchMoods
     private var moodsFresh = false
@@ -61,7 +63,7 @@ final class SearchModel {
 
     func suggest(music: YouTubeMusic) async {
         let text = query.trimmingCharacters(in: .whitespaces)
-        guard scope == .catalog, !text.isEmpty, submitted != text else {
+        guard scope != .library, scope != .soundcloud, !text.isEmpty, submitted != text else {
             suggestions = []
             return
         }
@@ -82,21 +84,24 @@ final class SearchModel {
 
     func run(music: YouTubeMusic) async {
         guard let submitted else { return }
-        let filter = filter
-        results = .loading
-        do {
-            let found = try await music.search(submitted, filter: filter)
-            guard self.submitted == submitted, self.filter == filter else { return }
-            results = .loaded(found)
-        } catch {
-            guard self.submitted == submitted, self.filter == filter else { return }
-            results = .failed(error.friendlyMessage)
-        }
+        let filter = filter, scope = scope
+        guard scope != .library else { return }
+        let searchesYouTube = scope != .soundcloud
+        let searchesSoundCloud = scope != .youtube && (scope == .soundcloud || filter == .all || filter == .songs)
+        results = searchesYouTube ? .loading : nil
+        soundCloudResults = searchesSoundCloud ? .loading : nil
+        async let youtube: SearchResults? = searchesYouTube ? (try? music.search(submitted, filter: filter)) : nil
+        async let soundcloud: [Song]? = searchesSoundCloud ? (try? guestSoundCloud.search(submitted)) : nil
+        let (found, uploads) = await (youtube, soundcloud)
+        guard self.submitted == submitted, self.filter == filter, self.scope == scope, !Task.isCancelled else { return }
+        if searchesYouTube { results = found.map { .loaded($0) } ?? .failed("YouTube Music could not be reached. Try again.") }
+        if searchesSoundCloud { soundCloudResults = uploads.map { .loaded($0) } ?? .failed("SoundCloud could not be reached. Try again.") }
     }
 
     func clear() {
         submitted = nil
         results = nil
+        soundCloudResults = nil
         filter = .all
     }
 }
@@ -126,8 +131,13 @@ struct SearchView: View {
         .navigationTitle("Search")
         .searchable(text: $model.query, prompt: model.scope == .library ? "Your Library" : "Songs, artists, albums or a link")
         .searchScopes($model.scope, activation: .onSearchPresentation) {
-            Text("YouTube Music").tag(SearchModel.Scope.catalog)
+            Text("All").tag(SearchModel.Scope.catalog)
+            Text("YouTube Music").tag(SearchModel.Scope.youtube)
+            Text("SoundCloud").tag(SearchModel.Scope.soundcloud)
             Text("Your Library").tag(SearchModel.Scope.library)
+        }
+        .onChange(of: model.scope) { _, scope in
+            if scope != .library, model.submitted != nil { Task { await model.run(music: app.music) } }
         }
         .onSubmit(of: .search) { submit(model.query) }
         .onChange(of: model.query) { _, text in
@@ -166,13 +176,16 @@ struct SearchView: View {
             return
         }
         // The library's matches are already showing as you type.
-        guard model.scope == .catalog else { return }
+        guard model.scope != .library else { return }
         if app.settings.savesSearchHistory { library.recordSearch(text) }
         Task { await model.search(text, music: app.music) }
     }
 
     private var suggestionsList: some View {
         List {
+            if model.scope == .soundcloud {
+                Button { submit(model.query) } label: { Label("Search SoundCloud for “\(model.query)”", systemImage: "magnifyingglass") }
+            }
             if let link = YouTubeLink(text: model.query) {
                 Button { submit(model.query) } label: {
                     Label(link.openTitle, systemImage: "link")
@@ -303,9 +316,31 @@ struct SearchResultsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                FilterChips(selection: $model.filter)
-                    .onChange(of: model.filter) { Task { await model.run(music: app.music) } }
+                if model.scope != .soundcloud {
+                    FilterChips(selection: $model.filter)
+                        .onChange(of: model.filter) { Task { await model.run(music: app.music) } }
+                }
+                if let uploads = model.soundCloudResults {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            SectionHeader(title: "SoundCloud")
+                            Spacer()
+                            if model.scope == .catalog {
+                                Button("Show All") { model.scope = .soundcloud }
+                                    .font(.scaled(.subheadline))
+                            }
+                        }
+                        AsyncContent(state: uploads, retry: { await model.run(music: app.music) }) { songs in
+                            if songs.isEmpty { Text("No SoundCloud tracks found.").foregroundStyle(.secondary) }
+                            ForEach(Array(songs.prefix(model.scope == .soundcloud ? 40 : 5))) { song in
+                                SongRow(song: song) { player.play([song]) }
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                }
                 if let results = model.results {
+                    if model.scope == .catalog { SectionHeader(title: "YouTube Music").padding(.horizontal, 20) }
                     AsyncContent(state: results, retry: { await model.run(music: app.music) }) { found in
                         if found.isEmpty {
                             ContentUnavailableView.search(text: model.submitted ?? "")

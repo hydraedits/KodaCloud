@@ -240,6 +240,8 @@ public final class Player {
     var stallTimeout: Duration = .seconds(15)
     /// Test seam: rewrite a stream before it is played.
     var streamRewriter: ((ResolvedStream) -> ResolvedStream)?
+    /// Other catalogues share this player's queue and native system controls.
+    @ObservationIgnored public var externalStream: (@MainActor (Song, StreamQuality) async throws -> ResolvedStream)?
     private var generation = 0
     private var nextGeneration = 0
     /// Occurrences already retried after a mid-play failure, so a broken song is skipped rather than looped.
@@ -357,6 +359,7 @@ public final class Player {
     /// Play `song` and follow it with its radio.
     public func startRadio(from song: Song) {
         play([song])
+        guard !song.isSoundCloud else { return }
         let seed = queue.current?.id
         Task {
             guard let radio = try? await music.radio(for: song.id) else { return }
@@ -716,6 +719,10 @@ public final class Player {
 
     /// The song's audio: its file when the phone holds all of it, else a stream from YouTube.
     private func audio(for song: Song) async throws -> ResolvedStream {
+        if song.isSoundCloud {
+            guard let externalStream else { throw SoundCloudError.unavailable }
+            return try await externalStream(song, streamQuality)
+        }
         if let file = audioStore?.completeStream(song.id) { return file }
         return try await music.stream(for: song.id, quality: streamQuality)
     }
@@ -724,7 +731,7 @@ public final class Player {
         let stream = streamRewriter?(original) ?? original
         let asset: AVURLAsset
         // A Data Saver stream isn't kept: the song's file should be the best it can be.
-        if !stream.url.isFileURL, cachesWhileStreaming, !stream.isDataSaver, streamRewriter == nil, let audioStore,
+        if !stream.isHLS, !song.isSoundCloud, !stream.url.isFileURL, cachesWhileStreaming, !stream.isDataSaver, streamRewriter == nil, let audioStore,
            let loader = CachingLoader(stream: stream, song: song, store: audioStore) {
             asset = loader.makeAsset()
         } else {

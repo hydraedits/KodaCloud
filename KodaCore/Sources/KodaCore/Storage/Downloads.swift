@@ -141,7 +141,7 @@ public final class Downloads {
 
     public func download(_ songs: [Song]) {
         var seen = Set<String>()
-        let fresh = songs.filter { state(of: $0) == .none && seen.insert($0.id).inserted }
+        let fresh = songs.filter { !$0.isSoundCloud && state(of: $0) == .none && seen.insert($0.id).inserted }
         guard !fresh.isEmpty else { return }
         // A new run starts counting from nothing.
         if progress == nil {

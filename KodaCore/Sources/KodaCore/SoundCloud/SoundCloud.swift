@@ -1,0 +1,296 @@
+import Foundation
+
+public struct SoundCloudIdentity: Codable, Hashable, Sendable {
+    public var trackID: String
+    public var permalink: URL?
+    public var policy: String?
+    public init(trackID: String, permalink: URL? = nil, policy: String? = nil) {
+        self.trackID = trackID; self.permalink = permalink; self.policy = policy
+    }
+}
+
+extension Song {
+    public var isSoundCloud: Bool { id.hasPrefix("sc:") }
+    public var soundCloudID: String? {
+        guard isSoundCloud else { return nil }
+        let value = String(id.dropFirst(3))
+        return !value.isEmpty && value.allSatisfy(\.isNumber) ? value : nil
+    }
+    public var shareURL: URL? {
+        isSoundCloud ? soundCloud?.permalink : URL(string: "https://music.youtube.com/watch?v=\(id)")
+    }
+}
+
+public enum SoundCloudError: LocalizedError, Equatable {
+    case signedOut, unavailable, invalidProfile, incomplete, network, noMatch
+    public var errorDescription: String? {
+        switch self {
+        case .signedOut: "Connect to SoundCloud again to sync your account."
+        case .unavailable: "A full SoundCloud stream is unavailable."
+        case .invalidProfile: "Use an https://soundcloud.com/username profile link."
+        case .incomplete: "SoundCloud did not return a complete Likes list. Your library has not changed."
+        case .network: "SoundCloud could not be reached. Please try again."
+        case .noMatch: "No confident full-length YouTube match was found for this SoundCloud upload."
+        }
+    }
+}
+
+public struct SoundCloudProfile: Codable, Sendable, Equatable {
+    public var id: String
+    public var name: String
+    public var url: URL
+    public var reportedLikes: Int?
+}
+
+public struct SoundCloudSnapshot: Sendable {
+    public var profile: SoundCloudProfile
+    public var songs: [Song]
+}
+
+/// Shared parsing and matching rules are also used by the fixture tests.
+public enum SoundCloudRules {
+    public static func profileURL(_ input: String) throws -> URL {
+        guard let url = URL(string: input.trimmingCharacters(in: .whitespacesAndNewlines)),
+              url.scheme == "https", ["soundcloud.com", "www.soundcloud.com", "m.soundcloud.com"].contains(url.host ?? ""),
+              url.user == nil, url.password == nil, url.port == nil else { throw SoundCloudError.invalidProfile }
+        let parts = url.path.split(separator: "/").map(String.init)
+        guard parts.count == 1 || (parts.count == 2 && parts[1] == "likes"), let name = parts.first,
+              name.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil,
+              !["you", "discover", "stream", "search", "charts", "upload", "settings"].contains(name.lowercased()) else {
+            throw SoundCloudError.invalidProfile
+        }
+        return URL(string: "https://soundcloud.com/\(name)")!
+    }
+
+    public static func mediaURL(_ input: String) -> URL? {
+        guard let url = URL(string: input), url.scheme == "https", url.user == nil, url.password == nil, url.port == nil,
+              let host = url.host, host == "playback.media-streaming.soundcloud.cloud" || host.hasSuffix(".sndcdn.com"),
+              !host.contains("preview"), !url.path.lowercased().contains("/preview/") else { return nil }
+        return url
+    }
+
+    public static func artworkURLs(_ input: URL) -> [URL] {
+        guard input.scheme == "https", input.host?.hasSuffix(".sndcdn.com") == true else { return [input] }
+        let path = input.path.replacingOccurrences(of: "-(large|small|badge|crop|t[0-9]+x[0-9]+|original)\\.[A-Za-z0-9]+$", with: "", options: .regularExpression)
+        guard path != input.path, let host = input.host else { return [input] }
+        let root = "https://\(host)\(path)"
+        return [root + "-original.jpg", root + "-original.png", root + "-t500x500.jpg", input.absoluteString]
+            .compactMap(URL.init(string:)).reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
+    }
+
+    public static func song(_ track: JSON) -> Song? {
+        guard let numeric = track["id"].int, numeric > 0 else { return nil }
+        let id = String(numeric)
+        let title = track["title"].nonEmpty ?? "Unavailable SoundCloud track \(id)"
+        let artist = track["publisher_metadata"]["artist"].nonEmpty ?? track["user"]["username"].nonEmpty ?? "Unknown artist"
+        let image = (track["artwork_url"].nonEmpty ?? track["user"]["avatar_url"].nonEmpty).flatMap(URL.init(string:))
+        return Song(id: "sc:\(id)", title: title, artistLine: artist,
+                    duration: (track["full_duration"].double ?? track["duration"].double).map { $0 / 1000 },
+                    artwork: image.map { Artwork(url: artworkURLs($0).first ?? $0) },
+                    soundCloud: SoundCloudIdentity(trackID: id, permalink: track["permalink_url"].string.flatMap(URL.init(string:)),
+                                                   policy: track["policy"].string))
+    }
+
+    public static func renditionScore(_ rendition: JSON, durationMS: Double) -> Int? {
+        let mime = rendition["format"]["mime_type"].string ?? ""
+        let transport = rendition["format"]["protocol"].string ?? ""
+        guard ["hls", "progressive"].contains(transport), rendition["snipped"].bool != true,
+              mime.hasPrefix("audio/mp4") || mime.hasPrefix("audio/mpeg"),
+              rendition["duration"].double.map({ $0 + 4000 >= durationMS }) ?? true else { return nil }
+        let preset = rendition["preset"].string ?? ""
+        let rate = preset.range(of: "(64|96|128|160|192|256|320)k", options: .regularExpression)
+            .flatMap { Int(preset[$0].dropLast()) }
+            ?? (rendition["quality"].string == "hq" ? 256 : mime.hasPrefix("audio/mpeg") ? 128 : 96)
+        return rate * 10 + (mime.hasPrefix("audio/mp4") ? 1 : 0)
+    }
+
+    /// Matching never silently substitutes a live, sped-up or otherwise different version.
+    public static func fallbackMatch(original: Song, candidates: [Song]) -> Song? {
+        func words(_ text: String) -> Set<String> {
+            Set(text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+                .split { !$0.isLetter && !$0.isNumber }.map(String.init).filter { !["official", "audio", "video", "lyrics"].contains($0) })
+        }
+        let versions: Set<String> = ["live", "remix", "cover", "instrumental", "sped", "slowed", "nightcore", "acoustic", "edit", "remaster"]
+        let title = words(original.title), artist = words(original.artistLine)
+        return candidates.filter { candidate in
+            let candidateTitle = words(candidate.title), candidateArtist = words(candidate.artistLine)
+            guard !title.isEmpty, !artist.isEmpty,
+                  title.intersection(versions) == candidateTitle.intersection(versions),
+                  Double(title.intersection(candidateTitle).count) / Double(title.count) >= 0.85,
+                  Double(artist.intersection(candidateArtist).count) / Double(artist.count) >= 0.7 else { return false }
+            if let a = original.duration, let b = candidate.duration, a > 0, b > 0 { return abs(a - b) <= max(4, a * 0.03) }
+            return false
+        }.min { abs(($0.duration ?? 0) - (original.duration ?? 0)) < abs(($1.duration ?? 0) - (original.duration ?? 0)) }
+    }
+}
+
+private final class SoundCloudRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
+}
+
+/// Public reads and user-approved web-session writes go directly to SoundCloud. No token reaches our hosting.
+public actor SoundCloudClient {
+    private let session: URLSession
+    private let token: String?
+    private var publicID: String?
+    private var publicIDAt = Date.distantPast
+    private var discovery: Task<String, Error>?
+    private var tracks: [String: JSON] = [:]
+
+    public init(token: String? = nil, session: URLSession? = nil, clientID: String? = nil) {
+        self.token = token
+        self.publicID = clientID
+        if clientID != nil { self.publicIDAt = Date() }
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 30
+        self.session = session ?? URLSession(configuration: config, delegate: SoundCloudRedirects(), delegateQueue: nil)
+    }
+
+    public var connected: Bool { token != nil }
+
+    private func clientID() async throws -> String {
+        if let publicID, Date().timeIntervalSince(publicIDAt) < 6 * 3600 { return publicID }
+        if let discovery { return try await discovery.value }
+        let session = session
+        let work = Task<String, Error> {
+            let (page, response) = try await session.data(from: URL(string: "https://soundcloud.com/")!)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw SoundCloudError.network }
+            let html = String(decoding: page, as: UTF8.self)
+            let regex = try NSRegularExpression(pattern: "https://a-v2\\.sndcdn\\.com/assets/[^\"\\s]+\\.js")
+            let scripts = regex.matches(in: html, range: NSRange(html.startIndex..., in: html)).compactMap { Range($0.range, in: html).map { String(html[$0]) } }
+            for script in scripts.reversed().prefix(16) {
+                try Task.checkCancellation()
+                let (data, response) = try await session.data(from: URL(string: script)!)
+                guard (response as? HTTPURLResponse)?.statusCode == 200 else { continue }
+                let body = String(decoding: data, as: UTF8.self)
+                let pattern = try NSRegularExpression(pattern: "client_id\\s*[:=]\\s*[\"']([A-Za-z0-9]{20,})[\"']")
+                if let match = pattern.firstMatch(in: body, range: NSRange(body.startIndex..., in: body)), let range = Range(match.range(at: 1), in: body) {
+                    return String(body[range])
+                }
+            }
+            throw SoundCloudError.network
+        }
+        discovery = work
+        defer { discovery = nil }
+        let found = try await work.value
+        publicID = found; publicIDAt = Date()
+        return found
+    }
+
+    private func api(_ path: String, query: [URLQueryItem] = [], method: String = "GET", authenticated: Bool = false) async throws -> JSON {
+        guard var url = URLComponents(string: path.hasPrefix("https:") ? path : "https://api-v2.soundcloud.com" + path),
+              url.scheme == "https", url.host == "api-v2.soundcloud.com", url.user == nil, url.password == nil, url.port == nil else { throw SoundCloudError.incomplete }
+        if authenticated, token == nil { throw SoundCloudError.signedOut }
+        for attempt in 0..<2 {
+            let identifier = try await clientID()
+            let names = Set(query.map(\.name) + ["client_id"])
+            url.queryItems = (url.queryItems ?? []).filter { !names.contains($0.name) } + query + [URLQueryItem(name: "client_id", value: identifier)]
+            guard let address = url.url else { throw SoundCloudError.network }
+            var request = URLRequest(url: address)
+            request.httpMethod = method
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+            if let token { request.setValue("OAuth " + token, forHTTPHeaderField: "Authorization") }
+            let (data, response) = try await session.data(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if status == 401 || status == 403 {
+                if token != nil { throw SoundCloudError.signedOut }
+                if attempt == 0 { publicID = nil; continue }
+            }
+            guard (200..<300).contains(status) else { throw status == 404 ? SoundCloudError.unavailable : SoundCloudError.network }
+            guard data.count <= 20 * 1024 * 1024 else { throw SoundCloudError.incomplete }
+            return data.isEmpty ? .null : try JSON(data: data)
+        }
+        throw SoundCloudError.network
+    }
+
+    private func profile(_ value: JSON) throws -> SoundCloudProfile {
+        guard let id = value["id"].int, let link = value["permalink_url"].string.flatMap(URL.init(string:)),
+              value["kind"].string == "user" else { throw SoundCloudError.invalidProfile }
+        return SoundCloudProfile(id: String(id), name: value["username"].string ?? "SoundCloud", url: link,
+                                 reportedLikes: value["track_likes_count"].int ?? value["likes_count"].int)
+    }
+
+    public func me() async throws -> SoundCloudProfile { try profile(await api("/me", authenticated: true)) }
+
+    public func search(_ text: String) async throws -> [Song] {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= 300 else { return [] }
+        let root = try await api("/search/tracks", query: [.init(name: "q", value: trimmed), .init(name: "limit", value: "40")])
+        return root["collection"].array.filter { $0["kind"].string == "track" }.compactMap { value in
+            guard let song = SoundCloudRules.song(value) else { return nil }
+            tracks[song.id] = value
+            return song
+        }
+    }
+
+    public func likes(publicProfile: String? = nil) async throws -> SoundCloudSnapshot {
+        let owner: SoundCloudProfile
+        if let publicProfile { owner = try profile(await api("/resolve", query: [.init(name: "url", value: try SoundCloudRules.profileURL(publicProfile).absoluteString)])) }
+        else { owner = try await me() }
+        let expected = "/users/\(owner.id)/track_likes"
+        var page: String? = expected + "?limit=200&linked_partitioning=1"
+        var visited = Set<String>(), seen = Set<String>(), songs: [Song] = []
+        while let next = page {
+            try Task.checkCancellation()
+            guard visited.insert(next).inserted, visited.count <= 1000,
+                  let url = URL(string: next, relativeTo: URL(string: "https://api-v2.soundcloud.com")!),
+                  url.host == "api-v2.soundcloud.com", url.scheme == "https", url.path == expected else { throw SoundCloudError.incomplete }
+            let root = try await api(url.absoluteString)
+            guard root["collection"].exists else { throw SoundCloudError.incomplete }
+            for row in root["collection"].array {
+                let value = row["track"]
+                guard let song = SoundCloudRules.song(value) else { throw SoundCloudError.incomplete }
+                tracks[song.id] = value
+                if seen.insert(song.id).inserted { songs.append(song) }
+            }
+            page = root["next_href"].nonEmpty
+        }
+        return SoundCloudSnapshot(profile: owner, songs: songs)
+    }
+
+    public func setLiked(trackID: String, userID: String, liked: Bool) async throws {
+        guard !trackID.isEmpty, trackID.allSatisfy(\.isNumber), !userID.isEmpty, userID.allSatisfy(\.isNumber) else { throw SoundCloudError.incomplete }
+        _ = try await api("/users/\(userID)/track_likes/\(trackID)", method: liked ? "PUT" : "DELETE", authenticated: true)
+    }
+
+    public func stream(for song: Song, quality: StreamQuality = .high) async throws -> ResolvedStream {
+        guard let id = song.soundCloudID else { throw SoundCloudError.unavailable }
+        // Details are refreshed: a Likes snapshot can contain stale signed transcodings.
+        let track = try await api("/tracks/\(id)")
+        guard !["SNIP", "BLOCK"].contains(track["policy"].string ?? ""), track["streamable"].bool != false else { throw SoundCloudError.unavailable }
+        let duration = track["full_duration"].double ?? track["duration"].double ?? 0
+        let renditions = track["media"]["transcodings"].array.compactMap { row -> (JSON, Int)? in
+            SoundCloudRules.renditionScore(row, durationMS: duration).map { (row, $0) }
+        }.sorted { quality == .high ? $0.1 > $1.1 : $0.1 < $1.1 }
+        for (row, _) in renditions {
+            guard let path = row["url"].string, var parts = URLComponents(string: path), parts.host == "api-v2.soundcloud.com" else { continue }
+            if let authorization = track["track_authorization"].string { parts.queryItems = (parts.queryItems ?? []) + [.init(name: "track_authorization", value: authorization)] }
+            guard let request = parts.url else { continue }
+            let result: JSON
+            do { result = try await api(request.absoluteString) }
+            catch SoundCloudError.unavailable { continue }
+            guard let address = result["url"].string.flatMap(SoundCloudRules.mediaURL) else { continue }
+            var stream = ResolvedStream(videoId: song.id, url: address, userAgent: "Mozilla/5.0", itag: 0,
+                                        duration: duration > 0 ? duration / 1000 : song.duration, expiresAt: Date().addingTimeInterval(240))
+            stream.isDataSaver = quality == .dataSaver
+            stream.isHLS = row["format"]["protocol"].string == "hls"
+            return stream
+        }
+        throw SoundCloudError.unavailable
+    }
+
+    public func streamWithFallback(for song: Song, quality: StreamQuality, youtube: YouTubeMusic) async throws -> ResolvedStream {
+        do { return try await stream(for: song, quality: quality) }
+        catch is CancellationError { throw CancellationError() }
+        catch {
+            let found = try await youtube.search("\(song.artistLine) \(song.title)", filter: .songs)
+            guard let match = SoundCloudRules.fallbackMatch(original: song, candidates: found.songs + found.videos) else { throw SoundCloudError.noMatch }
+            var stream = try await youtube.stream(for: match.id, quality: quality)
+            // The cache and queue remain the original SoundCloud upload, including its artwork.
+            stream.videoId = song.id
+            return stream
+        }
+    }
+}

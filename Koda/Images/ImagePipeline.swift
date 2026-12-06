@@ -50,9 +50,13 @@ actor ImagePipeline {
         if let hit = memory.object(forKey: key as NSString) { return hit }
         if let running = inFlight[key] { return await running.value }
         let task = Task<PlatformImage?, Never> {
-            guard let (data, response) = try? await session.data(from: url),
-                  (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-            return Self.downsample(data, pixels: pixels)
+            for candidate in SoundCloudRules.artworkURLs(url) {
+                guard let (data, response) = try? await session.data(from: candidate),
+                      (response as? HTTPURLResponse)?.statusCode == 200,
+                      let image = Self.downsample(data, pixels: pixels) else { continue }
+                return image
+            }
+            return nil
         }
         inFlight[key] = task
         let image = await task.value

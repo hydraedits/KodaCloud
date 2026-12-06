@@ -12,13 +12,15 @@ struct SongMenuItems: View {
         Section {
             Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { player.playNext([song]) }
             Button("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") { player.addToQueue([song]) }
-            Button("Start Radio", systemImage: "dot.radiowaves.left.and.right") { player.startRadio(from: song) }
+            if !song.isSoundCloud {
+                Button("Start Radio", systemImage: "dot.radiowaves.left.and.right") { player.startRadio(from: song) }
+            }
         }
         Section {
             let liked = library.isLiked(song)
             Button(liked ? "Remove from Liked" : "Like", systemImage: liked ? "heart.slash" : "heart") { library.toggleLike(song) }
             AddToPlaylistMenu(songs: [song])
-            DownloadMenuItem(song: song)
+            if !song.isSoundCloud { DownloadMenuItem(song: song) }
             PinMenuItem(pin: .song(song))
             if let album = song.album {
                 Button("Go to Album", systemImage: "square.stack") {
@@ -26,8 +28,10 @@ struct SongMenuItems: View {
                 }
             }
             GoToArtistItems(song: song) { model.open(.artist($0)) }
-            ShareLink(item: URL(string: "https://music.youtube.com/watch?v=\(song.id)")!) {
-                Label("Share", systemImage: "square.and.arrow.up")
+            if let link = song.shareURL {
+                ShareLink(item: link) {
+                    Label("Share", systemImage: "square.and.arrow.up")
+                }
             }
         }
         Section {

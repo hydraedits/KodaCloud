@@ -1,3 +1,9 @@
+# KodaCloud
+
+An iKoda-based music player adding SoundCloud search, two-way Likes syncing and best-available streaming while retaining the native iPhone interface and system playback controls. [Setup, validation and limitations](KODACLOUD.md).
+
+Fork: [hydraedits/KodaCloud](https://github.com/hydraedits/KodaCloud). Upstream documentation and credits follow.
+
 <p align="center">
   <img src="docs/icon.png" width="120" alt="Koda icon"/>
 </p>

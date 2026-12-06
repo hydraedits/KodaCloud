@@ -44,6 +44,17 @@ struct LibraryView: View {
                     PinnedGrid()
                 }
                 VStack(spacing: 0) {
+                    NavigationLink { SoundCloudLikesView() } label: {
+                        HStack(spacing: 14) {
+                            Image(systemName: "cloud.fill").foregroundStyle(.orange).frame(width: 40)
+                            Text("SoundCloud Likes").foregroundStyle(.primary)
+                            Spacer()
+                            Text("\(library.liked.filter(\.isSoundCloud).count)").foregroundStyle(.secondary)
+                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                        }
+                        .padding(.vertical, 12)
+                    }
+                    Divider().padding(.leading, 56)
                     LibraryLink(title: "Liked Songs", systemImage: "heart.fill", tint: .pink, count: library.liked.count,
                                 route: .songs(title: "Liked Songs", source: .liked))
                         .contextMenu { PinMenuItem(pin: .liked) }
@@ -98,7 +109,10 @@ struct LibraryView: View {
         }
         .navigationTitle("Library")
         // A signed-in profile's pull brings in what changed on the account elsewhere.
-        .refreshable { if app.roster.active.isSignedIn { await app.refreshAccount() } }
+        .refreshable {
+            if app.roster.active.isSignedIn { await app.refreshAccount() }
+            await app.soundCloud.sync()
+        }
         #if os(iOS)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {

@@ -13,6 +13,7 @@ extension AppModel {
     /// At launch: the active profile's session, YouTube's verdicts, and the listener's own likes
     /// and saves going to their account.
     func connectAccounts() {
+        soundCloud.activate(profile: roster.activeID, directory: roster.folder(for: roster.activeID), library: library)
         library.onChange = { [weak self] change in self?.send(change) }
         let scrobble = player.onItemHeard
         player.onItemHeard = { [weak self] item, seconds in
@@ -39,6 +40,7 @@ extension AppModel {
 
     /// Back on screen: a session the locked Keychain kept back, and a sync if the last is old.
     func accountsBecameActive() {
+        soundCloud.syncIfDue()
         if needsSessionRead {
             needsSessionRead = false
             let active = roster.active
@@ -50,6 +52,7 @@ extension AppModel {
     /// Requests follow the profile switched to: its session, or none for a device profile, and a
     /// new visitor identity whenever an account is on either side.
     func moveSession(from leaving: KodaProfile, to profile: KodaProfile) {
+        soundCloud.activate(profile: profile.id, directory: roster.folder(for: profile.id), library: library)
         enqueueAccountWork { [self] in
             await activateSession(for: profile)
             if leaving.isSignedIn || profile.isSignedIn { await music.renewVisitorIdentity() }
@@ -210,6 +213,10 @@ extension AppModel {
 
     /// A like or save the listener made: remembered until the account has it, and sent now.
     private func send(_ change: LibraryChange) {
+        if case .liked(let song, _) = change, song.isSoundCloud {
+            soundCloud.changed(change)
+            return
+        }
         let profile = roster.active
         guard profile.isSignedIn else { return }
         let id = profile.id
@@ -401,6 +408,7 @@ extension AppModel {
     /// that and listening history isn't paused (a pause keeps everything from leaving, as it
     /// does for Last.fm and Discord).
     private func heardForHistory(_ item: QueueItem, _ seconds: TimeInterval) {
+        guard !item.song.isSoundCloud else { return }
         guard historyThreshold.add(seconds, to: item.id, duration: item.song.duration) else { return }
         let profile = roster.active
         guard profile.isSignedIn, !profile.isExpired, profile.sendsPlaysToYouTube, settings.savesListeningHistory else { return }

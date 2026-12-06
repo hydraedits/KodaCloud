@@ -36,8 +36,8 @@ final class UpdateCenter {
     @ObservationIgnored var beforeRelaunch: (() -> Void)?
 
     /// The repository Koda is released from.
-    static let releases = URL(string: "https://github.com/Ivorisnoob/iKoda/releases")!
-    private static let feed = URL(string: "https://api.github.com/repos/Ivorisnoob/iKoda/releases/latest")!
+    static let releases = URL(string: "https://github.com/hydraedits/KodaCloud/releases")!
+    private static let feed = URL(string: "https://api.github.com/repos/hydraedits/KodaCloud/releases/latest")!
 
     private enum Keys {
         static let automatic = "koda.updates.automatic"

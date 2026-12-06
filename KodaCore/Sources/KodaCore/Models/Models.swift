@@ -69,9 +69,13 @@ public struct Song: Identifiable, Hashable, Codable, Sendable {
     public var isVideo: Bool
     public var year: Int?
 
+    /// Kept with the original upload even when another service supplies its audio.
+    public var soundCloud: SoundCloudIdentity?
+
     public init(
         id: String, title: String, artistLine: String, artists: [ArtistRef] = [], album: AlbumRef? = nil,
-        duration: TimeInterval? = nil, artwork: Artwork? = nil, isVideo: Bool = false, year: Int? = nil
+        duration: TimeInterval? = nil, artwork: Artwork? = nil, isVideo: Bool = false, year: Int? = nil,
+        soundCloud: SoundCloudIdentity? = nil
     ) {
         self.id = id
         self.title = title
@@ -82,6 +86,7 @@ public struct Song: Identifiable, Hashable, Codable, Sendable {
         self.artwork = artwork
         self.isVideo = isVideo
         self.year = year
+        self.soundCloud = soundCloud
     }
 }
 

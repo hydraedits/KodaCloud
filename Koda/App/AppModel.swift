@@ -9,6 +9,7 @@ final class AppModel {
     let music: YouTubeMusic
     let player: Player
     let library: Library
+    let soundCloud = SoundCloudStore()
     let lyrics = LyricsClient()
     /// Animated album covers; the loops live in Caches, which the system may clear.
     let motionArtwork: MotionArtwork
@@ -201,6 +202,11 @@ final class AppModel {
             return await LockScreenAnimatedArt.artwork(for: song, app: self)
         }
         connectAccounts()
+        player.externalStream = { [weak self] song, quality in
+            guard let self else { throw CancellationError() }
+            let client = self.soundCloud.client
+            return try await client.streamWithFallback(for: song, quality: quality, youtube: self.music)
+        }
         Task { [weak self, motionArtwork] in
             let known = await motionArtwork.knownAlbumCovers()
             self?.albumMotion.merge(known) { found, _ in found }
@@ -249,6 +255,7 @@ final class AppModel {
         forgetVideoState()
         Snapshot.remove("home-\(id.uuidString)")
         forgetAccount(of: id)
+        soundCloud.forget(id)
         if let next { moveSession(from: profile, to: next) }
     }
 

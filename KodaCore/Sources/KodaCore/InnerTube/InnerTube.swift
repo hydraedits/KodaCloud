@@ -323,6 +323,7 @@ public final class YouTubeMusic: Sendable {
 
     /// The radio that follows `videoId`, the seed itself first.
     public func radio(for videoId: String) async throws -> (songs: [Song], continuation: String?) {
+        guard !videoId.hasPrefix("sc:") else { return ([], nil) }
         let root = try await api.music("next", [
             "videoId": videoId, "playlistId": "RDAMVM" + videoId, "isAudioOnly": true,
             "tunerSettingValue": "AUTOMIX_SETTING_NORMAL",
@@ -340,7 +341,8 @@ public final class YouTubeMusic: Sendable {
     /// The song as YouTube Music's player knows it, album included: for a song that reached
     /// Koda without one (some lists leave it out).
     public func songDetails(_ videoId: String) async throws -> Song? {
-        Pages.queue(try await api.music("next", ["videoId": videoId, "isAudioOnly": true])).songs.first { $0.id == videoId }
+        guard !videoId.hasPrefix("sc:") else { return nil }
+        return Pages.queue(try await api.music("next", ["videoId": videoId, "isAudioOnly": true])).songs.first { $0.id == videoId }
     }
 
     /// A playlist's own play queue (`RDCLAK…` mixes, artist mixes).
