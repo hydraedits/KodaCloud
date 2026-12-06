@@ -207,19 +207,28 @@ public struct SoundCloudAccountResponse: Sendable {
     public init(data: Data, status: Int) { self.data = data; self.status = status }
 }
 
-public typealias SoundCloudAccountWrite = @Sendable (URLRequest) async throws -> SoundCloudAccountResponse
+public typealias SoundCloudAccountRequest = @Sendable (URLRequest) async throws -> SoundCloudAccountResponse
+public typealias SoundCloudAccountWrite = SoundCloudAccountRequest
+public typealias SoundCloudSessionRefresh = @Sendable () async throws -> String
 
 public actor SoundCloudClient {
     private let session: URLSession
-    private let token: String?
+    private var token: String?
     private let accountWrite: SoundCloudAccountWrite?
+    private let accountRead: SoundCloudAccountRequest?
+    private let sessionRefresh: SoundCloudSessionRefresh?
+    private var renewal: Task<String, Error>?
     private var publicID: String?
     private var publicIDAt = Date.distantPast
     private var discovery: Task<String, Error>?
 
-    public init(token: String? = nil, session: URLSession? = nil, clientID: String? = nil, accountWrite: SoundCloudAccountWrite? = nil) {
+    public init(token: String? = nil, session: URLSession? = nil, clientID: String? = nil,
+                accountWrite: SoundCloudAccountWrite? = nil, accountRead: SoundCloudAccountRequest? = nil,
+                sessionRefresh: SoundCloudSessionRefresh? = nil) {
         self.token = token
         self.accountWrite = accountWrite
+        self.accountRead = accountRead
+        self.sessionRefresh = sessionRefresh
         self.publicID = clientID
         if clientID != nil { self.publicIDAt = Date() }
         let config = URLSessionConfiguration.ephemeral
@@ -229,7 +238,7 @@ public actor SoundCloudClient {
 
     public var connected: Bool { token != nil }
 
-    private func clientID() async throws -> String {
+    private func clientID(for token: String?) async throws -> String {
         if let token, let identifier = SoundCloudRules.sessionClientID(token) { return identifier }
         if let publicID, Date().timeIntervalSince(publicIDAt) < 6 * 3600 { return publicID }
         if let discovery { return try await discovery.value }
@@ -259,14 +268,30 @@ public actor SoundCloudClient {
         return found
     }
 
+    private func renewSession(replacing failedToken: String) async throws {
+        guard token == failedToken else { return }
+        guard let sessionRefresh else { throw SoundCloudError.signedOut }
+        let ownsRenewal = renewal == nil
+        let work = renewal ?? Task { try await sessionRefresh() }
+        renewal = work
+        defer { if ownsRenewal { renewal = nil } }
+        let replacement = try await work.value
+        try Task.checkCancellation()
+        guard !replacement.isEmpty, replacement != failedToken else { throw SoundCloudError.signedOut }
+        if token == failedToken { token = replacement }
+    }
+
     private func api(_ path: String, query: [URLQueryItem] = [], method: String = "GET", authenticated: Bool = false,
-                     body: Data? = nil, decodeResponse: Bool = true, mobileAccountWrite: Bool = false) async throws -> JSON {
-        let host = mobileAccountWrite ? "api-mobi.soundcloud.com" : "api-v2.soundcloud.com"
+                     body: Data? = nil, decodeResponse: Bool = true) async throws -> JSON {
+        let host = method != "GET" && token.flatMap(SoundCloudRules.sessionClientID) != nil ? "api-mobi.soundcloud.com" : "api-v2.soundcloud.com"
         guard var url = URLComponents(string: path.hasPrefix("https:") ? path : "https://" + host + path),
               url.scheme == "https", url.host == host, url.user == nil, url.password == nil, url.port == nil else { throw SoundCloudError.incomplete }
         if authenticated, token == nil { throw SoundCloudError.signedOut }
         for attempt in 0..<2 {
-            let identifier = try await clientID()
+            let requestToken = token
+            let mobileAccountWrite = method != "GET" && requestToken.flatMap(SoundCloudRules.sessionClientID) != nil
+            if method != "GET" { url.host = mobileAccountWrite ? "api-mobi.soundcloud.com" : "api-v2.soundcloud.com" }
+            let identifier = try await clientID(for: requestToken)
             let names = Set(query.map(\.name) + ["client_id"])
             url.queryItems = (url.queryItems ?? []).filter { !names.contains($0.name) } + query + [URLQueryItem(name: "client_id", value: identifier)]
             guard let address = url.url else { throw SoundCloudError.network }
@@ -281,8 +306,8 @@ public actor SoundCloudClient {
                 request.setValue("https://m.soundcloud.com", forHTTPHeaderField: "Origin")
                 request.setValue("https://m.soundcloud.com/", forHTTPHeaderField: "Referer")
             }
-            if let token { request.setValue("OAuth " + token, forHTTPHeaderField: "Authorization") }
-            let data: Data, status: Int
+            if let requestToken { request.setValue("OAuth " + requestToken, forHTTPHeaderField: "Authorization") }
+            var data: Data, status: Int
             if authenticated, method != "GET", let accountWrite {
                 let result = try await accountWrite(request)
                 data = result.data; status = result.status
@@ -290,9 +315,20 @@ public actor SoundCloudClient {
                 let result = try await session.data(for: request)
                 data = result.0; status = (result.1 as? HTTPURLResponse)?.statusCode ?? 0
             }
+            // Some account reads require the same verified browser context as writes.
+            // Public search, streams and arbitrary API paths never enter this transport.
+            if status == 403, requestToken != nil, method == "GET", let accountRead,
+               url.path == "/me" || url.path.range(of: #"^/users/[0-9]+/track_likes$"#, options: .regularExpression) != nil {
+                let result = try await accountRead(request)
+                data = result.data; status = result.status
+            }
+            if status == 401, let requestToken, sessionRefresh != nil, attempt == 0 {
+                try await renewSession(replacing: requestToken)
+                continue
+            }
             if status == 401 || status == 403 {
-                if token != nil {
-                    throw status == 401 || method == "GET" ? SoundCloudError.signedOut : SoundCloudError.requestFailed(status)
+                if requestToken != nil {
+                    throw status == 401 ? SoundCloudError.signedOut : SoundCloudError.requestFailed(status)
                 }
                 if attempt == 0 { publicID = nil; continue }
             }
@@ -358,15 +394,14 @@ public actor SoundCloudClient {
         guard !trackID.isEmpty, trackID.allSatisfy(\.isNumber), !userID.isEmpty, userID.allSatisfy(\.isNumber) else { throw SoundCloudError.incomplete }
         let method = liked ? "PUT" : "DELETE"
         // SoundCloud's mobile website uses ApiWeb's mobile host for these account writes.
-        let mobile = token.flatMap(SoundCloudRules.sessionClientID) != nil
         do {
-            _ = try await api("/users/\(userID)/track_likes/\(trackID)", method: method, authenticated: true, decodeResponse: false, mobileAccountWrite: mobile)
+            _ = try await api("/users/\(userID)/track_likes/\(trackID)", method: method, authenticated: true, decodeResponse: false)
         } catch SoundCloudError.requestFailed(let status) where [404, 405, 422].contains(status) {
             // SoundCloud's website has used both routes. Only try the alternate on an
             // unsupported route/schema, never on auth, rate-limit, or transient failures.
             guard try await me().id == userID else { throw SoundCloudError.signedOut }
             let body = liked ? try JSONSerialization.data(withJSONObject: ["item_urn": "soundcloud:tracks:\(trackID)"]) : nil
-            _ = try await api("/me/likes/\(trackID)", method: method, authenticated: true, body: body, decodeResponse: false, mobileAccountWrite: mobile)
+            _ = try await api("/me/likes/\(trackID)", method: method, authenticated: true, body: body, decodeResponse: false)
         }
     }
 

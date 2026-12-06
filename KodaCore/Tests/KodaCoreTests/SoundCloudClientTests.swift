@@ -18,7 +18,15 @@ private final class SoundCloudFixtureProtocol: URLProtocol, @unchecked Sendable 
         let scenario = request.value(forHTTPHeaderField: "X-Fixture") ?? ""
         var response: Any = owner, status = 200
         var rawBody: Data?
-        if scenario.hasPrefix("mobile-"), url.path == "/me" {
+        if scenario == "always-expired" || (scenario == "expired" && request.value(forHTTPHeaderField: "Authorization") != "OAuth fresh-session") {
+            status = 401; response = [:]
+        } else if scenario.hasPrefix("read-status-") {
+            status = Int(scenario.split(separator: "-").last ?? "") ?? 500; response = [:]
+        } else if scenario == "rotating-session" {
+            let identifier = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "client_id" }?.value
+            let token = request.value(forHTTPHeaderField: "Authorization")?.replacingOccurrences(of: "OAuth ", with: "") ?? ""
+            status = identifier == "RenewedClient0123456789ABCDEF" && SoundCloudRules.sessionClientID(token) == identifier ? 200 : 401
+        } else if scenario.hasPrefix("mobile-"), url.path == "/me" {
             let identifier = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "client_id" }?.value
             status = identifier == "MobileClient0123456789ABCDEF" && request.value(forHTTPHeaderField: "Authorization")?.hasPrefix("OAuth header.") == true ? 200 : 401
         } else if request.httpMethod == "PUT" || request.httpMethod == "DELETE" {
@@ -92,6 +100,98 @@ private final class SoundCloudFixtureProtocol: URLProtocol, @unchecked Sendable 
 }
 
 @Suite struct SoundCloudClientTests {
+    private actor Renewals {
+        var count = 0
+        let replacement: String
+        init(_ replacement: String = "fresh-session") { self.replacement = replacement }
+        func refresh() async throws -> String {
+            count += 1
+            try await Task.sleep(for: .milliseconds(30))
+            return replacement
+        }
+    }
+
+    private actor BrowserReads {
+        var requests: [URLRequest] = []
+        let requiresFreshToken: Bool
+        init(requiresFreshToken: Bool = false) { self.requiresFreshToken = requiresFreshToken }
+        func send(_ request: URLRequest) throws -> SoundCloudAccountResponse {
+            requests.append(request)
+            if requiresFreshToken, request.value(forHTTPHeaderField: "Authorization") != "OAuth fresh-session" {
+                return SoundCloudAccountResponse(data: Data(), status: 401)
+            }
+            let owner: [String: Any] = ["kind": "user", "id": 7, "username": "Fixture", "permalink_url": "https://soundcloud.com/fixture", "likes_count": 0]
+            let body: [String: Any] = request.url?.path == "/me" ? owner : ["collection": [], "next_href": NSNull()]
+            return SoundCloudAccountResponse(data: try JSONSerialization.data(withJSONObject: body), status: 200)
+        }
+    }
+
+    private func recoveryClient(_ scenario: String, renewals: Renewals, browser: BrowserReads? = nil, token: String = "expired-session") -> SoundCloudClient {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [SoundCloudFixtureProtocol.self]
+        config.httpAdditionalHeaders = ["X-Fixture": scenario]
+        let read: SoundCloudAccountRequest?
+        if let browser { read = { request in try await browser.send(request) } }
+        else { read = nil }
+        return SoundCloudClient(token: token, session: URLSession(configuration: config), clientID: "fixture-client-id",
+                                accountRead: read, sessionRefresh: { try await renewals.refresh() })
+    }
+
+    @Test func expiredSessionIsRenewedOnceAndCompletePaginationContinues() async throws {
+        let renewals = Renewals()
+        let snapshot = try await recoveryClient("expired", renewals: renewals).likes()
+        #expect(snapshot.songs.count == 1443)
+        #expect(await renewals.count == 1)
+    }
+
+    @Test func concurrentExpiredRequestsShareOneRenewal() async throws {
+        let renewals = Renewals(), api = recoveryClient("expired", renewals: renewals)
+        async let first = api.me()
+        async let second = api.me()
+        let owners = try await [first, second]
+        #expect(owners.allSatisfy { $0.id == "7" })
+        #expect(await renewals.count == 1)
+    }
+
+    @Test func rejectedReplacementDoesNotCauseAnInfiniteSignInLoop() async {
+        let renewals = Renewals()
+        await #expect(throws: SoundCloudError.signedOut) { try await recoveryClient("always-expired", renewals: renewals).me() }
+        #expect(await renewals.count == 1)
+    }
+
+    @Test(arguments: [403, 429, 503]) func forbiddenLimitsAndServerReadsDoNotClaimSessionExpiry(status: Int) async {
+        let renewals = Renewals()
+        await #expect(throws: SoundCloudError.requestFailed(status)) { try await recoveryClient("read-status-\(status)", renewals: renewals).me() }
+        #expect(await renewals.count == 0)
+    }
+
+    @Test func forbiddenAccountReadsUseTheBrowserButPublicSearchDoesNot() async throws {
+        let renewals = Renewals(), browser = BrowserReads()
+        let api = recoveryClient("read-status-403", renewals: renewals, browser: browser)
+        #expect(try await api.likes().songs.isEmpty)
+        await #expect(throws: SoundCloudError.requestFailed(403)) { try await api.search("fixture") }
+        #expect(await browser.requests.map { $0.url?.path } == ["/me", "/users/7/track_likes"])
+        #expect(await renewals.count == 0)
+    }
+
+    @Test func browserReadCanConfirmExpiryBeforeOneRenewal() async throws {
+        let renewals = Renewals(), browser = BrowserReads(requiresFreshToken: true)
+        #expect(try await recoveryClient("read-status-403", renewals: renewals, browser: browser).me().id == "7")
+        #expect(await browser.requests.count == 2)
+        #expect(await renewals.count == 1)
+    }
+
+    @Test func renewedMobileTokenUsesItsNewIssuingClient() async throws {
+        func jwt(_ client: String) -> String {
+            let data = try! JSONSerialization.data(withJSONObject: ["client_id": client])
+            return "header." + data.base64EncodedString().replacingOccurrences(of: "=", with: "") + ".signature"
+        }
+        let renewals = Renewals(jwt("RenewedClient0123456789ABCDEF"))
+        let api = recoveryClient("rotating-session", renewals: renewals, token: jwt("ExpiredClient0123456789ABCDEF"))
+        #expect(try await api.me().id == "7")
+        #expect(await renewals.count == 1)
+    }
+
     private actor BrowserWrites {
         var requests: [URLRequest] = []
         let status: Int

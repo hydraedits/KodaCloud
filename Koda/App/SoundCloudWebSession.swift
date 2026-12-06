@@ -26,22 +26,30 @@ final class SoundCloudWebSession {
 
     func verified() { needsVerification = false }
 
+    func reloadForSessionRefresh() async throws {
+        guard !needsVerification else { throw SoundCloudError.verificationRequired }
+        // Let SoundCloud renew its own website cookies; never construct a refresh grant
+        // using a developer secret or copy another browser's session.
+        webView.load(URLRequest(url: URL(string: "https://soundcloud.com/")!, cachePolicy: .reloadIgnoringLocalCacheData))
+        try await waitForPage()
+    }
+
+    func sessionTokens() async -> [String] {
+        SoundCloudRules.sessionTokens(from: await webView.configuration.websiteDataStore.httpCookieStore.allCookies())
+    }
+
     func request(_ request: URLRequest) async throws -> SoundCloudAccountResponse {
         guard !needsVerification else { throw SoundCloudError.verificationRequired }
         guard let url = request.url, url.scheme == "https",
               ["api-v2.soundcloud.com", "api-mobi.soundcloud.com"].contains(url.host ?? ""),
               url.user == nil, url.password == nil, url.port == nil,
-              ["PUT", "DELETE"].contains(request.httpMethod ?? ""),
-              url.path.range(of: #"^/(users/[0-9]+/track_likes/[0-9]+|me/likes/[0-9]+)$"#, options: .regularExpression) != nil else {
+              (request.httpMethod == "GET" && (url.path == "/me" || url.path.range(of: #"^/users/[0-9]+/track_likes$"#, options: .regularExpression) != nil))
+                || (["PUT", "DELETE"].contains(request.httpMethod ?? "")
+                    && url.path.range(of: #"^/(users/[0-9]+/track_likes/[0-9]+|me/likes/[0-9]+)$"#, options: .regularExpression) != nil) else {
             throw SoundCloudError.incomplete
         }
         if webView.url == nil { webView.load(URLRequest(url: URL(string: "https://soundcloud.com/")!)) }
-        for _ in 0..<200 {
-            try Task.checkCancellation()
-            if !webView.isLoading, trustedPage { break }
-            try await Task.sleep(for: .milliseconds(100))
-        }
-        guard trustedPage, !webView.isLoading else { throw SoundCloudError.network }
+        try await waitForPage()
 
         var headers = ["Accept": "application/json"]
         if let authorization = request.value(forHTTPHeaderField: "Authorization") { headers["Authorization"] = authorization }
@@ -68,6 +76,15 @@ final class SoundCloudWebSession {
             throw SoundCloudError.verificationRequired
         }
         return SoundCloudAccountResponse(data: data, status: status)
+    }
+
+    private func waitForPage() async throws {
+        for _ in 0..<200 {
+            try Task.checkCancellation()
+            if !webView.isLoading, trustedPage { return }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        throw SoundCloudError.network
     }
 
     private var trustedPage: Bool {

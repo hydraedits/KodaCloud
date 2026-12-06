@@ -72,8 +72,46 @@ final class SoundCloudStore {
         webSession = session
         let token = SoundCloudKeychain.read(profile)
         connected = token != nil
-        client = SoundCloudClient(token: token, accountWrite: { request in try await session.request(request) })
+        client = makeClient(token: token, profile: profile, stamp: generation, session: session)
         syncIfDue()
+    }
+
+    private func makeClient(token: String?, profile: UUID, stamp: UUID, session: SoundCloudWebSession) -> SoundCloudClient {
+        SoundCloudClient(token: token,
+            accountWrite: { request in try await session.request(request) },
+            accountRead: { request in try await session.request(request) },
+            sessionRefresh: { [weak self] in
+                guard let self else { throw CancellationError() }
+                return try await self.refreshSession(profile: profile, stamp: stamp, session: session)
+            })
+    }
+
+    private func refreshSession(profile: UUID, stamp: UUID, session: SoundCloudWebSession) async throws -> String {
+        guard stamp == generation, profile == profileID, connected, let ownerID = state.profile?.id else { throw CancellationError() }
+        var attempted = Set([SoundCloudKeychain.read(profile)].compactMap { $0 })
+        try await session.reloadForSessionRefresh()
+        // Website refresh can finish after navigation. Validate each new cookie once,
+        // and never accept a different account for this profile's durable outbox.
+        for _ in 0..<20 {
+            try Task.checkCancellation()
+            guard stamp == generation, profile == profileID else { throw CancellationError() }
+            for token in await session.sessionTokens() where attempted.count < 4 && attempted.insert(token).inserted {
+                let candidate = SoundCloudClient(token: token,
+                    accountRead: { request in try await session.request(request) })
+                do {
+                    let owner = try await candidate.me()
+                    guard owner.id == ownerID else { continue }
+                    try Task.checkCancellation()
+                    guard stamp == generation, profile == profileID else { throw CancellationError() }
+                    try SoundCloudKeychain.save(token, profile)
+                    return token
+                } catch SoundCloudError.signedOut {
+                    continue
+                }
+            }
+            try await Task.sleep(for: .milliseconds(500))
+        }
+        throw SoundCloudError.signedOut
     }
 
     private func persist() throws {
@@ -88,6 +126,9 @@ final class SoundCloudStore {
         let candidate = SoundCloudClient(token: token, accountWrite: { request in
             guard let session else { throw SoundCloudError.signedOut }
             return try await session.request(request)
+        }, accountRead: { request in
+            guard let session else { throw SoundCloudError.signedOut }
+            return try await session.request(request)
         })
         let owner = try await candidate.me()
         try Task.checkCancellation()
@@ -97,7 +138,8 @@ final class SoundCloudStore {
         // Never replay another SoundCloud account's offline likes against this one.
         if state.profile?.id != owner.id { state.mirror = AccountMirror(); writeFailure = nil }
         state.profile = owner; state.publicURL = owner.url.absoluteString
-        publicURL = state.publicURL; accountName = owner.name; client = candidate; connected = true
+        publicURL = state.publicURL; accountName = owner.name; connected = true
+        if let session { client = makeClient(token: token, profile: id, stamp: stamp, session: session) }
         try persist()
         // Account validation completes sign-in; importing a large library continues after dismissal.
         refresh?.cancel()
