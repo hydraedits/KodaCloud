@@ -6,6 +6,7 @@ DerivedData/
 build/
 .probe/
 *.ipa
+__pycache__/
 
 # Scratch work: drafts, artwork, probes. Never committed.
 .scratchpad/
