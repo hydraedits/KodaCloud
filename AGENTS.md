@@ -35,6 +35,6 @@ KodaCloud is hydraedits' iKoda fork. Use this file for the shared Codex/Claude w
 
 ## Shipping
 
-Builds for testing are unsigned CI IPAs, re-signed through the owner's chosen sideloading tool (currently Sideloadly). Verify the selected artifact belongs to the intended commit and check its checksum. Preserve the existing app's bundle identity and data. A log showing InstallComplete and Done verifies installation, not in-app behavior. Do not delete the existing app as routine troubleshooting.
+Builds for testing are unsigned CI IPAs, re-signed through the owner's chosen sideloading tool (currently SideStore). Verify the selected artifact belongs to the intended commit and check its checksum. Preserve the existing app's bundle identity and data. A successful installation verifies installation, not in-app behavior. Do not delete the existing app as routine troubleshooting. See `docs/sidestore.md` for the source URL, signing renewal and publication steps. Publishing a release updates the source; a CI build or PR commit alone does not.
 
 Publishing a release, merging a PR, and installing a build follow the owner's request for that session. Do not auto-merge upstream or publish releases merely because a check passed. Keep version/build numbers consistent and preserve existing packaging and app-group entitlements.
