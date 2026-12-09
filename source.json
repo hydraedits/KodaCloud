@@ -1,0 +1,45 @@
+{
+  "name": "KodaCloud",
+  "identifier": "hydraedits.KodaCloud.source",
+  "subtitle": "SoundCloud and YouTube Music, together.",
+  "description": "Published KodaCloud iPhone builds, including explicitly published test releases. A GPL-3.0 fork of iKoda by Ivorisnoob.",
+  "iconURL": "https://raw.githubusercontent.com/hydraedits/KodaCloud/main/docs/icon.png",
+  "website": "https://github.com/hydraedits/KodaCloud",
+  "tintColor": "#3a2ea6",
+  "apps": [
+    {
+      "name": "KodaCloud",
+      "bundleIdentifier": "ivors.Koda",
+      "developerName": "hydraedits · based on iKoda by Ivorisnoob",
+      "subtitle": "SoundCloud and YouTube Music, together.",
+      "localizedDescription": "KodaCloud adds SoundCloud search, Likes syncing, original artwork and supported full-stream playback alongside YouTube Music in iKoda's native iPhone interface. Available audio quality depends on the provider and account.\n\nPublished test builds may still need device validation; read each release's notes. Update over the installed app with the same Apple Account to preserve its data.\n\nGPL-3.0. Based on iKoda by Ivorisnoob: https://github.com/Ivorisnoob/iKoda",
+      "iconURL": "https://raw.githubusercontent.com/hydraedits/KodaCloud/main/docs/icon.png",
+      "tintColor": "#3a2ea6",
+      "category": "entertainment",
+      "screenshots": [],
+      "versions": [
+        {
+          "version": "0.4.1",
+          "buildVersion": "6",
+          "date": "2026-12-09T03:01:44Z",
+          "localizedDescription": "Initial SideStore distribution of the existing KodaCloud CI build already installed by the owner. Test build: signed-in SoundCloud Like/re-Like validation remains in issue #2.\r\n\r\nSource commit: 307f83e1a3099cfa22d60eea86c02a373e67055e\r\nBuilt PR merge checkout: 4a82183bbea34c5aa206f563668d395b115e3a8b\r\nCI: https://github.com/hydraedits/KodaCloud/actions/runs/47610247280\r\n\r\nValidation: 330 core tests in 54 suites, native iOS and universal Mac builds, and the read-only Still Life full-stream/original-artwork check passed. IPA metadata, bundle IDs and checksum verified before upload.\r\n\r\nIPA SHA256: 9d015a8fe6c64c1b654690a0fe28f3712986a6ee0f391b4efa7e013829d1ea46\r\n\r\nInstall Koda.ipa through SideStore with the same Apple Account, over the existing app. Keep both extensions. Bundle IDs remain ivors.Koda, ivors.Koda.Share and ivors.Koda.Widgets. Do not delete the installed app.\r\n\r\nKodaCloud is hydraedits’ GPL-3.0 fork of iKoda by Ivorisnoob. Newer work in PR #22 is separate and not included.",
+          "downloadURL": "https://github.com/hydraedits/KodaCloud/releases/download/ios-0.4.1-6/Koda.ipa",
+          "size": 12131374,
+          "minOSVersion": "26.0"
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [
+          "com.apple.security.application-groups"
+        ],
+        "privacy": {
+          "NSMicrophoneUsageDescription": "Koda listens only while you search by voice.",
+          "NSPhotoLibraryAddUsageDescription": "Koda saves lyric cards you choose to save to your photos.",
+          "NSPhotoLibraryUsageDescription": "Koda uses a photo you pick as your profile picture. It stays on this iPhone.",
+          "NSSpeechRecognitionUsageDescription": "Koda turns what you say into a search. On iPhones that support it, this happens on the device."
+        }
+      }
+    }
+  ],
+  "news": []
+}
