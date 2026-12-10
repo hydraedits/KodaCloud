@@ -2,6 +2,7 @@ import Foundation
 import KodaCore
 import Observation
 import Security
+import WebKit
 
 private nonisolated struct SoundCloudState: Codable {
     var profile: SoundCloudProfile?
@@ -26,10 +27,11 @@ private nonisolated enum SoundCloudKeychain {
         let q = query(id), data = Data(token.utf8)
         let status = SecItemUpdate(q as CFDictionary, [kSecValueData as String: data] as CFDictionary)
         if status == errSecSuccess { return }
-        guard status == errSecItemNotFound else { throw SoundCloudError.signedOut }
+        guard status == errSecItemNotFound else { throw SoundCloudError.secureStorage(status) }
         var add = q; add[kSecValueData as String] = data
         add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        guard SecItemAdd(add as CFDictionary, nil) == errSecSuccess else { throw SoundCloudError.signedOut }
+        let added = SecItemAdd(add as CFDictionary, nil)
+        guard added == errSecSuccess else { throw SoundCloudError.secureStorage(added) }
     }
     static func remove(_ id: UUID) { SecItemDelete(query(id) as CFDictionary) }
 }
@@ -43,13 +45,17 @@ final class SoundCloudStore {
     private(set) var lastSync: Date?
     var publicURL = ""
     private(set) var client = SoundCloudClient()
-    @ObservationIgnored private var state = SoundCloudState()
+    private(set) var webSession: SoundCloudWebSession?
+    var needsVerification: Bool { webSession?.needsVerification ?? false }
+    private var state = SoundCloudState()
+    private var writeFailure: String?
     @ObservationIgnored private var profileID: UUID?
     @ObservationIgnored private var directory: URL?
     @ObservationIgnored private var library: Library?
     @ObservationIgnored private var generation = UUID()
     @ObservationIgnored private var writes: Task<Void, Never>?
     @ObservationIgnored private var refresh: Task<Void, Never>?
+    @ObservationIgnored private var lastSyncAttempt: Date?
 
     var pendingCount: Int { state.mirror.pending.count }
     var remoteProfile: SoundCloudProfile? { state.profile }
@@ -57,13 +63,55 @@ final class SoundCloudStore {
 
     func activate(profile: UUID, directory: URL?, library: Library) {
         guard profileID != profile else { return }
-        writes?.cancel(); refresh?.cancel(); generation = UUID(); syncing = false; message = nil
+        writes?.cancel(); refresh?.cancel(); generation = UUID(); syncing = false; message = nil; writeFailure = nil
+        lastSyncAttempt = nil
         profileID = profile; self.directory = directory; self.library = library
         state = file.flatMap { try? Data(contentsOf: $0) }.flatMap { try? JSONDecoder().decode(SoundCloudState.self, from: $0) } ?? SoundCloudState()
         publicURL = state.publicURL; accountName = state.profile?.name; lastSync = state.lastSync
+        let session = SoundCloudWebSession(profile: profile)
+        webSession = session
         let token = SoundCloudKeychain.read(profile)
-        connected = token != nil; client = SoundCloudClient(token: token)
+        connected = token != nil
+        client = makeClient(token: token, profile: profile, stamp: generation, session: session)
         syncIfDue()
+    }
+
+    private func makeClient(token: String?, profile: UUID, stamp: UUID, session: SoundCloudWebSession) -> SoundCloudClient {
+        SoundCloudClient(token: token,
+            accountWrite: { request in try await session.request(request) },
+            accountRead: { request in try await session.request(request) },
+            sessionRefresh: { [weak self] in
+                guard let self else { throw CancellationError() }
+                return try await self.refreshSession(profile: profile, stamp: stamp, session: session)
+            })
+    }
+
+    private func refreshSession(profile: UUID, stamp: UUID, session: SoundCloudWebSession) async throws -> String {
+        guard stamp == generation, profile == profileID, connected, let ownerID = state.profile?.id else { throw CancellationError() }
+        var attempted = Set([SoundCloudKeychain.read(profile)].compactMap { $0 })
+        try await session.reloadForSessionRefresh()
+        // Website refresh can finish after navigation. Validate each new cookie once,
+        // and never accept a different account for this profile's durable outbox.
+        for _ in 0..<20 {
+            try Task.checkCancellation()
+            guard stamp == generation, profile == profileID else { throw CancellationError() }
+            for token in await session.sessionTokens() where attempted.count < 4 && attempted.insert(token).inserted {
+                let candidate = SoundCloudClient(token: token,
+                    accountRead: { request in try await session.request(request) })
+                do {
+                    let owner = try await candidate.me()
+                    guard owner.id == ownerID else { continue }
+                    try Task.checkCancellation()
+                    guard stamp == generation, profile == profileID else { throw CancellationError() }
+                    try SoundCloudKeychain.save(token, profile)
+                    return token
+                } catch SoundCloudError.signedOut {
+                    continue
+                }
+            }
+            try await Task.sleep(for: .milliseconds(500))
+        }
+        throw SoundCloudError.signedOut
     }
 
     private func persist() throws {
@@ -74,21 +122,33 @@ final class SoundCloudStore {
 
     func connect(token: String) async throws {
         guard let id = profileID else { throw SoundCloudError.signedOut }
-        let stamp = generation, candidate = SoundCloudClient(token: token)
+        let stamp = generation, session = webSession
+        let candidate = SoundCloudClient(token: token, accountWrite: { request in
+            guard let session else { throw SoundCloudError.signedOut }
+            return try await session.request(request)
+        }, accountRead: { request in
+            guard let session else { throw SoundCloudError.signedOut }
+            return try await session.request(request)
+        })
         let owner = try await candidate.me()
+        try Task.checkCancellation()
         guard stamp == generation, id == profileID else { throw CancellationError() }
         try SoundCloudKeychain.save(token, id)
+        webSession?.verified()
         // Never replay another SoundCloud account's offline likes against this one.
-        if state.profile?.id != owner.id { state.mirror = AccountMirror() }
+        if state.profile?.id != owner.id { state.mirror = AccountMirror(); writeFailure = nil }
         state.profile = owner; state.publicURL = owner.url.absoluteString
-        publicURL = state.publicURL; accountName = owner.name; client = candidate; connected = true
+        publicURL = state.publicURL; accountName = owner.name; connected = true
+        if let session { client = makeClient(token: token, profile: id, stamp: stamp, session: session) }
         try persist()
-        await sync()
+        // Account validation completes sign-in; importing a large library continues after dismissal.
+        refresh?.cancel()
+        refresh = Task { [weak self] in await self?.sync() }
     }
 
     func disconnect() {
         guard let id = profileID else { return }
-        writes?.cancel(); refresh?.cancel(); generation = UUID(); syncing = false
+        writes?.cancel(); refresh?.cancel(); generation = UUID(); syncing = false; writeFailure = nil
         SoundCloudKeychain.remove(id)
         client = SoundCloudClient(); connected = false
         message = "Disconnected. Saved songs remain on this device."
@@ -104,12 +164,20 @@ final class SoundCloudStore {
         }
         state.mirror.queue(change)
         do { try persist() } catch { message = "The account change could not be saved. Please try again."; return }
+        _ = scheduleWrites()
+    }
+
+    /// Manual sync and edits share the same chain, so a sync cannot replay a request
+    /// while an edit is already sending it.
+    private func scheduleWrites() -> Task<Void, Never> {
         let stamp = generation, previous = writes
-        writes = Task { [weak self] in
+        let work = Task { [weak self] in
             await previous?.value
             guard let self, stamp == self.generation, !Task.isCancelled else { return }
             await self.flush(stamp)
         }
+        writes = work
+        return work
     }
 
     private func flush(_ stamp: UUID) async {
@@ -123,32 +191,46 @@ final class SoundCloudStore {
                 state.mirror.sent(change)
                 try persist()
             } catch {
-                if stamp == generation { message = "SoundCloud has not confirmed your account changes. They are saved here and will retry on the next sync." }
+                if stamp == generation, !Task.isCancelled {
+                    let reason = (error as? SoundCloudError)?.localizedDescription ?? "SoundCloud could not be reached. Please try again."
+                    writeFailure = reason
+                    message = "\(reason) Your account changes are saved here and will retry on the next sync."
+                }
                 return
             }
         }
+        if stamp == generation, state.mirror.pending.isEmpty { writeFailure = nil }
     }
 
     func syncIfDue() {
-        guard connected || !state.publicURL.isEmpty,
-              state.lastSync.map({ Date().timeIntervalSince($0) >= 900 }) ?? true else { return }
+        // Returning to the app or opening Likes checks for changes. A brief cooldown
+        // also bounds retries after a failure; pulling to refresh bypasses it.
+        guard !syncing, connected || !state.publicURL.isEmpty,
+              lastSyncAttempt.map({ Date().timeIntervalSince($0) >= 30 }) ?? true else { return }
         refresh = Task { [weak self] in await self?.sync() }
     }
 
     func sync() async {
-        guard !syncing, let library else { return }
+        guard !Task.isCancelled, !syncing, let library else { return }
+        lastSyncAttempt = Date()
         syncing = true; message = nil
         let stamp = generation, client = client, wasConnected = connected
         defer { if stamp == generation { syncing = false } }
         do {
             if !wasConnected { state.publicURL = try SoundCloudRules.profileURL(publicURL).absoluteString; try persist() }
-            await writes?.value
-            await flush(stamp)
+            await scheduleWrites().value
             guard stamp == generation, !Task.isCancelled else { return }
+            let captured = state.mirror.pending
             let snapshot = try await client.likes(publicProfile: wasConnected ? nil : state.publicURL)
             guard stamp == generation, !Task.isCancelled else { return }
-            if let previous = state.profile, previous.id != snapshot.profile.id { state.mirror = AccountMirror() }
+            if let previous = state.profile, previous.id != snapshot.profile.id {
+                if wasConnected { throw SoundCloudError.signedOut }
+                state.mirror = AccountMirror()
+            } else if wasConnected {
+                snapshot.confirmPendingLikes(in: &state.mirror, captured: captured)
+            }
             library.reconcile(with: AccountLibrary(liked: snapshot.songs), mirror: &state.mirror)
+            if state.mirror.pending.isEmpty { writeFailure = nil }
             library.flush(force: true)
             state.profile = snapshot.profile; state.lastSync = Date(); try persist()
             accountName = snapshot.profile.name; lastSync = state.lastSync
@@ -156,7 +238,10 @@ final class SoundCloudStore {
             if let reported = snapshot.profile.reportedLikes, reported != snapshot.songs.count {
                 detail += " SoundCloud reports \(reported); its API returned \(snapshot.songs.count) tracks."
             }
-            if pendingCount > 0 { detail += " \(pendingCount) account changes are still waiting to send." }
+            if pendingCount > 0 {
+                detail += " \(pendingCount) account change\(pendingCount == 1 ? " is" : "s are") still waiting to send."
+                if let writeFailure { detail += " " + writeFailure }
+            }
             message = detail
         } catch is CancellationError {
         } catch let error as SoundCloudError {

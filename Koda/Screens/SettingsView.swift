@@ -211,7 +211,7 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0")
+                    LabeledContent("Version", value: AppBuildInfo.versionDescription)
                     UpdateCheckRow()
                     Link(destination: URL(string: "https://github.com/Ivorisnoob/iKoda")!) {
                         Label("Koda on GitHub", systemImage: "chevron.left.forwardslash.chevron.right")

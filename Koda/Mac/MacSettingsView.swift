@@ -955,7 +955,7 @@ private struct MacAboutPane: View {
         }
         MacSettingsGroup(footer: "Koda is an unofficial client and isn't affiliated with YouTube or Google. Lyrics come from YouLyPlus, BetterLyrics and LRCLIB. App icon by sameerasw (github.com/sameerasw).") {
             MacSettingsRow(title: "Version") {
-                Text(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0")
+                Text(AppBuildInfo.versionDescription)
                     .foregroundStyle(.secondary)
             }
             MacSettingsRow(title: "Koda on GitHub") {
