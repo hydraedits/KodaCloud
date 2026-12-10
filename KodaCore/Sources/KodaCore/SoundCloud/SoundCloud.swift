@@ -23,6 +23,9 @@ extension Song {
 
 public enum SoundCloudError: LocalizedError, Equatable {
     case signedOut, unavailable, invalidProfile, incomplete, network, noMatch
+    case verificationRequired
+    case requestFailed(Int)
+    case secureStorage(Int32)
     public var errorDescription: String? {
         switch self {
         case .signedOut: "Connect to SoundCloud again to sync your account."
@@ -31,6 +34,10 @@ public enum SoundCloudError: LocalizedError, Equatable {
         case .incomplete: "SoundCloud did not return a complete Likes list. Your library has not changed."
         case .network: "SoundCloud could not be reached. Please try again."
         case .noMatch: "No confident full-length YouTube match was found for this SoundCloud upload."
+        case .verificationRequired: "SoundCloud requires browser verification before it can save account changes. Open SoundCloud settings to complete verification, then sync again."
+        case .requestFailed(429): "SoundCloud is limiting requests (HTTP 429). Try syncing again later."
+        case .requestFailed(let status): "SoundCloud rejected the request (HTTP \(status))."
+        case .secureStorage(let status): "Could not save SoundCloud sign-in securely on this device (Keychain error \(status))."
         }
     }
 }
@@ -45,10 +52,69 @@ public struct SoundCloudProfile: Codable, Sendable, Equatable {
 public struct SoundCloudSnapshot: Sendable {
     public var profile: SoundCloudProfile
     public var songs: [Song]
+    public var likeDates: [String: Date] = [:]
+
+    /// A failed/ambiguous write may already have reached SoundCloud, or the listener may
+    /// have made the same change there. Only confirm changes captured before this read.
+    public func confirmPendingLikes(in mirror: inout AccountMirror, captured: [LibraryChange]) {
+        for song in songs where song.isSoundCloud {
+            if let date = likeDates[song.id] { mirror.observeLike(song, at: date) }
+        }
+        let liked = Set(songs.map(\.id))
+        for change in captured {
+            guard case .liked(let song, let on) = change, song.isSoundCloud,
+                  liked.contains(song.id) == on else { continue }
+            // Presence proves a Like. Absence cannot prove an Unlike when SoundCloud
+            // omits inaccessible uploads and reports more Likes than it returns.
+            guard on || profile.reportedLikes == songs.count else { continue }
+            mirror.sent(change)
+        }
+    }
 }
 
 /// Shared parsing and matching rules are also used by the fixture tests.
 public enum SoundCloudRules {
+    /// Mobile sign-in sets a host-scoped cookie rather than the desktop domain cookie.
+    public static func sessionTokens(from cookies: [HTTPCookie]) -> [String] {
+        let hosts: Set<String> = ["soundcloud.com", "www.soundcloud.com", "m.soundcloud.com", "secure.soundcloud.com"]
+        var tokens: [String] = []
+        for cookie in cookies where cookie.name == "oauth_token" {
+            let domain = cookie.domain.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+            guard hosts.contains(domain), cookie.expiresDate.map({ $0 > Date() }) ?? true else { continue }
+            let value = cookie.value.removingPercentEncoding ?? cookie.value
+            if !value.isEmpty && !tokens.contains(value) { tokens.append(value) }
+        }
+        return tokens
+    }
+
+    /// Mobile website JWTs are bound to their issuing public client, not the desktop client.
+    /// This claim only selects a client ID; the server still validates the complete token.
+    public static func sessionClientID(_ token: String) -> String? {
+        let parts = token.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts[1].count <= 16_384 else { return nil }
+        var payload = String(parts[1]).replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        payload += String(repeating: "=", count: (4 - payload.count % 4) % 4)
+        guard let data = Data(base64Encoded: payload),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let identifier = object["client_id"] as? String,
+              (20...128).contains(identifier.count),
+              identifier.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) }) else { return nil }
+        return identifier
+    }
+
+    public static func likeDate(_ text: String?) -> Date? {
+        guard let text else { return nil }
+        let iso = ISO8601DateFormatter()
+        if let date = iso.date(from: text) { return date }
+        iso.formatOptions.insert(.withFractionalSeconds)
+        if let date = iso.date(from: text) { return date }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyy/MM/dd HH:mm:ss Z"
+        return formatter.date(from: text)
+    }
+
     public static func profileURL(_ input: String) throws -> URL {
         guard let url = URL(string: input.trimmingCharacters(in: .whitespacesAndNewlines)),
               url.scheme == "https", ["soundcloud.com", "www.soundcloud.com", "m.soundcloud.com"].contains(url.host ?? ""),
@@ -135,15 +201,34 @@ private final class SoundCloudRedirects: NSObject, URLSessionTaskDelegate, @unch
 }
 
 /// Public reads and user-approved web-session writes go directly to SoundCloud. No token reaches our hosting.
+public struct SoundCloudAccountResponse: Sendable {
+    public var data: Data
+    public var status: Int
+    public init(data: Data, status: Int) { self.data = data; self.status = status }
+}
+
+public typealias SoundCloudAccountRequest = @Sendable (URLRequest) async throws -> SoundCloudAccountResponse
+public typealias SoundCloudAccountWrite = SoundCloudAccountRequest
+public typealias SoundCloudSessionRefresh = @Sendable () async throws -> String
+
 public actor SoundCloudClient {
     private let session: URLSession
-    private let token: String?
+    private var token: String?
+    private let accountWrite: SoundCloudAccountWrite?
+    private let accountRead: SoundCloudAccountRequest?
+    private let sessionRefresh: SoundCloudSessionRefresh?
+    private var renewal: Task<String, Error>?
     private var publicID: String?
     private var publicIDAt = Date.distantPast
     private var discovery: Task<String, Error>?
 
-    public init(token: String? = nil, session: URLSession? = nil, clientID: String? = nil) {
+    public init(token: String? = nil, session: URLSession? = nil, clientID: String? = nil,
+                accountWrite: SoundCloudAccountWrite? = nil, accountRead: SoundCloudAccountRequest? = nil,
+                sessionRefresh: SoundCloudSessionRefresh? = nil) {
         self.token = token
+        self.accountWrite = accountWrite
+        self.accountRead = accountRead
+        self.sessionRefresh = sessionRefresh
         self.publicID = clientID
         if clientID != nil { self.publicIDAt = Date() }
         let config = URLSessionConfiguration.ephemeral
@@ -153,7 +238,8 @@ public actor SoundCloudClient {
 
     public var connected: Bool { token != nil }
 
-    private func clientID() async throws -> String {
+    private func clientID(for token: String?) async throws -> String {
+        if let token, let identifier = SoundCloudRules.sessionClientID(token) { return identifier }
         if let publicID, Date().timeIntervalSince(publicIDAt) < 6 * 3600 { return publicID }
         if let discovery { return try await discovery.value }
         let session = session
@@ -182,29 +268,77 @@ public actor SoundCloudClient {
         return found
     }
 
-    private func api(_ path: String, query: [URLQueryItem] = [], method: String = "GET", authenticated: Bool = false) async throws -> JSON {
-        guard var url = URLComponents(string: path.hasPrefix("https:") ? path : "https://api-v2.soundcloud.com" + path),
-              url.scheme == "https", url.host == "api-v2.soundcloud.com", url.user == nil, url.password == nil, url.port == nil else { throw SoundCloudError.incomplete }
+    private func renewSession(replacing failedToken: String) async throws {
+        guard token == failedToken else { return }
+        guard let sessionRefresh else { throw SoundCloudError.signedOut }
+        let ownsRenewal = renewal == nil
+        let work = renewal ?? Task { try await sessionRefresh() }
+        renewal = work
+        defer { if ownsRenewal { renewal = nil } }
+        let replacement = try await work.value
+        try Task.checkCancellation()
+        guard !replacement.isEmpty, replacement != failedToken else { throw SoundCloudError.signedOut }
+        if token == failedToken { token = replacement }
+    }
+
+    private func api(_ path: String, query: [URLQueryItem] = [], method: String = "GET", authenticated: Bool = false,
+                     body: Data? = nil, decodeResponse: Bool = true) async throws -> JSON {
+        let host = method != "GET" && token.flatMap(SoundCloudRules.sessionClientID) != nil ? "api-mobi.soundcloud.com" : "api-v2.soundcloud.com"
+        guard var url = URLComponents(string: path.hasPrefix("https:") ? path : "https://" + host + path),
+              url.scheme == "https", url.host == host, url.user == nil, url.password == nil, url.port == nil else { throw SoundCloudError.incomplete }
         if authenticated, token == nil { throw SoundCloudError.signedOut }
         for attempt in 0..<2 {
-            let identifier = try await clientID()
+            let requestToken = token
+            let mobileAccountWrite = method != "GET" && requestToken.flatMap(SoundCloudRules.sessionClientID) != nil
+            if method != "GET" { url.host = mobileAccountWrite ? "api-mobi.soundcloud.com" : "api-v2.soundcloud.com" }
+            let identifier = try await clientID(for: requestToken)
             let names = Set(query.map(\.name) + ["client_id"])
             url.queryItems = (url.queryItems ?? []).filter { !names.contains($0.name) } + query + [URLQueryItem(name: "client_id", value: identifier)]
             guard let address = url.url else { throw SoundCloudError.network }
             var request = URLRequest(url: address)
             request.httpMethod = method
+            request.httpBody = body
+            request.cachePolicy = .reloadIgnoringLocalCacheData
             request.setValue("application/json", forHTTPHeaderField: "Accept")
             request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
             if method != "GET" { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
-            if let token { request.setValue("OAuth " + token, forHTTPHeaderField: "Authorization") }
-            let (data, response) = try await session.data(for: request)
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if mobileAccountWrite {
+                request.setValue("https://m.soundcloud.com", forHTTPHeaderField: "Origin")
+                request.setValue("https://m.soundcloud.com/", forHTTPHeaderField: "Referer")
+            }
+            if let requestToken { request.setValue("OAuth " + requestToken, forHTTPHeaderField: "Authorization") }
+            var data: Data, status: Int
+            if authenticated, method != "GET", let accountWrite {
+                let result = try await accountWrite(request)
+                data = result.data; status = result.status
+            } else {
+                let result = try await session.data(for: request)
+                data = result.0; status = (result.1 as? HTTPURLResponse)?.statusCode ?? 0
+            }
+            // Some account reads require the same verified browser context as writes.
+            // Public search, streams and arbitrary API paths never enter this transport.
+            if status == 403, requestToken != nil, method == "GET", let accountRead,
+               url.path == "/me" || url.path.range(of: #"^/users/[0-9]+/track_likes$"#, options: .regularExpression) != nil {
+                let result = try await accountRead(request)
+                data = result.data; status = result.status
+            }
+            if status == 401, let requestToken, sessionRefresh != nil, attempt == 0 {
+                try await renewSession(replacing: requestToken)
+                continue
+            }
             if status == 401 || status == 403 {
-                if token != nil { throw SoundCloudError.signedOut }
+                if requestToken != nil {
+                    throw status == 401 ? SoundCloudError.signedOut : SoundCloudError.requestFailed(status)
+                }
                 if attempt == 0 { publicID = nil; continue }
             }
-            guard (200..<300).contains(status) else { throw status == 404 ? SoundCloudError.unavailable : SoundCloudError.network }
+            guard (200..<300).contains(status) else {
+                throw status == 404 && method == "GET" ? SoundCloudError.unavailable : SoundCloudError.requestFailed(status)
+            }
             guard data.count <= 20 * 1024 * 1024 else { throw SoundCloudError.incomplete }
+            // Write acknowledgements need no JSON; a successful response can have an empty
+            // or non-JSON body and must not be retried as though the mutation failed.
+            if !decodeResponse { return .null }
             return data.isEmpty ? .null : try JSON(data: data)
         }
         throw SoundCloudError.network
@@ -235,7 +369,7 @@ public actor SoundCloudClient {
         else { owner = try await me() }
         let expected = "/users/\(owner.id)/track_likes"
         var page: String? = expected + "?limit=200&linked_partitioning=1"
-        var visited = Set<String>(), seen = Set<String>(), songs: [Song] = []
+        var visited = Set<String>(), seen = Set<String>(), songs: [Song] = [], likeDates: [String: Date] = [:]
         while let next = page {
             try Task.checkCancellation()
             guard visited.insert(next).inserted, visited.count <= 1000,
@@ -247,16 +381,28 @@ public actor SoundCloudClient {
                 let value = row["track"]
                 guard let song = SoundCloudRules.song(value) else { throw SoundCloudError.incomplete }
                 if seen.insert(song.id).inserted { songs.append(song) }
+                if let date = SoundCloudRules.likeDate(row["created_at"].string ?? row["liked_at"].string),
+                   likeDates[song.id].map({ date > $0 }) ?? true { likeDates[song.id] = date }
             }
             page = root["next_href"].nonEmpty
         }
         guard !songs.isEmpty || (owner.reportedLikes ?? 0) == 0 else { throw SoundCloudError.incomplete }
-        return SoundCloudSnapshot(profile: owner, songs: songs)
+        return SoundCloudSnapshot(profile: owner, songs: songs, likeDates: likeDates)
     }
 
     public func setLiked(trackID: String, userID: String, liked: Bool) async throws {
         guard !trackID.isEmpty, trackID.allSatisfy(\.isNumber), !userID.isEmpty, userID.allSatisfy(\.isNumber) else { throw SoundCloudError.incomplete }
-        _ = try await api("/users/\(userID)/track_likes/\(trackID)", method: liked ? "PUT" : "DELETE", authenticated: true)
+        let method = liked ? "PUT" : "DELETE"
+        // SoundCloud's mobile website uses ApiWeb's mobile host for these account writes.
+        do {
+            _ = try await api("/users/\(userID)/track_likes/\(trackID)", method: method, authenticated: true, decodeResponse: false)
+        } catch SoundCloudError.requestFailed(let status) where [404, 405, 422].contains(status) {
+            // SoundCloud's website has used both routes. Only try the alternate on an
+            // unsupported route/schema, never on auth, rate-limit, or transient failures.
+            guard try await me().id == userID else { throw SoundCloudError.signedOut }
+            let body = liked ? try JSONSerialization.data(withJSONObject: ["item_urn": "soundcloud:tracks:\(trackID)"]) : nil
+            _ = try await api("/me/likes/\(trackID)", method: method, authenticated: true, body: body, decodeResponse: false)
+        }
     }
 
     public func stream(for song: Song, quality: StreamQuality = .high) async throws -> ResolvedStream {

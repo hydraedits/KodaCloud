@@ -57,6 +57,14 @@ public struct AccountMirror: Codable, Sendable, Equatable {
         settling.append(Settling(change: change, sent: date))
     }
 
+    /// A server-dated Like newer than a confirmed Unlike is a later edit, not a
+    /// lagging list. Never let it override a new local edit still waiting to send.
+    public mutating func observeLike(_ song: Song, at date: Date) {
+        let target = LibraryChange.liked(song, true).target
+        guard !pending.contains(where: { $0.target == target }) else { return }
+        settling.removeAll { $0.change.target == target && !$0.change.isOn && date > $0.sent }
+    }
+
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         liked = try c.decodeIfPresent(Set<String>.self, forKey: .liked) ?? []
