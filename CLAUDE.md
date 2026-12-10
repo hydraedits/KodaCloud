@@ -6,6 +6,8 @@ Read `AGENTS.md` before making changes. It is the canonical issue, branch, valid
 
 ## KodaCloud integration
 
+`SoundCloudWebSession` creates its WebKit view lazily after startup. Automatic browser-backed reads and renewal wait for a key window before creating it; cookie inspection does not construct a view. Creating WebKit during `AppModel` initialization caused a UIKit gesture crash on the physical iPhone when opening sign-in.
+
 SoundCloud Like writes try the website's alternate `/me/likes/<id>` route with an `item_urn` body only when the legacy route rejects its schema/path (404/405/422), after checking `/me` still matches the saved owner. Successful mutation bodies are ignored; auth/rate-limit/server failures are retained with safe HTTP-status feedback. Manual sync and edits share one write chain. A complete same-account snapshot acknowledges matching pending Likes captured before the read, preserving newer edits and provider isolation; an omitted upload only confirms an Unlike when the reported count matches. Server-dated Like rows newer than a sent Unlike clear that older settling protection through `AccountMirror.observeLike`; old/unknown timestamps and queued local edits stay protected. The observed store state keeps pending counts current. Regression fixtures live in `SoundCloudClientTests.swift` and `SoundCloudTests.swift`; authenticated device retesting remains required for issue #2.
 
 `KodaCore/Tests/KodaCoreTests/SoundCloudLiveTests.swift` is an opt-in read-only check of public search, a full approved sample stream, and original artwork; CI runs it with `KODACLOUD_LIVE=1`. Lock-screen artwork requests up to 1200 pixels. SoundCloud songs can join local mixed playlists but are never submitted as YouTube playlist IDs.

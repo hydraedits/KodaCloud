@@ -2,21 +2,29 @@ import Foundation
 import KodaCore
 import Observation
 import WebKit
+#if os(iOS)
+import UIKit
+#endif
 
 /// Account writes use the person's own SoundCloud browser session, including its verification.
 /// The website and session are isolated by Koda profile, as they are during sign-in.
 @MainActor @Observable
 final class SoundCloudWebSession {
-    @ObservationIgnored let webView: WKWebView
-    private(set) var needsVerification = false
-
-    init(profile: UUID) {
+    private let profile: UUID
+    // WebKit installs gesture recognizers when this is created. Wait until the app
+    // has a window rather than creating the browser during AppModel initialization.
+    @ObservationIgnored private(set) lazy var webView: WKWebView = {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = WKWebsiteDataStore(forIdentifier: profile)
         #if os(iOS)
         configuration.defaultWebpagePreferences.preferredContentMode = .mobile
         #endif
-        webView = WKWebView(frame: .zero, configuration: configuration)
+        return WKWebView(frame: .zero, configuration: configuration)
+    }()
+    private(set) var needsVerification = false
+
+    init(profile: UUID) {
+        self.profile = profile
     }
 
     func openSignIn() {
@@ -28,6 +36,7 @@ final class SoundCloudWebSession {
 
     func reloadForSessionRefresh() async throws {
         guard !needsVerification else { throw SoundCloudError.verificationRequired }
+        try await waitForWindow()
         // Let SoundCloud renew its own website cookies; never construct a refresh grant
         // using a developer secret or copy another browser's session.
         webView.load(URLRequest(url: URL(string: "https://soundcloud.com/")!, cachePolicy: .reloadIgnoringLocalCacheData))
@@ -35,7 +44,7 @@ final class SoundCloudWebSession {
     }
 
     func sessionTokens() async -> [String] {
-        SoundCloudRules.sessionTokens(from: await webView.configuration.websiteDataStore.httpCookieStore.allCookies())
+        SoundCloudRules.sessionTokens(from: await WKWebsiteDataStore(forIdentifier: profile).httpCookieStore.allCookies())
     }
 
     func request(_ request: URLRequest) async throws -> SoundCloudAccountResponse {
@@ -48,6 +57,7 @@ final class SoundCloudWebSession {
                     && url.path.range(of: #"^/(users/[0-9]+/track_likes/[0-9]+|me/likes/[0-9]+)$"#, options: .regularExpression) != nil) else {
             throw SoundCloudError.incomplete
         }
+        try await waitForWindow()
         if webView.url == nil { webView.load(URLRequest(url: URL(string: "https://soundcloud.com/")!)) }
         try await waitForPage()
 
@@ -76,6 +86,18 @@ final class SoundCloudWebSession {
             throw SoundCloudError.verificationRequired
         }
         return SoundCloudAccountResponse(data: data, status: status)
+    }
+
+    private func waitForWindow() async throws {
+        #if os(iOS)
+        for _ in 0..<200 {
+            try Task.checkCancellation()
+            if UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+                .contains(where: { $0.windows.contains(where: \.isKeyWindow) }) { return }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        throw SoundCloudError.network
+        #endif
     }
 
     private func waitForPage() async throws {
