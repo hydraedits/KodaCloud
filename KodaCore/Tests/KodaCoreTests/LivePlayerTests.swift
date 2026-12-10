@@ -86,8 +86,13 @@ struct LivePlayerTests {
         let (player, songs) = try await makePlayer()
         player.play(songs)
         try await waitFor("preload") { player.phase == .ready && player.loadedItemCount == 2 }
+        let firstLength = player.duration
         player.next()
         try await waitFor("skip") { player.current?.id == songs[1].id && player.timeAnchor.rate > 0 }
+        // The preloaded song shows its own length, not the one skipped from.
+        if let length = songs[1].duration, abs(length - firstLength) > 2 {
+            #expect(abs(player.duration - length) < 2)
+        }
         try await waitFor("preload after skip") { player.loadedItemCount == 2 }
         player.previous()
         try await waitFor("previous") { player.current?.id == songs[0].id && player.timeAnchor.rate > 0 }
