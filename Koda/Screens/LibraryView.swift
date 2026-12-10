@@ -108,6 +108,7 @@ struct LibraryView: View {
             .padding(.vertical, 12)
         }
         .navigationTitle("Library")
+        .task { app.soundCloud.syncIfDue() }
         // A signed-in profile's pull brings in what changed on the account elsewhere.
         .refreshable {
             if app.roster.active.isSignedIn { await app.refreshAccount() }
