@@ -57,15 +57,9 @@ enum AccountPages {
             + root.objects("appendContinuationItemsAction")
     }
 
-    static func libraryItems(_ root: JSON, likedOnly: Bool = false) -> [MusicItem] {
+    static func libraryItems(_ root: JSON) -> [MusicItem] {
         let entries = libraryContainers(root).flatMap { $0["contents"].array + $0["items"].array + $0["continuationItems"].array }
-        return Pages.dedupe(entries.compactMap { entry in
-            // A just-unliked row can remain on the Likes page. Its own status is
-            // authoritative; reading every returned row as liked resurrects it.
-            if likedOnly, let status = entry.first("likeButtonRenderer")["likeStatus"].string,
-               status == "INDIFFERENT" || status == "DISLIKE" { return nil }
-            return Rows.item(entry: entry)
-        })
+        return Pages.dedupe(entries.compactMap(Rows.item(entry:)))
     }
 
     static func librarySongs(_ root: JSON) -> [Song] {

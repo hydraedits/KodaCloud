@@ -10,34 +10,46 @@ private final class YouTubeLikeFixtureProtocol: URLProtocol, @unchecked Sendable
         let isWrite = request.url!.path.contains("/like/")
         var status = 200
         var body = #"{"responseContext":{"visitorData":"fixture-visitor"}}"#
-        if request.url!.path.hasSuffix("/browse"), ["repeat", "truncated"].contains(scenario),
-           let url = Bundle.module.url(forResource: "liked-songs", withExtension: "json", subdirectory: "Fixtures"),
-           let fixture = try? String(contentsOf: url, encoding: .utf8) {
-            body = fixture
+        let sent = request.httpBody ?? request.httpBodyStream.flatMap { stream -> Data? in
+            stream.open(); defer { stream.close() }
+            var data = Data(), buffer = [UInt8](repeating: 0, count: 4096)
+            while stream.hasBytesAvailable {
+                let count = stream.read(&buffer, maxLength: buffer.count)
+                if count <= 0 { break }
+                data.append(buffer, count: count)
+            }
+            return data
         }
-        if request.url!.path.hasSuffix("/browse"), scenario == "stale-unliked-row" {
-            let rows: [[String: Any]] = ["INDIFFERENT", "DISLIKE", "LIKE", "UNKNOWN"].map { state in
+        let payload = sent.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        if request.url!.path.hasSuffix("/browse") {
+            let token = payload?["continuation"] as? String
+            if token == nil { #expect(payload?["browseId"] as? String == "VLLM", "Likes must read the auto-playlist, not saved library songs") }
+            func row(_ id: String, _ state: String = "LIKE") -> [String: Any] {
                 ["musicResponsiveListItemRenderer": [
-                    "playlistItemData": ["videoId": "fixture-" + state],
+                    "playlistItemData": ["videoId": id],
                     "flexColumns": [["musicResponsiveListItemFlexColumnRenderer": ["text": ["runs": [["text": "Fixture song"]]]]]],
                     "menu": ["menuRenderer": ["topLevelButtons": [["likeButtonRenderer": ["likeStatus": state]]]]]
                 ]]
             }
-            body = String(data: try! JSONSerialization.data(withJSONObject: ["contents": ["musicShelfRenderer": ["contents": rows]]]), encoding: .utf8)!
+            var response: [String: Any]
+            if scenario == "malformed" {
+                response = ["responseContext": [:]]
+            } else if scenario == "empty" {
+                response = ["contents": ["musicPlaylistShelfRenderer": ["contents": []]]]
+            } else if scenario == "stale-unliked-row" {
+                let rows = ["INDIFFERENT", "DISLIKE", "LIKE", "UNKNOWN"].map { row("fixture-" + $0, $0) }
+                response = ["contents": ["musicPlaylistShelfRenderer": ["contents": rows]]]
+            } else if token == nil {
+                response = ["contents": ["musicPlaylistShelfRenderer": ["contents": [row("one"), row("two")], "continuations": [["nextContinuationData": ["continuation": "PAGE-2"]]]]]]
+            } else if token == "PAGE-2" {
+                response = ["continuationContents": ["musicPlaylistShelfContinuation": ["contents": [row("two"), row("three")], "continuations": [["nextContinuationData": ["continuation": scenario == "repeat" ? "PAGE-2" : "PAGE-3"]]]]]]
+            } else {
+                response = ["onResponseReceivedActions": [["appendContinuationItemsAction": ["continuationItems": [row("four"), row("unliked", "INDIFFERENT")]]]]]
+            }
+            body = String(data: try! JSONSerialization.data(withJSONObject: response), encoding: .utf8)!
         }
         if isWrite {
             #expect(request.httpMethod == "POST")
-            let sent = request.httpBody ?? request.httpBodyStream.flatMap { stream -> Data? in
-                stream.open(); defer { stream.close() }
-                var data = Data(), buffer = [UInt8](repeating: 0, count: 4096)
-                while stream.hasBytesAvailable {
-                    let count = stream.read(&buffer, maxLength: buffer.count)
-                    if count <= 0 { break }
-                    data.append(buffer, count: count)
-                }
-                return data
-            }
-            let payload = sent.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
             #expect((payload?["target"] as? [String: String])?["videoId"] == "fixture-video")
             switch scenario {
             case "toast", "anonymous-toast", "failed-toast":
@@ -94,6 +106,19 @@ private final class YouTubeLikeFixtureProtocol: URLProtocol, @unchecked Sendable
         let api = await client("stale-unliked-row")
         let songs = try await api.likedSongs()
         #expect(songs.map(\.id) == ["fixture-LIKE", "fixture-UNKNOWN"])
+    }
+
+    @Test func likedMusicReadsEveryPlaylistPageAndDeduplicatesBoundaries() async throws {
+        let api = await client("pages")
+        let songs = try await api.likedSongs()
+        #expect(songs.map(\.id) == ["one", "two", "three", "four"])
+    }
+
+    @Test func anEmptyPlaylistIsValidButAnUnrecognizedResponseCannotEraseLikes() async throws {
+        let empty = await client("empty")
+        #expect(try await empty.likedSongs().isEmpty)
+        let broken = await client("malformed")
+        await #expect(throws: MusicError.badResponse(200)) { _ = try await broken.likedSongs() }
     }
 
     @Test func aForbiddenWriteRetainsItsHTTPFailure() async {

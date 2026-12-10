@@ -19,8 +19,28 @@ extension YouTubeMusic {
     /// Liked songs, newest first. A failed or truncated read throws rather than
     /// returning part of the list, which a sync would read as unlikes.
     public func likedSongs(limit: Int = 5000) async throws -> [Song] {
-        let items = try await library("FEmusic_liked_videos", limit: limit)
-        return items.compactMap { if case .song(let song) = $0 { return song }; return nil }
+        // FEmusic_liked_videos is saved library songs, including unliked songs.
+        // The account's actual Liked Music auto-playlist is VLLM.
+        var root = try await api.music("browse", ["browseId": "VLLM"], signing: .required)
+        guard root.first("musicPlaylistShelfRenderer").exists || Pages.playlist(root, id: "LM") != nil else {
+            throw MusicError.badResponse(200)
+        }
+        var songs = Pages.playlistSongs(root, likedOnly: true)
+        var seen = Set<String>()
+        while let token = Pages.playlistContinuation(root) {
+            guard songs.count < limit, seen.count < 80, seen.insert(token).inserted else {
+                throw MusicError.badResponse(200)
+            }
+            try Task.checkCancellation()
+            root = try await api.music("browse", ["continuation": token], signing: .required)
+            guard root.first("musicPlaylistShelfContinuation").exists || root.first("appendContinuationItemsAction").exists else {
+                throw MusicError.badResponse(200)
+            }
+            songs += Pages.playlistSongs(root, likedOnly: true)
+        }
+        let unique = Pages.dedupe(songs)
+        guard unique.count <= limit else { throw MusicError.badResponse(200) }
+        return unique
     }
 
     /// Playlists in the library: the account's own and ones it saved. Liked Music and
@@ -44,7 +64,7 @@ extension YouTubeMusic {
     /// A library page and its continuations.
     private func library(_ browseId: String, limit: Int = 5000) async throws -> [MusicItem] {
         var root = try await api.music("browse", ["browseId": browseId], signing: .required)
-        var items = AccountPages.libraryItems(root, likedOnly: browseId == "FEmusic_liked_videos")
+        var items = AccountPages.libraryItems(root)
         var seen = Set<String>()
         // 100 rows a page: 80 pages is past any library, so a chain that long isn't ending.
         while let token = AccountPages.libraryContinuation(root) {
@@ -53,7 +73,7 @@ extension YouTubeMusic {
             }
             try Task.checkCancellation()
             root = try await api.music("browse", ["continuation": token], signing: .required)
-            items += AccountPages.libraryItems(root, likedOnly: browseId == "FEmusic_liked_videos")
+            items += AccountPages.libraryItems(root)
         }
         let unique = Pages.dedupe(items)
         guard unique.count <= limit else { throw MusicError.badResponse(200) }
