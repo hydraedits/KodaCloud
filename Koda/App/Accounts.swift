@@ -127,6 +127,8 @@ extension AppModel {
     func forgetAccount(of id: UUID) {
         keychain.delete(id)
         mirrors[id] = nil
+        pendingAccountChanges[id] = nil
+        accountSyncMessages[id] = nil
         lastAccountSync[id] = nil
         enqueueAccountWork { [self] in await music.accounts.forget(id) }
     }
@@ -157,6 +159,7 @@ extension AppModel {
         syncTask = Task { [self] in
             await sendPending(for: id)
             guard !Task.isCancelled, roster.activeID == id else { return }
+            let captured = mirror(id)
             isSyncingAccount = true
             defer { if syncRound == round { isSyncingAccount = false } }
             do {
@@ -170,7 +173,13 @@ extension AppModel {
                 guard !Task.isCancelled, roster.activeID == id else { return }
                 let before = mirror(id)
                 let firstSync = before.liked.isEmpty && before.albums.isEmpty && before.playlists.isEmpty && before.artists.isEmpty
-                updateMirror(id) { library.reconcile(with: account, mirror: &$0) }
+                updateMirror(id) {
+                    account.confirmYouTubeLikes(in: &$0, captured: captured)
+                    library.reconcile(with: account, mirror: &$0)
+                }
+                if mirror(id).pending.count > 0, accountSyncMessages[id] == nil {
+                    accountSyncMessages[id] = "Waiting for YouTube Music to confirm your changes. They remain saved here."
+                }
                 // Home was made before the account's likes arrived, so Your Mix had nothing to seed from.
                 if firstSync, home.profile == id { Task { await loadHome(home) } }
                 if let info {
@@ -182,9 +191,13 @@ extension AppModel {
                 }
             } catch MusicError.signedOut {
                 roster.update(id) { $0.isExpired = true }
+                accountSyncMessages[id] = "Sign in to YouTube Music again. Your changes remain saved here."
             } catch {
                 // Offline or refused for now: the next chance tries again.
                 lastAccountSync[id] = nil
+                if !Task.isCancelled, roster.activeID == id, accountSyncMessages[id] == nil {
+                    accountSyncMessages[id] = accountSyncProblem(error)
+                }
             }
         }
     }
@@ -240,8 +253,8 @@ extension AppModel {
         }
     }
 
-    /// Sends one change; false when it should wait and go again later. A change YouTube turns
-    /// down outright counts as done, or it would block every change behind it.
+    /// A rejected or unconfirmed change remains queued; it must not masquerade as a
+    /// successful write and later be undone by the account's unchanged library.
     private func write(_ change: LibraryChange, for id: UUID) async -> Bool {
         do {
             switch change {
@@ -259,14 +272,25 @@ extension AppModel {
             return true
         } catch MusicError.signedOut {
             roster.update(id) { $0.isExpired = true }
-            return false
-        } catch let error as MusicError where error == .network || error == .rateLimited {
+            accountSyncMessages[id] = "Sign in to YouTube Music again. Your changes remain saved here."
             return false
         } catch is CancellationError {
             return false
         } catch {
-            return true
+            accountSyncMessages[id] = accountSyncProblem(error)
+            return false
         }
+    }
+
+    private func accountSyncProblem(_ error: Error) -> String {
+        if case MusicError.badResponse(let status) = error {
+            if status == 200 { return "YouTube Music did not confirm the change. It remains saved and will retry on the next sync." }
+            return "YouTube Music could not complete the request (HTTP \(status)). Your changes remain saved here."
+        }
+        if case MusicError.rateLimited = error {
+            return "YouTube Music is asking us to wait. Your changes will retry on the next sync."
+        }
+        return "YouTube Music could not be reached. Your changes remain saved and will retry on the next sync."
     }
 
     // MARK: Subscriptions and ratings
@@ -485,6 +509,7 @@ extension AppModel {
         if let cached = mirrors[id] { return cached }
         let loaded = (try? Data(contentsOf: mirrorFile(id))).flatMap { try? JSONDecoder().decode(AccountMirror.self, from: $0) } ?? AccountMirror()
         mirrors[id] = loaded
+        pendingAccountChanges[id] = loaded.pending.count
         return loaded
     }
 
@@ -492,6 +517,8 @@ extension AppModel {
         var value = mirror(id)
         let before = value
         change(&value)
+        pendingAccountChanges[id] = value.pending.count
+        if value.pending.isEmpty { accountSyncMessages[id] = nil }
         guard value != before else { return }
         mirrors[id] = value
         let file = mirrorFile(id)

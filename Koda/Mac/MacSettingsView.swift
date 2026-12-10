@@ -392,6 +392,14 @@ private struct MacProfilePane: View {
                         Button("Sign Out…") { confirmSignOut = true }
                     }
                 }
+                if id == app.roster.activeID {
+                    if let count = app.pendingAccountChanges[id], count > 0 {
+                        MacSettingsRow(title: "Waiting to sync", detail: "\(count) account change\(count == 1 ? "" : "s")") { EmptyView() }
+                    }
+                    if let message = app.accountSyncMessages[id] {
+                        Text(message).font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
                 MacSettingsToggle(title: "Add plays to YouTube history",
                                   detail: "Songs played for 15 seconds appear in your YouTube Music history and shape its recommendations. Nothing is sent while listening history is off.",
                                   isOn: Binding(get: { profile.sendsPlaysToYouTube },

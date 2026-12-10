@@ -13,6 +13,22 @@ public struct AccountLibrary: Sendable {
         self.playlists = playlists
         self.artists = artists
     }
+
+    /// Only a complete account read confirms a Like. A write that the account still
+    /// contradicts is retried instead of eventually undoing the listener's edit.
+    public func confirmYouTubeLikes(in mirror: inout AccountMirror, captured: AccountMirror) {
+        let held = Set(liked.map(\.id))
+        for change in captured.pending {
+            guard case .liked(let song, let on) = change, !song.isSoundCloud,
+                  held.contains(song.id) == on else { continue }
+            mirror.sent(change)
+        }
+        for item in captured.settling {
+            guard case .liked(let song, let on) = item.change, !song.isSoundCloud,
+                  held.contains(song.id) != on, mirror.settling.contains(item) else { continue }
+            mirror.queue(item.change)
+        }
+    }
 }
 
 /// A profile's memory of its account between syncs: what the account held last time, and the

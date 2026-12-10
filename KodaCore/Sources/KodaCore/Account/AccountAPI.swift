@@ -16,9 +16,8 @@ extension YouTubeMusic {
 
     // MARK: Library
 
-    /// Liked songs, newest first, every page up to `limit`. All or nothing: a page that
-    /// fails throws rather than returning part of the list, which a sync would read as
-    /// unlikes.
+    /// Liked songs, newest first. A failed or truncated read throws rather than
+    /// returning part of the list, which a sync would read as unlikes.
     public func likedSongs(limit: Int = 5000) async throws -> [Song] {
         let items = try await library("FEmusic_liked_videos", limit: limit)
         return items.compactMap { if case .song(let song) = $0 { return song }; return nil }
@@ -48,19 +47,25 @@ extension YouTubeMusic {
         var items = AccountPages.libraryItems(root)
         var seen = Set<String>()
         // 100 rows a page: 80 pages is past any library, so a chain that long isn't ending.
-        while items.count < limit, seen.count < 80, let token = AccountPages.libraryContinuation(root), seen.insert(token).inserted {
+        while let token = AccountPages.libraryContinuation(root) {
+            guard items.count < limit, seen.count < 80, seen.insert(token).inserted else {
+                throw MusicError.badResponse(200)
+            }
             try Task.checkCancellation()
             root = try await api.music("browse", ["continuation": token], signing: .required)
             items += AccountPages.libraryItems(root)
         }
-        return Array(Pages.dedupe(items).prefix(limit))
+        let unique = Pages.dedupe(items)
+        guard unique.count <= limit else { throw MusicError.badResponse(200) }
+        return unique
     }
 
     // MARK: Writes
 
     /// Like or unlike a song; liked songs are the account's Liked Music.
     public func setLiked(videoId: String, liked: Bool) async throws {
-        _ = try await api.music(liked ? "like/like" : "like/removelike", ["target": ["videoId": videoId]], signing: .required)
+        let root = try await api.music(liked ? "like/like" : "like/removelike", ["target": ["videoId": videoId]], signing: .required)
+        guard AccountPages.editSucceeded(root) else { throw MusicError.badResponse(200) }
     }
 
     /// Save an album or playlist to the library, or remove it. An album is saved by its

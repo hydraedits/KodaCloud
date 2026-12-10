@@ -139,5 +139,54 @@ import Testing
         library.toggleLike(b)
         #expect(told == [.liked(b, true)])
     }
+
+    @Test func anUnconfirmedYouTubeUnlikeRetriesInsteadOfReturningAfterAnHour() throws {
+        let library = Library(directory: nil)
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        var mirror = AccountMirror()
+        library.reconcile(with: AccountLibrary(liked: [a, b]), mirror: &mirror, at: start)
+        library.setLiked(a, false)
+        mirror.queue(.liked(a, false))
+        mirror.sent(.liked(a, false), at: start)
+        mirror = try JSONDecoder().decode(AccountMirror.self, from: JSONEncoder().encode(mirror))
+        let snapshot = AccountLibrary(liked: [a, b])
+        snapshot.confirmYouTubeLikes(in: &mirror, captured: mirror)
+        library.reconcile(with: snapshot, mirror: &mirror, at: start + AccountMirror.settleTime + 1)
+        #expect(!library.isLiked(a))
+        #expect(mirror.pending == [.liked(a, false)])
+        #expect(mirror.settling.isEmpty)
+    }
+
+    @Test func aCompleteReadAcknowledgesAnUnlikeEvenWhenTheWriteReplyWasAmbiguous() {
+        var mirror = AccountMirror()
+        mirror.queue(.liked(a, false))
+        let captured = mirror
+        let snapshot = AccountLibrary(liked: [b])
+        snapshot.confirmYouTubeLikes(in: &mirror, captured: captured)
+        mirror.settle(with: snapshot, at: Date())
+        #expect(mirror.pending.isEmpty)
+        #expect(mirror.settling.isEmpty)
+    }
+
+    @Test func anOlderYouTubeReadCannotAcknowledgeOrRequeueANewerOppositeEdit() {
+        var mirror = AccountMirror()
+        mirror.queue(.liked(a, false))
+        mirror.sent(.liked(a, false))
+        let captured = mirror
+        mirror.queue(.liked(a, true))
+        AccountLibrary(liked: [a]).confirmYouTubeLikes(in: &mirror, captured: captured)
+        #expect(mirror.pending == [.liked(a, true)])
+        #expect(mirror.settling.isEmpty)
+    }
+
+    @Test func youTubeAcknowledgementsLeaveOtherProvidersAndChangeKindsAlone() {
+        var mirror = AccountMirror()
+        let cloud = Song(id: "sc:42", title: "Upload", artistLine: "Artist")
+        mirror.queue(.liked(cloud, false))
+        mirror.queue(.album(AlbumSummary(id: "MPRE1", title: "Album", artistLine: "Artist"), false))
+        let captured = mirror
+        AccountLibrary().confirmYouTubeLikes(in: &mirror, captured: captured)
+        #expect(mirror.pending == captured.pending)
+    }
 }
 

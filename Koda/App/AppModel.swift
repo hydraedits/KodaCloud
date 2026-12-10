@@ -69,6 +69,8 @@ final class AppModel {
     let keychain: AccountKeychain
     /// The active profile's library is being brought in step with its account.
     var isSyncingAccount = false
+    var pendingAccountChanges: [UUID: Int] = [:]
+    var accountSyncMessages: [UUID: String] = [:]
     /// Session changes and writes to the account, one at a time and in the order asked, so a
     /// like is always sent as the profile it was made in, even after a quick switch.
     @ObservationIgnored var accountWork: Task<Void, Never>?
