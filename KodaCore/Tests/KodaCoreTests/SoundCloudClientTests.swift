@@ -18,7 +18,9 @@ private final class SoundCloudFixtureProtocol: URLProtocol, @unchecked Sendable 
         let scenario = request.value(forHTTPHeaderField: "X-Fixture") ?? ""
         var response: Any = owner, status = 200
         var rawBody: Data?
-        if scenario == "always-expired" || (scenario == "expired" && request.value(forHTTPHeaderField: "Authorization") != "OAuth fresh-session") {
+        if scenario == "session-rejected", request.value(forHTTPHeaderField: "Authorization") != nil {
+            status = 401; response = [:]
+        } else if scenario == "always-expired" || (scenario == "expired" && request.value(forHTTPHeaderField: "Authorization") != "OAuth fresh-session") {
             status = 401; response = [:]
         } else if scenario.hasPrefix("read-status-") {
             status = Int(scenario.split(separator: "-").last ?? "") ?? 500; response = [:]
@@ -301,5 +303,11 @@ private final class SoundCloudFixtureProtocol: URLProtocol, @unchecked Sendable 
         #expect(best.url.path.hasSuffix("full.m3u8"))
         #expect(!light.isHLS && light.isDataSaver)
         await #expect(throws: SoundCloudError.self) { try await api.stream(for: Song(id: "sc:43", title: "Preview", artistLine: "Artist")) }
+    }
+    @Test func aRejectedSessionDoesNotStopPublicSongsPlaying() async throws {
+        // SoundCloud refuses every request that carries this session, as with one that has expired.
+        let stream = try await client("session-rejected").stream(for: Song(id: "sc:42", title: "Fixture", artistLine: "Artist"))
+        #expect(stream.isHLS)
+        #expect(stream.url.path.hasSuffix("full.m3u8"))
     }
 }
