@@ -282,13 +282,14 @@ public actor SoundCloudClient {
     }
 
     private func api(_ path: String, query: [URLQueryItem] = [], method: String = "GET", authenticated: Bool = false,
-                     body: Data? = nil, decodeResponse: Bool = true) async throws -> JSON {
+                     anonymous: Bool = false, body: Data? = nil, decodeResponse: Bool = true) async throws -> JSON {
         let host = method != "GET" && token.flatMap(SoundCloudRules.sessionClientID) != nil ? "api-mobi.soundcloud.com" : "api-v2.soundcloud.com"
         guard var url = URLComponents(string: path.hasPrefix("https:") ? path : "https://" + host + path),
               url.scheme == "https", url.host == host, url.user == nil, url.password == nil, url.port == nil else { throw SoundCloudError.incomplete }
         if authenticated, token == nil { throw SoundCloudError.signedOut }
         for attempt in 0..<2 {
-            let requestToken = token
+            // An anonymous read carries no session, so a rejected session can't block it.
+            let requestToken = anonymous ? nil : token
             let mobileAccountWrite = method != "GET" && requestToken.flatMap(SoundCloudRules.sessionClientID) != nil
             if method != "GET" { url.host = mobileAccountWrite ? "api-mobi.soundcloud.com" : "api-v2.soundcloud.com" }
             let identifier = try await clientID(for: requestToken)
@@ -405,10 +406,19 @@ public actor SoundCloudClient {
         }
     }
 
+    /// A public song streams without the account, so an expired or rejected session can't stop it
+    /// playing. The session is tried only when the public stream fails: a private song, or a Go+
+    /// song the account may unlock in full.
     public func stream(for song: Song, quality: StreamQuality = .high) async throws -> ResolvedStream {
+        do { return try await stream(for: song, quality: quality, anonymous: true) }
+        catch is CancellationError { throw CancellationError() }
+        catch where token != nil { return try await stream(for: song, quality: quality, anonymous: false) }
+    }
+
+    private func stream(for song: Song, quality: StreamQuality, anonymous: Bool) async throws -> ResolvedStream {
         guard let id = song.soundCloudID else { throw SoundCloudError.unavailable }
         // Details are refreshed: a Likes snapshot can contain stale signed transcodings.
-        let track = try await api("/tracks/\(id)")
+        let track = try await api("/tracks/\(id)", anonymous: anonymous)
         guard !["SNIP", "BLOCK"].contains(track["policy"].string ?? ""), track["streamable"].bool != false else { throw SoundCloudError.unavailable }
         let duration = track["full_duration"].double ?? track["duration"].double ?? 0
         let renditions = track["media"]["transcodings"].array.compactMap { row -> (JSON, Int)? in
@@ -419,7 +429,7 @@ public actor SoundCloudClient {
             if let authorization = track["track_authorization"].string { parts.queryItems = (parts.queryItems ?? []) + [.init(name: "track_authorization", value: authorization)] }
             guard let request = parts.url else { continue }
             let result: JSON
-            do { result = try await api(request.absoluteString) }
+            do { result = try await api(request.absoluteString, anonymous: anonymous) }
             catch SoundCloudError.unavailable { continue }
             guard let address = result["url"].string.flatMap(SoundCloudRules.mediaURL) else { continue }
             var stream = ResolvedStream(videoId: song.id, url: address, userAgent: "Mozilla/5.0", itag: 0,
