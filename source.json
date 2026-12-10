@@ -20,6 +20,15 @@
       "versions": [
         {
           "version": "0.4.1",
+          "buildVersion": "8",
+          "date": "2026-12-10T01:35:37Z",
+          "localizedDescription": "Selected CI-passing test build for SideStore. Physical iPhone validation is still pending; this is a prerelease.\r\n\r\nIncludes automatic SoundCloud session recovery, bounded retry after expiry, browser fallback for forbidden account reads, automatic foreground refresh, and pull to refresh. Saved Likes and pending changes are preserved.\r\n\r\nSource commit: dba2d54a48dc256ae0dd3385eff36ae6ec1ae138\r\nBuilt PR merge checkout: 5207ccbfb67c1891001216c4db86c06377918163\r\nCI: https://github.com/hydraedits/KodaCloud/actions/runs/47629267999\r\nValidation: 345 core tests in 54 suites, native iOS and universal Mac builds, and the public SoundCloud full-stream/original-artwork check passed. The failed simulator session recovered without another sign-in; the specific recovery path was not logged.\r\n\r\nIPA SHA256: eb40f83a9b8801b56c6e1b2298d6caec4ac46c98a0a7521f6d219ecd4c36f0f0\r\n\r\nUpdate through the KodaCloud SideStore source using the same Apple Account, over the existing app. Keep both extensions. Bundle IDs remain ivors.Koda, ivors.Koda.Share and ivors.Koda.Widgets.\r\n\r\nPhone checks: Like/Unlike in both directions, return-to-app and pull refresh, relaunch persistence, and sync after the session has been idle long enough to expire. PR #22 and issue #2 remain open for acceptance.\r\n\r\nKodaCloud is hydraedits’ GPL-3.0 fork of iKoda by Ivorisnoob.",
+          "downloadURL": "https://github.com/hydraedits/KodaCloud/releases/download/ios-0.4.1-8/Koda.ipa",
+          "size": 12176058,
+          "minOSVersion": "26.0"
+        },
+        {
+          "version": "0.4.1",
           "buildVersion": "6",
           "date": "2026-12-09T03:01:44Z",
           "localizedDescription": "Initial SideStore distribution of the existing KodaCloud CI build already installed by the owner. Test build: signed-in SoundCloud Like/re-Like validation remains in issue #2.\r\n\r\nSource commit: 307f83e1a3099cfa22d60eea86c02a373e67055e\r\nBuilt PR merge checkout: 4a82183bbea34c5aa206f563668d395b115e3a8b\r\nCI: https://github.com/hydraedits/KodaCloud/actions/runs/47610247280\r\n\r\nValidation: 330 core tests in 54 suites, native iOS and universal Mac builds, and the read-only Still Life full-stream/original-artwork check passed. IPA metadata, bundle IDs and checksum verified before upload.\r\n\r\nIPA SHA256: 9d015a8fe6c64c1b654690a0fe28f3712986a6ee0f391b4efa7e013829d1ea46\r\n\r\nInstall Koda.ipa through SideStore with the same Apple Account, over the existing app. Keep both extensions. Bundle IDs remain ivors.Koda, ivors.Koda.Share and ivors.Koda.Widgets. Do not delete the installed app.\r\n\r\nKodaCloud is hydraedits’ GPL-3.0 fork of iKoda by Ivorisnoob. Newer work in PR #22 is separate and not included.",
