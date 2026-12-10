@@ -25,7 +25,7 @@ extension YouTubeMusic {
         guard root.first("musicPlaylistShelfRenderer").exists || Pages.playlist(root, id: "LM") != nil else {
             throw MusicError.badResponse(200)
         }
-        var songs = Pages.playlistSongs(root, likedOnly: true)
+        var songs = Pages.playlistSongs(root)
         var seen = Set<String>()
         while let token = Pages.playlistContinuation(root) {
             guard songs.count < limit, seen.count < 80, seen.insert(token).inserted else {
@@ -36,7 +36,7 @@ extension YouTubeMusic {
             guard root.first("musicPlaylistShelfContinuation").exists || root.first("appendContinuationItemsAction").exists else {
                 throw MusicError.badResponse(200)
             }
-            songs += Pages.playlistSongs(root, likedOnly: true)
+            songs += Pages.playlistSongs(root)
         }
         let unique = Pages.dedupe(songs)
         guard unique.count <= limit else { throw MusicError.badResponse(200) }

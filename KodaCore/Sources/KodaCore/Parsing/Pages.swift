@@ -253,15 +253,10 @@ enum Pages {
             continuation: playlistContinuation(root))
     }
 
-    static func playlistSongs(_ root: JSON, likedOnly: Bool = false) -> [Song] {
+    static func playlistSongs(_ root: JSON) -> [Song] {
         let containers = root.objects("musicPlaylistShelfRenderer") + root.objects("musicPlaylistShelfContinuation") + root.objects("appendContinuationItemsAction")
         return containers.flatMap { container in
-            (container["contents"].array + container["continuationItems"].array).compactMap { entry -> Song? in
-                // YouTube can retain a row immediately after an Unlike.
-                if likedOnly, let status = entry.first("likeButtonRenderer")["likeStatus"].string,
-                   status == "INDIFFERENT" || status == "DISLIKE" { return nil }
-                return Rows.song(listRow: entry["musicResponsiveListItemRenderer"])
-            }
+            (container["contents"].array + container["continuationItems"].array).compactMap { Rows.song(listRow: $0["musicResponsiveListItemRenderer"]) }
         }
     }
 

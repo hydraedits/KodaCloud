@@ -36,7 +36,7 @@ private final class YouTubeLikeFixtureProtocol: URLProtocol, @unchecked Sendable
                 response = ["responseContext": [:]]
             } else if scenario == "empty" {
                 response = ["contents": ["musicPlaylistShelfRenderer": ["contents": []]]]
-            } else if scenario == "stale-unliked-row" {
+            } else if scenario == "default-rating-hints" {
                 let rows = ["INDIFFERENT", "DISLIKE", "LIKE", "UNKNOWN"].map { row("fixture-" + $0, $0) }
                 response = ["contents": ["musicPlaylistShelfRenderer": ["contents": rows]]]
             } else if token == nil {
@@ -44,7 +44,7 @@ private final class YouTubeLikeFixtureProtocol: URLProtocol, @unchecked Sendable
             } else if token == "PAGE-2" {
                 response = ["continuationContents": ["musicPlaylistShelfContinuation": ["contents": [row("two"), row("three")], "continuations": [["nextContinuationData": ["continuation": scenario == "repeat" ? "PAGE-2" : "PAGE-3"]]]]]]
             } else {
-                response = ["onResponseReceivedActions": [["appendContinuationItemsAction": ["continuationItems": [row("four"), row("unliked", "INDIFFERENT")]]]]]
+                response = ["onResponseReceivedActions": [["appendContinuationItemsAction": ["continuationItems": [row("four"), row("default-rating", "INDIFFERENT")]]]]]
             }
             body = String(data: try! JSONSerialization.data(withJSONObject: response), encoding: .utf8)!
         }
@@ -102,16 +102,16 @@ private final class YouTubeLikeFixtureProtocol: URLProtocol, @unchecked Sendable
         try await api.setLiked(videoId: "fixture-video", liked: false)
     }
 
-    @Test func aStaleUnlikeRowCannotReturnToLikedSongs() async throws {
-        let api = await client("stale-unliked-row")
+    @Test func playlistMembershipDoesNotDependOnDefaultLikeButtonHints() async throws {
+        let api = await client("default-rating-hints")
         let songs = try await api.likedSongs()
-        #expect(songs.map(\.id) == ["fixture-LIKE", "fixture-UNKNOWN"])
+        #expect(songs.map(\.id) == ["fixture-INDIFFERENT", "fixture-DISLIKE", "fixture-LIKE", "fixture-UNKNOWN"])
     }
 
     @Test func likedMusicReadsEveryPlaylistPageAndDeduplicatesBoundaries() async throws {
         let api = await client("pages")
         let songs = try await api.likedSongs()
-        #expect(songs.map(\.id) == ["one", "two", "three", "four"])
+        #expect(songs.map(\.id) == ["one", "two", "three", "four", "default-rating"])
     }
 
     @Test func anEmptyPlaylistIsValidButAnUnrecognizedResponseCannotEraseLikes() async throws {

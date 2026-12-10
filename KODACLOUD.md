@@ -18,7 +18,7 @@ SoundCloud audio stays on the existing AVQueuePlayer pipeline, including Lock Sc
 
 YouTube Likes sync reads the complete `VLLM` Liked Music auto-playlist, including legacy and modern continuations. `FEmusic_liked_videos` is saved library songs, which can remain saved after an Unlike; it must not be used as the account's Likes snapshot.
 
-YouTube Music profile settings show pending account changes and sync failures. Rejected or unconfirmed Like/Unlike writes remain queued until an account snapshot confirms them; a stale account read does not silently re-like a song when the old settling period expires. Rows YouTube explicitly marks unliked are excluded from Likes, even while the row remains on its Likes page.
+YouTube Music profile settings show pending account changes and sync failures. Rejected or unconfirmed Like/Unlike writes remain queued until an account snapshot confirms them; a stale account read does not silently re-like a song when the old settling period expires. Likes come from playlist membership, not saved-library rows or default button hints.
 
 Published iPhone builds appear in the [KodaCloud SideStore source](https://raw.githubusercontent.com/hydraedits/KodaCloud/sidestore/source.json). See [SideStore updates](docs/sidestore.md) for setup and publication. Adding the source uses no App ID; update over the existing app with the same Apple Account and unchanged bundle identities. Signing refresh and installing a new published version are separate actions.
 
