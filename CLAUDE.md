@@ -95,6 +95,8 @@ Koda-Info.plist      extra Info.plist keys: URL scheme koda://, background audio
 
 ## How things work
 
+- **Installed version:** `App/AppBuildInfo.swift` reads the main bundle's marketing version and build number. The iPhone and Mac Settings Version rows share its `versionDescription` (for example, `0.4.1 (8)`).
+
 - **Environment:** `AppModel` owns `Player`, `Library`, `Downloads`, `LastFM`, `settings`. Views read them with `@Environment(X.self)`. Anything *presented* (sheet, cover, popover) must add `.appEnvironment(model)` (it crashed on Catalyst; kept so every presentation has the full environment).
 - **Settings:** add a property to `AppSettings` with a `didSet` that writes UserDefaults (`koda.*` keys), read it in `init`, then show it in both `Screens/SettingsView.swift` (iPhone Form) and `Mac/MacSettingsView.swift` (pane, `MacSettingsGroup`/`MacSettingsToggle`/`MacSettingsRow`). Player-owned prefs (autoplay, normalize, cache while streaming, volume) live on `Player`.
 - **Navigation:** push with `NavigationLink(value: Route.…)`; from outside a stack use `model.open(route)`. The Mac keeps one path per sidebar section (`paths[MacSection]`); Now Playing on the Mac is `Route.nowPlaying` pushed with the zoom transition.
