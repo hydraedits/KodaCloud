@@ -230,8 +230,9 @@ public final class Player {
 
     /// The occurrence each loaded AVPlayerItem plays.
     private var occurrences: [ObjectIdentifier: UUID] = [:]
-    /// Items put behind the current one; becoming current means a song changed at its start.
-    private var preloaded: Set<ObjectIdentifier> = []
+    /// Items put behind the current one, with the stream each was made from; becoming current
+    /// means a song changed at its start.
+    private var preloaded: [ObjectIdentifier: ResolvedStream] = [:]
     /// The item AVFoundation played last, to tell a song that finished from one it dropped.
     private var lastAVItem: AVPlayerItem?
     private var itemStatusObservation: NSKeyValueObservation?
@@ -525,7 +526,7 @@ public final class Player {
         discardStandby()
         avPlayer.removeAllItems()
         occurrences = [:]
-        preloaded = []
+        preloaded = [:]
         lastAVItem = nil
         queue.clear()
         wantsToPlay = false
@@ -557,7 +558,7 @@ public final class Player {
         heardRate = 1
         avPlayer.removeAllItems()
         occurrences = [:]
-        preloaded = []
+        preloaded = [:]
         lastAVItem = nil
         queue.trimHistory(keeping: Self.historyLimit)
         guard let item = queue.current else {
@@ -674,7 +675,7 @@ public final class Player {
                   let playing = avPlayer.currentItem, occurrences[ObjectIdentifier(playing)] == currentId,
                   avPlayer.items().count == 1, standby == nil, usesStandby == onStandby, autoMix == withMix else { return }
             occurrences[ObjectIdentifier(item)] = wanted.id
-            preloaded.insert(ObjectIdentifier(item))
+            preloaded[ObjectIdentifier(item)] = stream
             trace("preloaded \(wanted.song.title)\(onStandby ? " on standby" : "")")
             if onStandby {
                 // Paused, it still buffers, so it can start the moment the fade does.
@@ -704,7 +705,7 @@ public final class Player {
     private func removeFromQueuePlayer(_ items: some Sequence<AVPlayerItem>) {
         for stale in items {
             occurrences[ObjectIdentifier(stale)] = nil
-            preloaded.remove(ObjectIdentifier(stale))
+            preloaded[ObjectIdentifier(stale)] = nil
             avPlayer.remove(stale)
         }
     }
@@ -712,7 +713,7 @@ public final class Player {
     private func discardStandby() {
         guard let standby else { return }
         occurrences[ObjectIdentifier(standby.item)] = nil
-        preloaded.remove(ObjectIdentifier(standby.item))
+        preloaded[ObjectIdentifier(standby.item)] = nil
         standby.player.removeAllItems()
         self.standby = nil
     }
@@ -853,7 +854,7 @@ public final class Player {
         detach(old)
         for item in old.items() {
             occurrences[ObjectIdentifier(item)] = nil
-            preloaded.remove(ObjectIdentifier(item))
+            preloaded[ObjectIdentifier(item)] = nil
         }
         lastAVItem = nil
         itemStatusObservation = nil
@@ -1251,7 +1252,8 @@ public final class Player {
     private func currentItemChanged(_ item: ObjectIdentifier?) {
         guard let item, let id = occurrences[item] else { return }
         // Its first time reading can still be the previous item's, so a preloaded song starts its clock at zero.
-        let startsFresh = preloaded.remove(item) != nil
+        let preloadedStream = preloaded.removeValue(forKey: item)
+        let startsFresh = preloadedStream != nil
         // A preloaded copy of the song already current is repeat one coming round again:
         // a new play for history, stats and Last.fm, though the queue stays where it is.
         let loops = startsFresh && queue.current?.id == id
@@ -1279,7 +1281,8 @@ public final class Player {
             recover(droppedId, at: at.isFinite ? at : position())
             return
         }
-        if queue.current?.id != id {
+        let moved = queue.current?.id != id
+        if moved {
             if queue.peekNext(automatic: true)?.id == id {
                 queue.advance(automatic: true)
             } else if !queue.jump(to: id) {
@@ -1287,15 +1290,25 @@ public final class Player {
             }
             retried.remove(id)
             queue.trimHistory(keeping: Self.historyLimit)
-            if let song = queue.current?.song { duration = song.duration ?? duration }
-            Task {
-                if let song = queue.current?.song, let stream = try? await audio(for: song) {
-                    if let total = stream.duration { duration = total }
-                    applyLoudness(stream)
-                    updateNowPlaying()
+            persistQueue()
+        }
+        // A skip moves the queue before the preloaded song takes over, so this runs whether or not
+        // the queue moved above: the length and loudness are the new song's, never the last one's.
+        if moved || startsFresh, let song = queue.current?.song {
+            if let stream = preloadedStream {
+                currentStream = stream
+                duration = stream.duration ?? song.duration ?? 0
+                applyLoudness(stream)
+            } else {
+                duration = song.duration ?? 0
+                Task {
+                    if let song = queue.current?.song, let stream = try? await audio(for: song) {
+                        if let total = stream.duration { duration = total }
+                        applyLoudness(stream)
+                        updateNowPlaying()
+                    }
                 }
             }
-            persistQueue()
         }
         if startsFresh {
             timeAnchor = TimeAnchor(position: 0, date: Date(), rate: Double(avPlayer.rate))
