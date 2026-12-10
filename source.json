@@ -20,6 +20,15 @@
       "versions": [
         {
           "version": "0.4.1",
+          "buildVersion": "16",
+          "date": "2026-12-10T08:48:21Z",
+          "localizedDescription": "Fixes SoundCloud songs not playing and the song length shown after a skip.\r\n\r\n- **SoundCloud playback:** every SoundCloud song failed with \"Couldn't load this song\" because each request carried the signed-in session, which SoundCloud is rejecting. Public songs now stream without the session; it's used only for private or Go+ songs.\r\n- **Song length after a skip:** skipping to the next song showed the previous song's length until it was reloaded. It now shows the right length straight away.\r\n\r\nLikes sync still needs a valid SoundCloud session: if Likes stop syncing, sign in to SoundCloud again in Settings.\r\n\r\nPrerelease: long-idle SoundCloud session renewal is still untested on a device.\r\n\r\nBuilt from 1557d10 (#31). Verify with SHA256.txt.",
+          "downloadURL": "https://github.com/hydraedits/KodaCloud/releases/download/ios-0.4.1-16/Koda.ipa",
+          "size": 12189005,
+          "minOSVersion": "26.0"
+        },
+        {
+          "version": "0.4.1",
           "buildVersion": "15",
           "date": "2026-12-10T07:01:12Z",
           "localizedDescription": "Release of the work accepted on the physical iPhone in test build 0.4.1 (14). Prerelease, because long-idle SoundCloud session renewal hasn't been tested on the phone yet.\r\n\r\n- **SoundCloud:** website sign-in with automatic dismissal, two-way Like/Unlike, automatic and pull-to-refresh sync, and automatic session recovery. Fixes a crash when opening sign-in on the iPhone (#22, #2).\r\n- **YouTube Music Likes:** read from the complete Liked Music playlist, so a song you unlike stays unliked. Rejected or unconfirmed edits stay queued, and Settings shows their status (#28, #21).\r\n- **Settings → About:** shows the installed version and build, for example `0.4.1 (15)` (#27, #26).\r\n\r\nSource commit: ecb814b27cc630f7ee8b2982eccf4acac62fc7b4 (main; identical to the build-14 code apart from the build number)\r\nBuilt checkout: ecb814b27cc630f7ee8b2982eccf4acac62fc7b4 (push to main)\r\nCI: https://github.com/hydraedits/KodaCloud/actions/runs/48490174471\r\nValidation: 358 core tests in 55 suites passed, along with the native iOS build, the universal Mac build, and the public SoundCloud full-stream check. On the phone, build 14 passed sync, offline queue and YouTube Likes checks (425 YouTube + 1,336 SoundCloud Likes).\r\n\r\nIPA SHA256: 5c5b8598380d375b36b146ade6c15b1ebd4ef872596ea68ba03ccba0b4a3f42e\r\n\r\nUpdate through the KodaCloud SideStore source with the same Apple Account, over the existing app. Keep both extensions. Bundle IDs remain ivors.Koda, ivors.Koda.Share and ivors.Koda.Widgets.\r\n\r\nNot yet checked on the phone: SoundCloud sync after the session has been idle long enough to expire.\r\n\r\nKodaCloud is hydraedits’ GPL-3.0 fork of iKoda by Ivorisnoob.",
