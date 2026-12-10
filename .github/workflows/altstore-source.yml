@@ -1,48 +1,74 @@
-name: AltStore Source
+name: SideStore Source
 
-# Publishes source.json (AltStore and SideStore) to GitHub Pages whenever the releases change,
-# so the app list always matches what's on the Releases page.
 on:
   release:
     types: [published, edited, deleted]
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'Packaging/altstore-source*'
+      - 'Packaging/test_altstore_source.py'
+      - '.github/workflows/altstore-source.yml'
+  pull_request:
+    paths:
+      - 'Packaging/altstore-source*'
+      - 'Packaging/test_altstore_source.py'
+      - '.github/workflows/altstore-source.yml'
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
-  group: altstore-source
+  group: sidestore-source-${{ github.event_name == 'pull_request' && github.ref || 'publish' }}
   cancel-in-progress: false
 
 jobs:
-  build:
+  validate:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - name: Test source generation
+        run: python3 -I -m unittest discover -s Packaging -p test_altstore_source.py -v
 
-      - name: Write source.json
+  publish:
+    if: github.event_name != 'pull_request'
+    needs: validate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      # Tags may point to older app code; use the current feed generator.
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Generate source from published release assets
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -o pipefail
-          gh api "repos/${{ github.repository }}/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
-          python3 -I Packaging/altstore-source.py "$RUNNER_TEMP/releases.json" site/source.json
-          cat site/source.json
-
-      - uses: actions/configure-pages@v5
-
-      - uses: actions/upload-pages-artifact@v4
-        with:
-          path: site
-
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}source.json
-    steps:
-      - id: deployment
-        uses: actions/deploy-pages@v4
+          set -euo pipefail
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
+          python3 -I Packaging/altstore-source.py "$RUNNER_TEMP/releases.json" "$RUNNER_TEMP/site/source.json"
+          cp docs/icon.png "$RUNNER_TEMP/site/icon.png"
+      - name: Publish feed branch
+        run: |
+          set -euo pipefail
+          if git ls-remote --exit-code --heads origin sidestore >/dev/null 2>&1; then
+            git fetch origin sidestore
+            git switch --detach FETCH_HEAD
+          else
+            git switch --orphan sidestore
+          fi
+          cp "$RUNNER_TEMP/site/source.json" source.json
+          cp "$RUNNER_TEMP/site/icon.png" icon.png
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add source.json icon.png
+          if git diff --cached --quiet; then
+            echo 'Source already current.'
+          else
+            git commit -m 'Update KodaCloud SideStore source'
+            git push origin HEAD:refs/heads/sidestore
+          fi
+          echo 'Source: https://raw.githubusercontent.com/hydraedits/KodaCloud/sidestore/source.json' >> "$GITHUB_STEP_SUMMARY"
