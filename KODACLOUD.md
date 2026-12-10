@@ -35,6 +35,10 @@ Published iPhone builds appear in the [KodaCloud SideStore source](https://raw.g
 - Full CarPlay browsing is not implemented or verified.
 - Native sign-in, account writes and playback on a real iPhone need a signed-in device test. Fixture tests do not establish live account compatibility.
 
+YouTube Likes sync reads the complete `VLLM` Liked Music auto-playlist, including legacy and modern continuations. `FEmusic_liked_videos` is saved library songs, which can remain saved after an Unlike; it must not be used as the account's Likes snapshot.
+
+YouTube Music profile settings show pending account changes and sync failures. Rejected or unconfirmed Like/Unlike writes remain queued until an account snapshot confirms them; a stale account read does not silently re-like a song when the old settling period expires. Likes come from playlist membership, not saved-library rows or default button hints.
+
 Run `cd KodaCore && swift test`. The GitHub build also compiles the native iOS app and produces an unsigned IPA for Sideloadly, SideStore or AltStore.
 
 Build 0.4.1 (7) includes mobile sign-in with automatic dismissal, browser-session account writes, and automatic foreground refresh. The owner confirmed the simulator behavior. Simulator checks verified Still Life Like/Unlike writes, website-to-app Unlike/re-Like, zero pending changes, foreground refresh, and pull to refresh during the automatic cooldown. The complete local core suite passed 338 tests in 54 suites. These results do not replace the signed-in physical iPhone checks in issue #2; the YouTube Music account/channel picker remains separate in #5.

@@ -100,6 +100,16 @@ enum AccountPages {
         root["playlistId"].nonEmpty
     }
 
+    /// Like writes use either an explicit status or the signed-in website's
+    /// success toast. A missing status alone is not a rejection or an acknowledgement.
+    static func likeWriteSucceeded(_ root: JSON) -> Bool {
+        if root["status"].exists { return editSucceeded(root) }
+        guard signedIn(root) == true else { return false }
+        return root["actions"].array.contains {
+            !$0["addToToastAction"]["item"]["notificationTextRenderer"]["successResponseText"].text.isEmpty
+        }
+    }
+
     /// `browse/edit_playlist` reports success in a top-level status; account writes answer
     /// 200 to requests they did not act on, so the status is what counts.
     static func editSucceeded(_ root: JSON) -> Bool {

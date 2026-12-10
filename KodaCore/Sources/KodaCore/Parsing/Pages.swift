@@ -254,7 +254,7 @@ enum Pages {
     }
 
     static func playlistSongs(_ root: JSON) -> [Song] {
-        let containers = root.objects("musicPlaylistShelfRenderer") + root.objects("appendContinuationItemsAction")
+        let containers = root.objects("musicPlaylistShelfRenderer") + root.objects("musicPlaylistShelfContinuation") + root.objects("appendContinuationItemsAction")
         return containers.flatMap { container in
             (container["contents"].array + container["continuationItems"].array).compactMap { Rows.song(listRow: $0["musicResponsiveListItemRenderer"]) }
         }
@@ -263,7 +263,7 @@ enum Pages {
     /// Only the track shelf's token: a playlist page also carries a section
     /// continuation that leads to a shelf of related playlists, not more tracks.
     static func playlistContinuation(_ root: JSON) -> String? {
-        let scopes = root.objects("musicPlaylistShelfRenderer") + root.objects("appendContinuationItemsAction")
+        let scopes = root.objects("musicPlaylistShelfRenderer") + root.objects("musicPlaylistShelfContinuation") + root.objects("appendContinuationItemsAction")
         for scope in scopes {
             if let token = scope.objects("continuationCommand").first?["token"].nonEmpty { return token }
             if let token = scope.objects("nextContinuationData").first?["continuation"].nonEmpty { return token }

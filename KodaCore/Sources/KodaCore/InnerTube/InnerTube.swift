@@ -138,7 +138,7 @@ public final class YouTubeMusic: Sendable {
     /// What history `/player` calls carry; see PlaybackHistory.swift.
     let signatures: PlayerSignatureTimestamp
 
-    public init(defaultsSuite: String? = nil, accounts: AccountSessions = AccountSessions()) {
+    public convenience init(defaultsSuite: String? = nil, accounts: AccountSessions = AccountSessions()) {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 20
         config.httpMaximumConnectionsPerHost = 6
@@ -149,7 +149,10 @@ public final class YouTubeMusic: Sendable {
         config.httpCookieStorage = nil
         config.httpShouldSetCookies = false
         config.httpCookieAcceptPolicy = .never
-        let session = URLSession(configuration: config)
+        self.init(session: URLSession(configuration: config), defaultsSuite: defaultsSuite, accounts: accounts)
+    }
+
+    init(session: URLSession, defaultsSuite: String? = nil, accounts: AccountSessions = AccountSessions()) {
         let identity = VisitorIdentity(session: session, suite: defaultsSuite)
         self.accounts = accounts
         api = InnerTube(session: session, identity: identity, accounts: accounts)

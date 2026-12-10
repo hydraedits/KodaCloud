@@ -215,6 +215,15 @@ private struct AccountSection: View {
                 Toggle("Add Plays to YouTube History", isOn: Binding(
                     get: { profile.sendsPlaysToYouTube },
                     set: { on in app.roster.update(profile.id) { $0.sendsPlaysToYouTube = on } }))
+                if profile.id == app.roster.activeID {
+                    if let count = app.pendingAccountChanges[profile.id], count > 0 {
+                        Text("\(count) account change\(count == 1 ? "" : "s") waiting to sync")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    if let message = app.accountSyncMessages[profile.id] {
+                        Text(message).font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
                 Button("Sign Out…", role: .destructive) { confirmSignOut = true }
             } else {
                 NavigationLink("Sign In to YouTube Music") { YouTubeSignInView(into: profile.id) }
