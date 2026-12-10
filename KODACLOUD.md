@@ -24,6 +24,8 @@ SoundCloud audio stays on the existing AVQueuePlayer pipeline, including Lock Sc
 
 ## Limits and validation
 
+Settings → About shows the installed version and build together (for example, `0.4.1 (8)`) on iPhone and Mac, so SideStore test builds can be distinguished even when their version stays the same.
+
 Published iPhone builds appear in the [KodaCloud SideStore source](https://raw.githubusercontent.com/hydraedits/KodaCloud/sidestore/source.json). See [SideStore updates](docs/sidestore.md) for setup and publication. Adding the source uses no App ID; update over the existing app with the same Apple Account and unchanged bundle identities. Signing refresh and installing a new published version are separate actions.
 
 - Authentication uses SoundCloud's website session and undocumented web API. It can require reconnecting when SoundCloud changes or expires the session. No Artist Pro developer app is embedded; no token is sent to Cloudflare or this repository.
