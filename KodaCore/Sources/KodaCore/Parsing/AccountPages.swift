@@ -57,9 +57,15 @@ enum AccountPages {
             + root.objects("appendContinuationItemsAction")
     }
 
-    static func libraryItems(_ root: JSON) -> [MusicItem] {
+    static func libraryItems(_ root: JSON, likedOnly: Bool = false) -> [MusicItem] {
         let entries = libraryContainers(root).flatMap { $0["contents"].array + $0["items"].array + $0["continuationItems"].array }
-        return Pages.dedupe(entries.compactMap(Rows.item(entry:)))
+        return Pages.dedupe(entries.compactMap { entry in
+            // A just-unliked row can remain on the Likes page. Its own status is
+            // authoritative; reading every returned row as liked resurrects it.
+            if likedOnly, let status = entry.first("likeButtonRenderer")["likeStatus"].string,
+               status == "INDIFFERENT" || status == "DISLIKE" { return nil }
+            return Rows.item(entry: entry)
+        })
     }
 
     static func librarySongs(_ root: JSON) -> [Song] {
@@ -98,6 +104,16 @@ enum AccountPages {
     /// `playlist/create` answers with the new playlist's id.
     static func createdPlaylistId(_ root: JSON) -> String? {
         root["playlistId"].nonEmpty
+    }
+
+    /// Like writes use either an explicit status or the signed-in website's
+    /// success toast. A missing status alone is not a rejection or an acknowledgement.
+    static func likeWriteSucceeded(_ root: JSON) -> Bool {
+        if root["status"].exists { return editSucceeded(root) }
+        guard signedIn(root) == true else { return false }
+        return root["actions"].array.contains {
+            !$0["addToToastAction"]["item"]["notificationTextRenderer"]["successResponseText"].text.isEmpty
+        }
     }
 
     /// `browse/edit_playlist` reports success in a top-level status; account writes answer

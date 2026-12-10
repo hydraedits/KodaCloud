@@ -6,7 +6,7 @@ Read `AGENTS.md` before making changes. It is the canonical issue, branch, valid
 
 ## KodaCloud integration
 
-YouTube Music Likes require a successful mutation status. Rejected/unconfirmed writes remain queued with status and pending counts in iPhone/Mac profile settings. Complete account snapshots acknowledge matching captured pending Likes and requeue contradicted settling Likes before the generic timeout can undo a local edit (`AccountLibrary.confirmYouTubeLikes`). Newer edits and SoundCloud IDs are excluded from stale acknowledgements. Signed-library pagination throws on repeated continuations or truncation.
+YouTube Music Likes require an explicit successful status or the signed-in website's success toast. Rejected/unconfirmed writes remain queued with status and pending counts in iPhone/Mac profile settings. Complete account snapshots acknowledge matching captured pending Likes and requeue contradicted settling Likes before the generic timeout can undo a local edit (`AccountLibrary.confirmYouTubeLikes`). Newer edits and SoundCloud IDs are excluded from stale acknowledgements. Signed-library pagination throws on repeated continuations or truncation. Likes-page rows explicitly marked `INDIFFERENT` or `DISLIKE` are excluded even when YouTube leaves them in the response after an Unlike.
 
 `KodaCore/Tests/KodaCoreTests/SoundCloudLiveTests.swift` is an opt-in read-only check of public search, a full approved sample stream, and original artwork; CI runs it with `KODACLOUD_LIVE=1`. Lock-screen artwork requests up to 1200 pixels. SoundCloud songs can join local mixed playlists but are never submitted as YouTube playlist IDs.
 

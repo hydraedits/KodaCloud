@@ -44,7 +44,7 @@ extension YouTubeMusic {
     /// A library page and its continuations.
     private func library(_ browseId: String, limit: Int = 5000) async throws -> [MusicItem] {
         var root = try await api.music("browse", ["browseId": browseId], signing: .required)
-        var items = AccountPages.libraryItems(root)
+        var items = AccountPages.libraryItems(root, likedOnly: browseId == "FEmusic_liked_videos")
         var seen = Set<String>()
         // 100 rows a page: 80 pages is past any library, so a chain that long isn't ending.
         while let token = AccountPages.libraryContinuation(root) {
@@ -53,7 +53,7 @@ extension YouTubeMusic {
             }
             try Task.checkCancellation()
             root = try await api.music("browse", ["continuation": token], signing: .required)
-            items += AccountPages.libraryItems(root)
+            items += AccountPages.libraryItems(root, likedOnly: browseId == "FEmusic_liked_videos")
         }
         let unique = Pages.dedupe(items)
         guard unique.count <= limit else { throw MusicError.badResponse(200) }
@@ -65,7 +65,7 @@ extension YouTubeMusic {
     /// Like or unlike a song; liked songs are the account's Liked Music.
     public func setLiked(videoId: String, liked: Bool) async throws {
         let root = try await api.music(liked ? "like/like" : "like/removelike", ["target": ["videoId": videoId]], signing: .required)
-        guard AccountPages.editSucceeded(root) else { throw MusicError.badResponse(200) }
+        guard AccountPages.likeWriteSucceeded(root) else { throw MusicError.badResponse(200) }
     }
 
     /// Save an album or playlist to the library, or remove it. An album is saved by its

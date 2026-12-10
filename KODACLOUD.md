@@ -16,7 +16,7 @@ SoundCloud audio stays on the existing AVQueuePlayer pipeline, including Lock Sc
 
 ## Limits and validation
 
-YouTube Music profile settings show pending account changes and sync failures. Rejected or unconfirmed Like/Unlike writes remain queued until an account snapshot confirms them; a stale account read does not silently re-like a song when the old settling period expires.
+YouTube Music profile settings show pending account changes and sync failures. Rejected or unconfirmed Like/Unlike writes remain queued until an account snapshot confirms them; a stale account read does not silently re-like a song when the old settling period expires. Rows YouTube explicitly marks unliked are excluded from Likes, even while the row remains on its Likes page.
 
 Published iPhone builds appear in the [KodaCloud SideStore source](https://raw.githubusercontent.com/hydraedits/KodaCloud/sidestore/source.json). See [SideStore updates](docs/sidestore.md) for setup and publication. Adding the source uses no App ID; update over the existing app with the same Apple Account and unchanged bundle identities. Signing refresh and installing a new published version are separate actions.
 

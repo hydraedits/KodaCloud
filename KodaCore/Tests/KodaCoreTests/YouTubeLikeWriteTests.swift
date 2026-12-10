@@ -15,6 +15,16 @@ private final class YouTubeLikeFixtureProtocol: URLProtocol, @unchecked Sendable
            let fixture = try? String(contentsOf: url, encoding: .utf8) {
             body = fixture
         }
+        if request.url!.path.hasSuffix("/browse"), scenario == "stale-unliked-row" {
+            let rows: [[String: Any]] = ["INDIFFERENT", "DISLIKE", "LIKE", "UNKNOWN"].map { state in
+                ["musicResponsiveListItemRenderer": [
+                    "playlistItemData": ["videoId": "fixture-" + state],
+                    "flexColumns": [["musicResponsiveListItemFlexColumnRenderer": ["text": ["runs": [["text": "Fixture song"]]]]]],
+                    "menu": ["menuRenderer": ["topLevelButtons": [["likeButtonRenderer": ["likeStatus": state]]]]]
+                ]]
+            }
+            body = String(data: try! JSONSerialization.data(withJSONObject: ["contents": ["musicShelfRenderer": ["contents": rows]]]), encoding: .utf8)!
+        }
         if isWrite {
             #expect(request.httpMethod == "POST")
             let sent = request.httpBody ?? request.httpBodyStream.flatMap { stream -> Data? in
@@ -30,6 +40,11 @@ private final class YouTubeLikeFixtureProtocol: URLProtocol, @unchecked Sendable
             let payload = sent.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
             #expect((payload?["target"] as? [String: String])?["videoId"] == "fixture-video")
             switch scenario {
+            case "toast", "anonymous-toast", "failed-toast":
+                var response: [String: Any] = ["actions": [["addToToastAction": ["item": ["notificationTextRenderer": ["successResponseText": ["runs": [["text": "Removed from Liked songs"]]]]]]]]]
+                if scenario != "anonymous-toast" { response["responseContext"] = ["serviceTrackingParams": [["params": [["key": "logged_in", "value": "1"]]]]] }
+                if scenario == "failed-toast" { response["status"] = "STATUS_FAILED" }
+                body = String(data: try! JSONSerialization.data(withJSONObject: response), encoding: .utf8)!
             case "failed": body = #"{"status":"STATUS_FAILED"}"#
             case "missing": body = "{}"
             case "dialog": body = #"{"actions":[{"openPopupAction":{"popup":{}}}]}"#
@@ -62,12 +77,23 @@ private final class YouTubeLikeFixtureProtocol: URLProtocol, @unchecked Sendable
         try await api.setLiked(videoId: "fixture-video", liked: false)
     }
 
-    @Test(arguments: ["failed", "missing", "dialog"])
+    @Test(arguments: ["failed", "missing", "dialog", "anonymous-toast", "failed-toast"])
     func anHTTP200WithoutSuccessCannotClearAnOutboxEntry(scenario: String) async {
         let api = await client(scenario)
         await #expect(throws: MusicError.badResponse(200)) {
             try await api.setLiked(videoId: "fixture-video", liked: false)
         }
+    }
+
+    @Test func theSignedInWebsiteSuccessToastAcknowledgesAWritingResponse() async throws {
+        let api = await client("toast")
+        try await api.setLiked(videoId: "fixture-video", liked: false)
+    }
+
+    @Test func aStaleUnlikeRowCannotReturnToLikedSongs() async throws {
+        let api = await client("stale-unliked-row")
+        let songs = try await api.likedSongs()
+        #expect(songs.map(\.id) == ["fixture-LIKE", "fixture-UNKNOWN"])
     }
 
     @Test func aForbiddenWriteRetainsItsHTTPFailure() async {
