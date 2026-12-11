@@ -42,10 +42,15 @@ struct LibraryView: View {
     @State private var dragOffset: CGFloat = 0
     @State private var dragStart = 0
 
-    /// The rows on screen: every category while editing, otherwise the shown ones. Pinned is a
-    /// grid below them, so it is only a row while editing.
+    /// Every category, in order. All stay on screen, the hidden ones closed to nothing, so Edit
+    /// opens them in place, with the same slide as the rest, rather than adding them at once.
     private var rows: [LibrarySection] {
-        editing ? draftOrder : library.librarySections.filter { $0 != .pinned }
+        editing ? draftOrder : library.librarySectionOrder
+    }
+
+    /// Shown outside Edit: chosen, and not Pinned, which is a grid below rather than a row.
+    private func isOpen(_ section: LibrarySection) -> Bool {
+        editing || (section != .pinned && library.librarySections.contains(section))
     }
 
     var body: some View {
@@ -96,18 +101,24 @@ struct LibraryView: View {
     /// animates as Music's does: checks slide in from the left, handles from the right, hidden
     /// categories fade in where they belong. A handle drags its row to a new place.
     private var categories: some View {
-        VStack(spacing: 0) {
+        let lastOpen = rows.last(where: isOpen)
+        return VStack(spacing: 0) {
             ForEach(rows) { section in
                 let lifted = dragging == section
-                categoryRow(section, last: section == rows.last)
+                let open = isOpen(section)
+                categoryRow(section, last: section == lastOpen)
                     .frame(height: rowHeight)
                     .padding(.horizontal, 20)
+                    .frame(height: open ? rowHeight : 0, alignment: .top)
+                    .clipped()
+                    .opacity(open ? 1 : 0)
+                    .allowsHitTesting(open)
+                    .accessibilityHidden(!open)
                     .background {
                         if lifted { Rectangle().fill(.background.secondary).shadow(color: .black.opacity(0.3), radius: 10, y: 4) }
                     }
                     .offset(y: lifted ? dragOffset : 0)
                     .zIndex(lifted ? 1 : 0)
-                    .transition(.opacity)
             }
         }
         .coordinateSpace(.named("categories"))
