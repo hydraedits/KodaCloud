@@ -7,6 +7,15 @@ public enum LibrarySection: String, Codable, CaseIterable, Identifiable, Sendabl
 
     public var id: Self { self }
     public static let defaults: [Self] = [.liked, .artists, .albums, .genres, .playlists, .downloads, .pinned]
+    /// Every category, shown ones first, in the order Edit lists them.
+    public static let defaultOrder: [Self] = defaults + allCases.filter { !defaults.contains($0) }
+
+    /// The given order with duplicates dropped and any category it leaves out added at the end.
+    static func complete(_ order: [Self]) -> [Self] {
+        var seen = Set<Self>()
+        let kept = order.filter { seen.insert($0).inserted }
+        return kept + defaultOrder.filter { !seen.contains($0) }
+    }
 }
 
 /// A collection shown in Recently Added. Local playlists keep their own identity and cover.
