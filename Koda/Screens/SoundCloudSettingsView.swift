@@ -4,26 +4,23 @@ import WebKit
 
 struct SoundCloudSettingsView: View {
     @Environment(AppModel.self) private var app
+    @Environment(Library.self) private var library
     @State private var signingIn = false
+    @State private var signingOut = false
     var body: some View {
         @Bindable var cloud = app.soundCloud
         Form {
             Section {
                 if let name = cloud.accountName { LabeledContent("Account", value: name) }
-                Button(cloud.needsVerification ? "Verify SoundCloud" : cloud.connected ? "Reconnect SoundCloud" : "Connect SoundCloud", systemImage: "person.crop.circle.badge.plus") {
+                Button(cloud.needsVerification ? "Verify SoundCloud" : cloud.connected ? "Reconnect SoundCloud" : "Connect SoundCloud") {
                     cloud.webSession?.openSignIn()
                     signingIn = true
                 }
                 if cloud.connected {
-                    Button("Disconnect SoundCloud", role: .destructive) {
-                        cloud.disconnect()
-                        WKWebsiteDataStore(forIdentifier: app.roster.activeID).removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) {}
-                    }
+                    Button("Sign Out…", role: .destructive) { signingOut = true }
                 }
-            } footer: {
-                Text("Sign in on SoundCloud's own website. Likes and unlikes on SoundCloud songs sync both ways. YouTube Music keeps its existing account and syncing. Your SoundCloud session stays on this device.")
             }
-            Section {
+            Section("Library") {
                 if !cloud.connected {
                     TextField("https://soundcloud.com/username", text: $cloud.publicURL)
                         #if os(iOS)
@@ -36,25 +33,38 @@ struct SoundCloudSettingsView: View {
                     Task { await cloud.sync() }
                 } label: {
                     HStack {
-                        Text(cloud.syncing ? "Syncing Likes…" : "Sync SoundCloud Likes")
+                        Text(cloud.syncing ? "Syncing…" : "Sync Library Now")
                         Spacer()
                         if cloud.syncing { ProgressView() }
                     }
                 }
                 .disabled(cloud.syncing || (!cloud.connected && cloud.publicURL.isEmpty))
-                NavigationLink { SoundCloudLikesView() } label: { Label("SoundCloud Likes", systemImage: "heart.fill") }
-                if let date = cloud.lastSync { LabeledContent("Last sync", value: date.formatted(date: .abbreviated, time: .shortened)) }
-                if let message = cloud.message { Text(message).font(.footnote).foregroundStyle(.secondary) }
-                if cloud.pendingCount > 0 { Text("\(cloud.pendingCount) account changes waiting to send").font(.footnote) }
-            } header: { Text("Library") } footer: {
-                Text("Likes refresh when you open or return to the app, or open Library or SoundCloud Likes. Automatic checks wait at least 30 seconds between attempts. Pull down in Library or SoundCloud Likes to refresh immediately. A public profile can be imported without signing in; account changes require a connection.")
+                NavigationLink { SoundCloudLikesView() } label: {
+                    LabeledContent("SoundCloud Likes", value: "\(library.liked.filter(\.isSoundCloud).count)")
+                }
+                if cloud.pendingCount > 0 {
+                    Text("\(cloud.pendingCount) account change\(cloud.pendingCount == 1 ? "" : "s") waiting to sync").font(.footnote).foregroundStyle(.secondary)
+                }
+                if cloud.syncing {
+                    Text("Refreshing your SoundCloud library…").font(.footnote).foregroundStyle(.secondary)
+                } else if let message = cloud.message {
+                    Text(message).font(.footnote).foregroundStyle(.secondary)
+                } else if cloud.pendingCount > 0 {
+                    Text("Waiting for SoundCloud to confirm your changes.").font(.footnote).foregroundStyle(.secondary)
+                } else if let date = cloud.lastSync {
+                    MusicSyncConfirmation(date: date)
+                } else {
+                    Text("No successful sync yet.").font(.footnote).foregroundStyle(.secondary)
+                }
             }
-            Section {
-                Text("Uses the highest-quality full stream SoundCloud makes available to your session, unless Data Saver is enabled. If a full stream is unavailable, it checks YouTube Music for the same recording. Original artwork and upload details stay attached.")
-                Text("Original SoundCloud artwork is requested first, with a 500-pixel fallback. SoundCloud streaming is compressed audio; Go+ access is not unlocked by this app. SoundCloud downloads and radio are not included in this integration.")
-            } header: { Text("Playback") }
         }
         .navigationTitle("SoundCloud")
+        .confirmationDialog("Sign out of SoundCloud?", isPresented: $signingOut, titleVisibility: .visible) {
+            Button("Sign Out", role: .destructive) {
+                cloud.disconnect()
+                WKWebsiteDataStore(forIdentifier: app.roster.activeID).removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) {}
+            }
+        } message: { Text("Your saved songs stay on this device.") }
         .sheet(isPresented: $signingIn) {
             let profile = app.roster.activeID
             SoundCloudSignIn(profileID: profile, existingWebView: cloud.webSession?.webView,
@@ -66,6 +76,7 @@ struct SoundCloudSettingsView: View {
         }
         .onChange(of: cloud.needsVerification) { _, needed in if needed { signingIn = true } }
         .onAppear { if cloud.needsVerification { signingIn = true } }
+        .onChange(of: app.roster.activeID) { _, _ in signingOut = false; signingIn = false }
     }
 }
 

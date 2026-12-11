@@ -234,15 +234,12 @@ final class SoundCloudStore {
             library.flush(force: true)
             state.profile = snapshot.profile; state.lastSync = Date(); try persist()
             accountName = snapshot.profile.name; lastSync = state.lastSync
-            var detail = "Synced \(snapshot.songs.count) SoundCloud Likes."
+            var notices: [String] = []
             if let reported = snapshot.profile.reportedLikes, reported != snapshot.songs.count {
-                detail += " SoundCloud reports \(reported); its API returned \(snapshot.songs.count) tracks."
+                notices.append("SoundCloud reports \(reported) Likes; \(snapshot.songs.count) are available.")
             }
-            if pendingCount > 0 {
-                detail += " \(pendingCount) account change\(pendingCount == 1 ? " is" : "s are") still waiting to send."
-                if let writeFailure { detail += " " + writeFailure }
-            }
-            message = detail
+            if pendingCount > 0, let writeFailure { notices.append(writeFailure) }
+            message = notices.isEmpty ? nil : notices.joined(separator: " ")
         } catch is CancellationError {
         } catch let error as SoundCloudError {
             if stamp == generation { message = error.localizedDescription }

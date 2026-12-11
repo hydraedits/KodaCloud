@@ -72,7 +72,6 @@ struct YouTubeMusicSettingsView: View {
                     NavigationLink { YouTubeAccountPlaylistsView() } label: {
                         LabeledContent("YouTube Playlists", value: "\(app.youtubePlaylists.count)")
                     }
-                    LabeledContent("Last synced", value: app.accountLastSyncedAt[profile.id]?.formatted(date: .abbreviated, time: .standard) ?? "Not yet")
                     if let count = app.pendingAccountChanges[profile.id], count > 0 {
                         Text("\(count) account change\(count == 1 ? "" : "s") waiting to sync").font(.footnote).foregroundStyle(.secondary)
                     }
@@ -82,8 +81,8 @@ struct YouTubeMusicSettingsView: View {
                         Text(message).font(.footnote).foregroundStyle(.secondary)
                     } else if profile.isExpired {
                         Text("Sign in again to sync your library.").font(.footnote).foregroundStyle(.secondary)
-                    } else if app.accountLastSyncedAt[profile.id] != nil {
-                        Label("Synced successfully", systemImage: "checkmark.circle.fill").font(.footnote).foregroundStyle(.secondary)
+                    } else if let date = app.accountLastSyncedAt[profile.id] {
+                        MusicSyncConfirmation(date: date)
                     } else {
                         Text("No successful sync yet.").font(.footnote).foregroundStyle(.secondary)
                     }
@@ -112,6 +111,14 @@ struct YouTubeMusicSettingsView: View {
             Button("Sign Out", role: .destructive) { app.signOut(profile.id) }
         } message: { Text("This profile stays on your device with its library and history.") }
         .onChange(of: app.roster.activeID) { _, _ in signingOut = false; choosing = false }
+    }
+}
+
+struct MusicSyncConfirmation: View {
+    let date: Date
+    var body: some View {
+        Label("Synced successfully · \(date.formatted(date: .omitted, time: .shortened)) · \(date.formatted(date: .abbreviated, time: .omitted))", systemImage: "checkmark.circle.fill")
+            .font(.footnote).foregroundStyle(.secondary)
     }
 }
 
