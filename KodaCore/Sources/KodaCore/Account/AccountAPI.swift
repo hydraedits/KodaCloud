@@ -16,20 +16,31 @@ extension YouTubeMusic {
 
     /// The channels the signed-in website offers, grouped by their Google account.
     public func accountChoices() async throws -> [YouTubeAccountChoice] {
-        let root = try await api.web("account/accounts_list", [
-            "requestType": "ACCOUNTS_LIST_REQUEST_TYPE_CHANNEL_SWITCHER",
-            "callCircumstance": "SWITCHING_USERS_FULL"
-        ], signing: .required)
+        let root = try await accountChoicesResponse()
         let choices = AccountPages.accountChoices(root)
         guard !choices.isEmpty else { throw MusicError.badResponse(200) }
         return choices
     }
 
-    /// Confirm that requests really use the chosen channel before saving a connection.
+    private func accountChoicesResponse() async throws -> JSON {
+        try await api.web("account/accounts_list", [
+            "requestType": "ACCOUNTS_LIST_REQUEST_TYPE_CHANNEL_SWITCHER",
+            "callCircumstance": "SWITCHING_USERS_FULL"
+        ], signing: .required)
+    }
+
+    /// Confirm routing, not only a checkmark in a list that can contain several Google accounts.
     public func validateAccountSelection(_ selection: YouTubeAccountSelection) async throws -> YouTubeAccountChoice {
-        let choices = try await accountChoices()
-        guard let chosen = choices.first(where: { $0.selection == selection && $0.isSelected && !$0.isDisabled }) else {
+        let root = try await accountChoicesResponse()
+        let choices = AccountPages.accountChoices(root)
+        guard let chosen = choices.first(where: { $0.selection == selection && !$0.isDisabled }) else {
             throw MusicError.badResponse(200)
+        }
+        if let actual = root["responseContext"]["mainAppWebResponseContext"]["datasyncId"].nonEmpty {
+            guard actual == selection.datasyncId else { throw MusicError.badResponse(200) }
+        } else {
+            let selected = choices.filter(\.isSelected)
+            guard selected.count == 1, selected[0].selection == selection else { throw MusicError.badResponse(200) }
         }
         return chosen
     }

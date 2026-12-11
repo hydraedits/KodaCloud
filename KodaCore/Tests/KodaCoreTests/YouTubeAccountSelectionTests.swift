@@ -39,6 +39,9 @@ private final class AccountSelectionProtocol: URLProtocol, @unchecked Sendable {
             body = ["status": "STATUS_SUCCEEDED"]
         } else if request.url!.path.hasSuffix("/accounts_list") {
             body = accountChoiceFixture(selected: scenario == "wrong" ? "1001||" : "2002||1001")
+            if scenario == "misleading-checkmark" {
+                body["responseContext"] = ["mainAppWebResponseContext": ["datasyncId": "1001||"]]
+            }
         } else if request.url!.path.hasSuffix("/browse") {
             body = scenario == "empty" ? ["contents": ["gridRenderer": ["items": []]]] : ["unexpected": "not a library"]
         }
@@ -92,6 +95,12 @@ private final class AccountSelectionProtocol: URLProtocol, @unchecked Sendable {
         #expect(try await correct.validateAccountSelection(selection).name == "channel")
         let wrong = await client("wrong", selection: selection)
         await #expect(throws: MusicError.badResponse(200)) { _ = try await wrong.validateAccountSelection(selection) }
+    }
+
+    @Test func responseIdentityMustMatchEvenWhenACheckmarkDoes() async throws {
+        let selection = try #require(YouTubeAccountSelection(authUser: 0, datasyncId: "2002||1001"))
+        let api = await client("misleading-checkmark", selection: selection)
+        await #expect(throws: MusicError.badResponse(200)) { _ = try await api.validateAccountSelection(selection) }
     }
 
     @Test func malformedPlaylistReadsAreNotEmptyLibraries() async throws {
