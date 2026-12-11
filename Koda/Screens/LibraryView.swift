@@ -56,17 +56,6 @@ struct LibraryView: View {
                         }
                         Divider().padding(.leading, 56)
                     }
-                    NavigationLink { SoundCloudLikesView() } label: {
-                        HStack(spacing: 14) {
-                            Image(systemName: "cloud.fill").foregroundStyle(.orange).frame(width: 40)
-                            Text("SoundCloud Likes").foregroundStyle(.primary)
-                            Spacer()
-                            Text("\(library.liked.filter(\.isSoundCloud).count)").foregroundStyle(.secondary)
-                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
-                        }
-                        .padding(.vertical, 12)
-                    }
-                    Divider().padding(.leading, 56)
                     LibraryLink(title: "Liked Songs", systemImage: "heart.fill", tint: .pink, count: library.liked.count,
                                 route: .songs(title: "Liked Songs", source: .liked))
                         .contextMenu { PinMenuItem(pin: .liked) }

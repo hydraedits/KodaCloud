@@ -39,8 +39,8 @@ struct SoundCloudSettingsView: View {
                     }
                 }
                 .disabled(cloud.syncing || (!cloud.connected && cloud.publicURL.isEmpty))
-                NavigationLink { SoundCloudLikesView() } label: {
-                    LabeledContent("SoundCloud Likes", value: "\(library.liked.filter(\.isSoundCloud).count)")
+                NavigationLink { SavedSongsView(title: "Liked Songs", source: .liked, filter: .soundCloud).routeDestinations() } label: {
+                    LabeledContent("Liked Songs", value: "\(library.liked.filter(\.isSoundCloud).count)")
                 }
                 if cloud.pendingCount > 0 {
                     Text("\(cloud.pendingCount) account change\(cloud.pendingCount == 1 ? "" : "s") waiting to sync").font(.footnote).foregroundStyle(.secondary)
@@ -80,32 +80,6 @@ struct SoundCloudSettingsView: View {
         .onChange(of: cloud.needsVerification) { _, needed in if needed { signingIn = true } }
         .onAppear { if cloud.needsVerification { signingIn = true } }
         .onChange(of: app.roster.activeID) { _, _ in signingOut = false; signingIn = false }
-    }
-}
-
-struct SoundCloudLikesView: View {
-    @Environment(AppModel.self) private var app
-    @Environment(Library.self) private var library
-    @Environment(Player.self) private var player
-    private var songs: [Song] { library.liked.filter(\.isSoundCloud) }
-    var body: some View {
-        List {
-            if songs.isEmpty {
-                ContentUnavailableView("No SoundCloud Likes Yet", systemImage: "heart", description: Text("Connect SoundCloud in Settings, then sync your Likes."))
-            } else {
-                Section {
-                    Button("Play", systemImage: "play.fill") { player.play(songs) }
-                    Button("Shuffle", systemImage: "shuffle") { player.play(songs, shuffled: true) }
-                }
-                ForEach(Array(songs.enumerated()), id: \.element.id) { index, song in
-                    SongRow(song: song) { player.play(songs, startAt: index) }
-                }
-            }
-        }
-        .listStyle(.plain)
-        .navigationTitle("SoundCloud Likes")
-        .task { app.soundCloud.syncIfDue() }
-        .refreshable { await app.soundCloud.sync() }
     }
 }
 
