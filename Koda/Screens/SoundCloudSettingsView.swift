@@ -56,6 +56,9 @@ struct SoundCloudSettingsView: View {
                 } else {
                     Text("No successful sync yet.").font(.footnote).foregroundStyle(.secondary)
                 }
+                if !cloud.syncing, let notice = cloud.notice {
+                    Text(notice).font(.footnote).foregroundStyle(.secondary)
+                }
             }
         }
         .navigationTitle("SoundCloud")
