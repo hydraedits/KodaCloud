@@ -5,14 +5,16 @@ import UniformTypeIdentifiers
 
 /// A part of the Mac's Settings window.
 enum MacSettingsPane: String, CaseIterable, Identifiable {
-    case profile, soundcloud, playback, lyrics, appearance, lastFM, discord, privacy, storage, backup, about
+    case profile
+    case musicSources = "soundcloud"
+    case playback, lyrics, appearance, lastFM, discord, privacy, storage, backup, about
 
     var id: Self { self }
 
     var title: String {
         switch self {
         case .profile: "Profiles"
-        case .soundcloud: "SoundCloud"
+        case .musicSources: "Music Sources"
         case .playback: "Playback"
         case .lyrics: "Lyrics"
         case .appearance: "Appearance"
@@ -28,7 +30,7 @@ enum MacSettingsPane: String, CaseIterable, Identifiable {
     var systemImage: String {
         switch self {
         case .profile: "person.crop.circle.fill"
-        case .soundcloud: "cloud.fill"
+        case .musicSources: "music.note.list"
         case .playback: "play.fill"
         case .lyrics: "quote.bubble.fill"
         case .appearance: "circle.lefthalf.filled"
@@ -44,7 +46,7 @@ enum MacSettingsPane: String, CaseIterable, Identifiable {
     var tint: Color {
         switch self {
         case .profile: .accentColor
-        case .soundcloud: .orange
+        case .musicSources: .blue
         case .playback: .indigo
         case .lyrics: .purple
         case .appearance: .blue
@@ -140,7 +142,7 @@ struct MacSettingsView: View {
     private func paneContent(_ pane: MacSettingsPane) -> some View {
         switch pane {
         case .profile: MacProfilePane()
-        case .soundcloud: NavigationStack { SoundCloudSettingsView() }
+        case .musicSources: MacMusicSourcesPane()
         case .playback: MacPlaybackPane()
         case .lyrics: MacLyricsPane()
         case .appearance: MacAppearancePane()
@@ -293,16 +295,14 @@ private struct MacProfilePane: View {
     @State private var selected: UUID?
     @State private var photo: PhotosPickerItem?
     @State private var adding = false
-    @State private var signingIn: UUID?
     @State private var confirmDelete = false
-    @State private var confirmSignOut = false
     @State private var tuningTaste = false
     @Environment(Library.self) private var library
 
     private var profile: KodaProfile { selected.flatMap(app.roster.profile) ?? app.roster.active }
 
     var body: some View {
-        MacSettingsGroup(title: "Profiles", footer: "Each profile has its own likes, playlists, history, stats and Home.") {
+        MacSettingsGroup(title: "Profiles") {
             ForEach(app.roster.profiles) { item in
                 MacProfileRow(profile: item, isSelected: item.id == profile.id) { selected = item.id }
             }
@@ -313,11 +313,6 @@ private struct MacProfilePane: View {
         editor(profile)
             .id(profile.id)
             .sheet(isPresented: $adding) { AddProfileView().appEnvironment(app) }
-            .sheet(item: Binding(get: { signingIn.map(SignInTarget.init) }, set: { signingIn = $0?.id })) { target in
-                NavigationStack { YouTubeSignInView(into: target.id) { signingIn = nil } }
-                    .frame(minWidth: 520, minHeight: 640)
-                    .appEnvironment(app)
-            }
             .onChange(of: photo) { _, item in
                 guard let item else { return }
                 let id = profile.id
@@ -367,7 +362,7 @@ private struct MacProfilePane: View {
             }
         }
         if id == app.roster.activeID {
-            MacSettingsGroup(title: "Taste", footer: "The artists, genres and songs Home starts from, before and beside what you play.") {
+            MacSettingsGroup(title: "Taste") {
                 MacSettingsRow(title: "Your taste", detail: tasteSummary) {
                     Button(library.taste.isEmpty ? "Set Up…" : "Edit…") { tuningTaste = true }
                 }
@@ -376,47 +371,16 @@ private struct MacProfilePane: View {
                 OnboardingView(start: .taste, music: app.music, library: library).appEnvironment(app)
             }
         }
-        MacSettingsGroup(title: "YouTube Music", footer: profile.isSignedIn
-                         ? "Home and the library follow this account. Signing out keeps the profile and everything in it on this Mac."
-                         : "Sign in to bring your YouTube Music likes, playlists and Home to this profile. Everything already here stays.") {
-            if profile.isSignedIn {
-                let syncing = app.isSyncingAccount && id == app.roster.activeID
-                MacSettingsRow(title: profile.handle ?? profile.displayName,
-                               detail: profile.isExpired ? "Signed out by YouTube. Sign in again to keep in step." : syncing ? "Bringing in your library…" : "Signed in") {
-                    HStack {
-                        if profile.isExpired {
-                            Button("Sign In Again…") { signingIn = id }
-                        } else if id == app.roster.activeID {
-                            Button("Sync Now") { app.syncAccount(force: true) }.disabled(syncing)
-                        }
-                        Button("Sign Out…") { confirmSignOut = true }
-                    }
-                }
-                if id == app.roster.activeID {
-                    if let count = app.pendingAccountChanges[id], count > 0 {
-                        MacSettingsRow(title: "Waiting to sync", detail: "\(count) account change\(count == 1 ? "" : "s")") { EmptyView() }
-                    }
-                    if let message = app.accountSyncMessages[id] {
-                        Text(message).font(.footnote).foregroundStyle(.secondary)
-                    }
-                }
-                MacSettingsToggle(title: "Add plays to YouTube history",
-                                  detail: "Songs played for 15 seconds appear in your YouTube Music history and shape its recommendations. Nothing is sent while listening history is off.",
-                                  isOn: Binding(get: { profile.sendsPlaysToYouTube },
-                                                set: { on in app.roster.update(id) { $0.sendsPlaysToYouTube = on } }))
-            } else {
-                MacSettingsRow(title: "Not signed in") {
-                    Button("Sign In…") { signingIn = id }
+        MacSettingsGroup(title: "Music Sources") {
+            MacSettingsRow(title: "YouTube Music and SoundCloud") {
+                Button("Manage…") {
+                    app.switchProfile(to: id)
+                    app.requestedSettingsPane = .musicSources
                 }
             }
         }
-        .confirmationDialog("Sign out of YouTube Music?", isPresented: $confirmSignOut, titleVisibility: .visible) {
-            Button("Sign Out", role: .destructive) { app.signOut(id) }
-        } message: {
-            Text("“\(profile.displayName)” stays on this Mac with its likes, playlists and history.")
-        }
         if app.roster.profiles.count > 1 {
-            MacSettingsGroup(footer: "Deletes this profile's liked songs, playlists, history and stats from this Mac.\(profile.isSignedIn ? " Your YouTube Music account isn't affected." : "")") {
+            MacSettingsGroup {
                 MacSettingsRow(title: "Delete Profile") {
                     Button("Delete…", role: .destructive) { confirmDelete = true }
                 }
@@ -474,13 +438,13 @@ private struct MacPlaybackPane: View {
         @Bindable var downloads = downloads
         @Bindable var settings = app.settings
         MacSettingsGroup {
-            MacSettingsToggle(title: "Autoplay", detail: "When the queue ends, keep going with songs like the last one.",
+            MacSettingsToggle(title: "Autoplay",
                               isOn: $player.autoplay)
-            MacSettingsToggle(title: "Normalize volume", detail: "Play loud masters at a similar level to everything else.",
+            MacSettingsToggle(title: "Normalize volume",
                               isOn: $player.normalizesVolume)
         }
-        MacSettingsGroup(title: "Song Transitions", footer: "With AutoMix or crossfade on, skipping a song fades it out quickly instead of cutting it off.") {
-            MacSettingsRow(title: "Transitions", detail: "AutoMix blends songs like a DJ, lining up beats and skipping silence. Crossfade overlaps the end of one song with the start of the next.") {
+        MacSettingsGroup(title: "Song Transitions") {
+            MacSettingsRow(title: "Transitions") {
                 Picker("Transitions", selection: $player.transitions) {
                     Text("AutoMix").tag(Player.Transitions.autoMix)
                     Text("Crossfade").tag(Player.Transitions.crossfade)
@@ -502,8 +466,8 @@ private struct MacPlaybackPane: View {
             }
             .disabled(player.transitions != .crossfade)
         }
-        MacSettingsGroup(title: "Sound", footer: "Data Saver uses about a third of the data, and Low Data Mode always streams with it. Songs kept as you play them are always high quality.") {
-            MacSettingsRow(title: "Equalizer", detail: "Shapes every song you play. Boosted songs play a little quieter, so loud ones never distort.") {
+        MacSettingsGroup(title: "Sound") {
+            MacSettingsRow(title: "Equalizer") {
                 Picker("Equalizer", selection: $player.equalizer) {
                     ForEach(EqualizerPreset.allCases) { preset in
                         Text(preset.title).tag(preset)
@@ -513,48 +477,45 @@ private struct MacPlaybackPane: View {
                 .labelsHidden()
                 .fixedSize()
             }
-            MacSettingsRow(title: "Streaming", detail: "On Wi‑Fi and Ethernet.") {
+            MacSettingsRow(title: "Wi‑Fi and Ethernet streaming") {
                 qualityPicker("Streaming", selection: $player.unmeteredQuality)
             }
-            MacSettingsRow(title: "Streaming on a personal hotspot", detail: "Or any network macOS marks as metered.") {
+            MacSettingsRow(title: "Streaming on a personal hotspot") {
                 qualityPicker("Streaming on a personal hotspot", selection: $player.meteredQuality)
             }
-            MacSettingsRow(title: "Downloads", detail: "Data Saver downloads are a third of the size and arrive faster.") {
+            MacSettingsRow(title: "Downloads") {
                 qualityPicker("Downloads", selection: $downloads.quality)
             }
         }
-        MacSettingsGroup(title: "Videos", footer: settings.videoModeEnabled
-                         ? "Space or K plays and pauses, J and L skip 10 seconds, ← and → skip 5, 0–9 jump to that tenth of the video, , and . step a frame while paused, < and > change the speed, C turns subtitles on or off, F goes full screen and Esc leaves it, M mutes. Double-click a video for full screen."
-                         : nil) {
-            MacSettingsToggle(title: "Video mode", detail: "YouTube itself beside your music: Videos, your channels and Explore join the sidebar, with the video player.",
+        MacSettingsGroup(title: "Videos") {
+            MacSettingsToggle(title: "Video mode",
                               isOn: $settings.videoModeEnabled)
             if settings.videoModeEnabled {
-                MacSettingsRow(title: "Default quality", detail: "Videos start at this, or the best they have below it. Auto follows the connection.") {
+                MacSettingsRow(title: "Default quality") {
                     Picker("Default quality", selection: $settings.videoQuality) {
                         ForEach(AppSettings.videoQualities, id: \.self) { Text(VideoQualityName.long($0)).tag($0) }
                     }
                     .labelsHidden()
                     .fixedSize()
                 }
-                MacSettingsToggle(title: "Autoplay next video", detail: "When a video ends, the next in Up Next starts after a short countdown.",
+                MacSettingsToggle(title: "Autoplay next video",
                                   isOn: $settings.autoplaysVideos)
                 if Platform.isMac {
-                    MacSettingsToggle(title: "Preview on hover", detail: "Resting the pointer on a video plays it in its thumbnail, muted.",
+                    MacSettingsToggle(title: "Preview on hover",
                                       isOn: $settings.previewsVideosOnHover)
                 }
             }
         }
         if settings.videoModeEnabled {
-            MacSettingsGroup(title: "From Outside YouTube",
-                             footer: "These ask services run by volunteers, not YouTube. SponsorBlock is told only the first four characters of a fingerprint of each video's id; Return YouTube Dislike is sent the id itself.") {
-                MacSettingsToggle(title: "Skip sponsors", detail: "SponsorBlock's sponsor, self-promotion and subscribe-reminder parts are skipped as they come, marked green on the timeline, with Undo.",
+            MacSettingsGroup(title: "From Outside YouTube", footer: "SponsorBlock receives a video fingerprint; Return YouTube Dislike receives the video ID.") {
+                MacSettingsToggle(title: "Skip sponsors",
                                   isOn: $settings.skipsSponsors)
-                MacSettingsToggle(title: "Show dislikes", detail: "Return YouTube Dislike's estimate beside the dislike button, now that YouTube hides the count.",
+                MacSettingsToggle(title: "Show dislikes",
                                   isOn: $settings.showsDislikes)
             }
         }
-        MacSettingsGroup(title: "Skipping", footer: "⌥⌘← and ⌥⌘→ skip back and ahead too, with the buttons shown or not.") {
-            MacSettingsToggle(title: "Skip buttons", detail: "Beside play in the player bar and Now Playing, to jump within the song.",
+        MacSettingsGroup(title: "Skipping") {
+            MacSettingsToggle(title: "Skip buttons",
                               isOn: $settings.showsSkipButtons)
             MacSettingsRow(title: "Skip by") {
                 Picker("Skip by", selection: $settings.skipInterval) {
@@ -565,7 +526,7 @@ private struct MacPlaybackPane: View {
                 .fixedSize()
             }
         }
-        MacSettingsGroup(title: "Volume", footer: "A Mac app can't set the system volume, so this is Koda's own level, under the system's. ⌘↑ and ⌘↓ change it too.") {
+        MacSettingsGroup(title: "Volume") {
             MacSettingsRow(title: "Koda's volume") {
                 HStack(spacing: 8) {
                     Image(systemName: "speaker.fill").foregroundStyle(.secondary)
@@ -593,8 +554,7 @@ private struct MacLyricsPane: View {
     var body: some View {
         @Bindable var settings = app.settings
         let order = settings.lyricsSourceOrder
-        MacSettingsGroup(title: "Sources",
-                         footer: "Koda asks every source at once. Word-by-word lyrics win; among equals, the higher source wins. At least one stays on.") {
+        MacSettingsGroup(title: "Sources") {
             ForEach(Array(order.enumerated()), id: \.element) { index, source in
                 MacSettingsRow(title: source.title, detail: source.detail) {
                     HStack(spacing: 4) {
@@ -628,11 +588,11 @@ private struct MacLyricsPane: View {
                 .pickerStyle(.segmented)
                 .fixedSize()
             }
-            MacSettingsToggle(title: "Word motion", detail: "Each word lifts as it's sung, and long notes swell.", isOn: $settings.lyricsMotion)
-            MacSettingsToggle(title: "Backing vocals", detail: "Shown smaller, under their line.", isOn: $settings.showsBackingVocals)
-            MacSettingsToggle(title: "Duet sides", detail: "The second singer's lines sit on the right.", isOn: $settings.duetSides)
+            MacSettingsToggle(title: "Word motion", isOn: $settings.lyricsMotion)
+            MacSettingsToggle(title: "Backing vocals", isOn: $settings.showsBackingVocals)
+            MacSettingsToggle(title: "Duet sides", isOn: $settings.duetSides)
         }
-        MacSettingsGroup(footer: "Lyrics found earlier are kept until Koda quits. This forgets them, so the next song asks the sources again.") {
+        MacSettingsGroup {
             MacSettingsRow(title: "Look up lyrics again") {
                 Button("Forget Found Lyrics") { Task { await app.lyrics.clearCache() } }
             }
@@ -654,8 +614,7 @@ private struct MacAppearancePane: View {
                 .pickerStyle(.segmented)
                 .fixedSize()
             }
-            MacSettingsRow(title: "Page width",
-                           detail: "How far pages widen in a big window. Default keeps lines and rows a comfortable length, centred; Full Width uses the whole window.") {
+            MacSettingsRow(title: "Page width") {
                 Picker("Page width", selection: $settings.pageWidth) {
                     ForEach(AppSettings.PageWidth.allCases) { Text($0.title).tag($0) }
                 }
@@ -664,16 +623,13 @@ private struct MacAppearancePane: View {
                 .fixedSize()
             }
             #if os(macOS)
-            MacSettingsRow(title: "Interface size",
-                           detail: "How large Koda's text is. View → Zoom In and Zoom Out (⌘+ and ⌘−) change it too. The sidebar follows the Sidebar icon size in System Settings → Appearance.") {
+            MacSettingsRow(title: "Interface size") {
                 InterfaceSizeSlider()
             }
             #endif
             MacSettingsToggle(title: "Moving player colours",
-                              detail: "The playing song's colours drift behind Now Playing. They always hold still with Reduce Motion on.",
                               isOn: $settings.animatesPlayerBackground)
-            MacSettingsRow(title: "Animated art",
-                           detail: "Album covers that move in Now Playing, found by looking up the playing song's title and artist in Apple Music's catalogue.") {
+            MacSettingsRow(title: "Animated art") {
                 Picker("Animated art", selection: $settings.animatedArt) {
                     ForEach(AppSettings.AnimatedArt.allCases) { Text($0.title).tag($0) }
                 }
@@ -683,10 +639,8 @@ private struct MacAppearancePane: View {
         }
         MacSettingsGroup(title: "Home") {
             MacSettingsToggle(title: "Your Mix",
-                              detail: "A mix of radios from the artists you play most, at the top of Home.",
                               isOn: $settings.showsMixOnHome)
             MacSettingsToggle(title: "Charts on Home",
-                              detail: "YouTube Music's global and local charts as a row on Home.",
                               isOn: $settings.showsChartsOnHome)
         }
     }
@@ -719,9 +673,9 @@ private struct MacLastFMPane: View {
     @Environment(LastFM.self) private var lastFM
 
     var body: some View {
-        MacSettingsGroup(footer: "Keep a record of what you play on your Last.fm profile. Your account, history and connection live on the Last.fm page in the sidebar.") {
+        MacSettingsGroup {
             MacSettingsRow(title: lastFM.isConnected ? "Connected as \(lastFM.user)" : "Not connected",
-                           detail: lastFM.isConnected ? LastFMUI.status(lastFM) : "Connect with your own free Last.fm API account.") {
+                           detail: lastFM.isConnected ? LastFMUI.status(lastFM) : "API account required") {
                 Button(lastFM.isConnected ? "Open Last.fm" : "Connect…") { app.requestedMacSection = .lastFM }
             }
             if lastFM.isConnected {
@@ -736,8 +690,8 @@ private struct MacDiscordPane: View {
 
     var body: some View {
         @Bindable var settings = app.settings
-        MacSettingsGroup(footer: "Your Discord profile shows “Listening to” the song, with its cover and a link to it on YouTube Music. It needs the Discord app open on this Mac, and the song leaves your profile a minute after you pause.") {
-            MacSettingsToggle(title: "Show what you're playing", isOn: $settings.sharesOnDiscord)
+        MacSettingsGroup {
+            MacSettingsToggle(title: "Share listening on Discord", isOn: $settings.sharesOnDiscord)
             if settings.sharesOnDiscord {
                 MacSettingsRow(title: "Status", detail: detail) {
                     Text(status).foregroundStyle(.secondary)
@@ -759,7 +713,7 @@ private struct MacDiscordPane: View {
     private var detail: String? {
         guard app.settings.savesListeningHistory else { return "Nothing is shared while listening history is off." }
         return switch app.discord?.status ?? .off {
-        case .unavailable: "Koda keeps looking, and shows the song once Discord opens."
+        case .unavailable: "Open Discord to share your listening."
         case .refused: "Discord didn't accept this song's details."
         default: nil
         }
@@ -778,19 +732,19 @@ private struct MacPrivacyPane: View {
 
     var body: some View {
         @Bindable var settings = app.settings
-        MacSettingsGroup(footer: "With listening history off, songs you play don't reach Recently Played, Quick picks, Your Mix, your stats, Last.fm or Discord. What's saved stays until you clear it.") {
+        MacSettingsGroup(footer: "Listening history also powers recommendations, stats and scrobbling.") {
             MacSettingsToggle(title: "Save listening history", isOn: $settings.savesListeningHistory)
             MacSettingsToggle(title: "Save search history", isOn: $settings.savesSearchHistory)
         }
         MacSuggestLessGroup()
         MacSettingsGroup(title: "Clear") {
-            MacSettingsRow(title: "Listening history", detail: "Recently Played and Quick picks start over.") {
+            MacSettingsRow(title: "Listening history") {
                 Button("Clear…") { confirm = .history }.disabled(library.recent.isEmpty)
             }
             MacSettingsRow(title: "Search history") {
                 Button("Clear…") { confirm = .searches }.disabled(library.searches.isEmpty)
             }
-            MacSettingsRow(title: "Listening stats", detail: "Play counts, listening time and streaks.") {
+            MacSettingsRow(title: "Listening stats") {
                 Button("Reset…") { confirm = .stats }.disabled(library.songStats.isEmpty)
             }
         }
@@ -827,13 +781,12 @@ private struct MacStoragePane: View {
     var body: some View {
         @Bindable var player = player
         @Bindable var settings = app.settings
-        MacSettingsGroup(title: "Downloads", footer: "Downloaded songs play without a connection and stay until you remove them.") {
+        MacSettingsGroup(title: "Downloads") {
             MacSettingsRow(title: "Downloaded songs", detail: "\(downloads.songs.count) songs · \(downloads.bytes.formatted(.byteCount(style: .file)))") {
                 Button("Remove All…") { confirmsRemoveAll = true }.disabled(downloads.songs.isEmpty)
             }
         }
-        MacSettingsGroup(title: "Listening cache",
-                         footer: "Songs are kept as you play them, so they start at once next time and play offline. Past the limit, the ones played longest ago go first.") {
+        MacSettingsGroup(title: "Listening cache") {
             MacSettingsToggle(title: "Keep songs you play", isOn: $player.cachesWhileStreaming)
             MacSettingsRow(title: "Up to") {
                 Picker("Up to", selection: $settings.cacheLimit) {
@@ -854,7 +807,7 @@ private struct MacStoragePane: View {
                 .disabled((cacheBytes ?? 0) == 0)
             }
         }
-        MacSettingsGroup(title: "Artwork", footer: "Covers are kept so pages open quickly. Cleared, they download again as you browse. Never more than 300 MB.") {
+        MacSettingsGroup(title: "Artwork") {
             MacSettingsRow(title: "Used", detail: byteText(artworkBytes)) {
                 Button("Clear") {
                     Task {
@@ -891,18 +844,18 @@ private struct MacBackupPane: View {
     @State private var outcome: String?
 
     var body: some View {
-        MacSettingsGroup(footer: "A backup holds liked songs, your playlists, saved albums, playlists and artists, history, stats and lyric timings. Last.fm sign-in isn't included.") {
-            MacSettingsRow(title: "Back up library", detail: "Save everything to one file.") {
+        MacSettingsGroup {
+            MacSettingsRow(title: "Back up library") {
                 Button("Back Up…") {
                     if let data = library.backupData() { exportDocument = LibraryBackupDocument(data: data) }
                 }
             }
-            MacSettingsRow(title: "Restore from backup", detail: "Replaces everything in your library with what the backup holds.") {
+            MacSettingsRow(title: "Restore from backup", detail: "Replaces your current library.") {
                 Button("Restore…") { importing = true }
             }
         }
         MacSettingsGroup(title: "Koda for Android", footer: AndroidImportSummary.explanation) {
-            MacSettingsRow(title: "Import from Koda for Android", detail: "Choose the backup file you made in Koda on your phone.") {
+            MacSettingsRow(title: "Import from Koda for Android") {
                 Button("Import…") { importingAndroid = true }
                     // Its own importer, on its own button: two on one view and only one opens.
                     .androidBackupImporter(isPresented: $importingAndroid, outcome: $outcome)
@@ -945,7 +898,7 @@ private struct MacAboutPane: View {
 
     var body: some View {
         @Bindable var updates = app.updates
-        MacSettingsGroup(title: "Updates", footer: "Koda looks for a new release on GitHub once a day and asks before installing it.") {
+        MacSettingsGroup(title: "Updates") {
             MacSettingsToggle(title: "Check for updates automatically", isOn: $updates.checksAutomatically)
             #if os(macOS)
             MacSettingsRow(title: "Check now", detail: lastChecked) {
@@ -953,7 +906,7 @@ private struct MacAboutPane: View {
             }
             #endif
         }
-        MacSettingsGroup(footer: "Koda is an unofficial client and isn't affiliated with YouTube or Google. Lyrics come from YouLyPlus, BetterLyrics and LRCLIB. App icon by sameerasw (github.com/sameerasw).") {
+        MacSettingsGroup(footer: "Unofficial client; not affiliated with YouTube or Google. Lyrics: YouLyPlus, BetterLyrics, LRCLIB. Icon: sameerasw (github.com/sameerasw).") {
             MacSettingsRow(title: "Version") {
                 Text(AppBuildInfo.versionDescription)
                     .foregroundStyle(.secondary)

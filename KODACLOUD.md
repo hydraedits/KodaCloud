@@ -4,7 +4,11 @@ An iKoda fork that keeps its native iPhone interface and adds SoundCloud alongsi
 
 ## Connect
 
-Open Settings → Music Sources → SoundCloud → Connect SoundCloud. Sign in yourself on SoundCloud's website. The window closes automatically after the account is validated against `/me` and the session is saved in this device's Keychain; Likes import continues in the background. A failed connection shows the reason and offers Try Again. Likes and unlikes on SoundCloud songs use the connected SoundCloud account; YouTube songs keep using the existing YouTube integration. Sessions and pending changes are separated by Koda profile.
+Open Settings → Music Sources to manage both YouTube Music and SoundCloud for the current profile. Both provider screens share a compact sync confirmation with the time and date; SoundCloud keeps account controls, Likes count and meaningful sync notices without explanatory paragraphs or a Playback section. The same controls are available from Edit Profile; Mac Settings has a Music Sources pane.
+
+For YouTube Music, connect through Google's own sign-in page and choose the account/channel that owns your Likes and playlists. The Channel row opens the channel picker only when multiple available channels are returned. With one channel, it just shows the connected channel. To use a different Google account, sign out and connect again. A different channel opens its own Koda profile, retaining the previous channel's library and queued changes. The selected channel persists across relaunches. YouTube Playlists is available in the provider settings and Library, with refresh and accurate empty/error feedback. Sync Library Now shows progress immediately and a success message when the full library refresh completes. The success line includes the sync time and date, which survive relaunch; failures keep the previous time, and unconfirmed account changes stay visible. An empty Albums library does not block Likes, playlists or artists from refreshing; unreadable library responses keep the existing library intact.
+
+For SoundCloud, choose Connect SoundCloud and sign in yourself on SoundCloud's website. The window closes after account validation and saving the session in this device's Keychain; Likes import continues in the background. A failed connection shows the reason and offers Try Again. Likes and unlikes stay with their provider and selected profile.
 
 Alternatively enter a public SoundCloud profile URL and sync without signing in. This imports public Likes but cannot write account changes. Sync brings in a complete snapshot, keeps unsent changes from being undone, and displays any difference between SoundCloud's reported count and the tracks its API returns. Open Library → SoundCloud Likes, or the normal mixed Liked Songs list.
 
@@ -21,6 +25,10 @@ SoundCloud's Like timestamp can distinguish a new Like made there after an Unlik
 Search offers All, YouTube Music, SoundCloud and Your Library scopes. SoundCloud results retain upload IDs, titles, artists, cover art and share links. Streaming prefers the highest-bitrate full supported rendition; Data Saver chooses a lighter rendition. Original artwork is requested first, then a 500-pixel fallback.
 
 SoundCloud audio stays on the existing AVQueuePlayer pipeline, including Lock Screen, Control Center and normal system Now Playing behavior. HLS never goes through the progressive download cache. If SoundCloud cannot provide a full stream, YouTube fallback requires a matching artist, title, version and duration; it does not silently choose a different recording. Fallback audio does not replace the SoundCloud upload's identity or artwork.
+
+## Settings
+
+Settings uses concise labels and values across iPhone and Mac, without explanatory paragraphs. Setup steps, sync/error feedback, necessary data-sharing notes, destructive-action confirmations and credits remain concise.
 
 ## Limits and validation
 

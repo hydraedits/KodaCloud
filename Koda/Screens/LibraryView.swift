@@ -44,6 +44,18 @@ struct LibraryView: View {
                     PinnedGrid()
                 }
                 VStack(spacing: 0) {
+                    if app.roster.active.isSignedIn {
+                        NavigationLink { YouTubeAccountPlaylistsView() } label: {
+                            HStack(spacing: 14) {
+                                Image(systemName: "music.note.list").foregroundStyle(.red).frame(width: 24)
+                                Text("YouTube Playlists").foregroundStyle(.primary)
+                                Spacer()
+                                Text("\(app.youtubePlaylists.count)").foregroundStyle(.secondary)
+                                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                            }.padding(.vertical, 10)
+                        }
+                        Divider().padding(.leading, 56)
+                    }
                     NavigationLink { SoundCloudLikesView() } label: {
                         HStack(spacing: 14) {
                             Image(systemName: "cloud.fill").foregroundStyle(.orange).frame(width: 40)

@@ -41,6 +41,7 @@ final class SoundCloudStore {
     private(set) var connected = false
     private(set) var syncing = false
     private(set) var message: String?
+    private(set) var notice: String?
     private(set) var accountName: String?
     private(set) var lastSync: Date?
     var publicURL = ""
@@ -63,7 +64,7 @@ final class SoundCloudStore {
 
     func activate(profile: UUID, directory: URL?, library: Library) {
         guard profileID != profile else { return }
-        writes?.cancel(); refresh?.cancel(); generation = UUID(); syncing = false; message = nil; writeFailure = nil
+        writes?.cancel(); refresh?.cancel(); generation = UUID(); syncing = false; message = nil; notice = nil; writeFailure = nil
         lastSyncAttempt = nil
         profileID = profile; self.directory = directory; self.library = library
         state = file.flatMap { try? Data(contentsOf: $0) }.flatMap { try? JSONDecoder().decode(SoundCloudState.self, from: $0) } ?? SoundCloudState()
@@ -152,6 +153,7 @@ final class SoundCloudStore {
         SoundCloudKeychain.remove(id)
         client = SoundCloudClient(); connected = false
         message = "Disconnected. Saved songs remain on this device."
+        notice = nil
     }
 
     func forget(_ id: UUID) { SoundCloudKeychain.remove(id) }
@@ -213,7 +215,7 @@ final class SoundCloudStore {
     func sync() async {
         guard !Task.isCancelled, !syncing, let library else { return }
         lastSyncAttempt = Date()
-        syncing = true; message = nil
+        syncing = true; message = nil; notice = nil
         let stamp = generation, client = client, wasConnected = connected
         defer { if stamp == generation { syncing = false } }
         do {
@@ -234,15 +236,11 @@ final class SoundCloudStore {
             library.flush(force: true)
             state.profile = snapshot.profile; state.lastSync = Date(); try persist()
             accountName = snapshot.profile.name; lastSync = state.lastSync
-            var detail = "Synced \(snapshot.songs.count) SoundCloud Likes."
+            notice = nil
             if let reported = snapshot.profile.reportedLikes, reported != snapshot.songs.count {
-                detail += " SoundCloud reports \(reported); its API returned \(snapshot.songs.count) tracks."
+                notice = "SoundCloud reports \(reported) Likes; \(snapshot.songs.count) are available."
             }
-            if pendingCount > 0 {
-                detail += " \(pendingCount) account change\(pendingCount == 1 ? " is" : "s are") still waiting to send."
-                if let writeFailure { detail += " " + writeFailure }
-            }
-            message = detail
+            message = pendingCount > 0 ? writeFailure : nil
         } catch is CancellationError {
         } catch let error as SoundCloudError {
             if stamp == generation { message = error.localizedDescription }

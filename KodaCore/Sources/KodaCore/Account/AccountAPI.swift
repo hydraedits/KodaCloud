@@ -14,6 +14,37 @@ extension YouTubeMusic {
         return info
     }
 
+    /// The channels the signed-in website offers, grouped by their Google account.
+    public func accountChoices() async throws -> [YouTubeAccountChoice] {
+        let root = try await accountChoicesResponse()
+        let choices = AccountPages.accountChoices(root)
+        guard !choices.isEmpty else { throw MusicError.badResponse(200) }
+        return choices
+    }
+
+    private func accountChoicesResponse() async throws -> JSON {
+        try await api.web("account/accounts_list", [
+            "requestType": "ACCOUNTS_LIST_REQUEST_TYPE_CHANNEL_SWITCHER",
+            "callCircumstance": "SWITCHING_USERS_FULL"
+        ], signing: .required)
+    }
+
+    /// Confirm routing, not only a checkmark in a list that can contain several Google accounts.
+    public func validateAccountSelection(_ selection: YouTubeAccountSelection) async throws -> YouTubeAccountChoice {
+        let root = try await accountChoicesResponse()
+        let choices = AccountPages.accountChoices(root)
+        guard let chosen = choices.first(where: { $0.selection == selection && !$0.isDisabled }) else {
+            throw MusicError.badResponse(200)
+        }
+        if let actual = root["responseContext"]["mainAppWebResponseContext"]["datasyncId"].nonEmpty {
+            guard actual == selection.datasyncId else { throw MusicError.badResponse(200) }
+        } else {
+            let selected = choices.filter(\.isSelected)
+            guard selected.count == 1, selected[0].selection == selection else { throw MusicError.badResponse(200) }
+        }
+        return chosen
+    }
+
     // MARK: Library
 
     /// Liked songs, newest first. A failed or truncated read throws rather than
@@ -64,6 +95,7 @@ extension YouTubeMusic {
     /// A library page and its continuations.
     private func library(_ browseId: String, limit: Int = 5000) async throws -> [MusicItem] {
         var root = try await api.music("browse", ["browseId": browseId], signing: .required)
+        guard AccountPages.isLibraryPage(root, browseId: browseId) else { throw MusicError.badResponse(200) }
         var items = AccountPages.libraryItems(root)
         var seen = Set<String>()
         // 100 rows a page: 80 pages is past any library, so a chain that long isn't ending.
@@ -73,6 +105,7 @@ extension YouTubeMusic {
             }
             try Task.checkCancellation()
             root = try await api.music("browse", ["continuation": token], signing: .required)
+            guard AccountPages.isLibraryPage(root) else { throw MusicError.badResponse(200) }
             items += AccountPages.libraryItems(root)
         }
         let unique = Pages.dedupe(items)

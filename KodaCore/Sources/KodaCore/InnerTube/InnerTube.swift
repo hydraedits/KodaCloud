@@ -57,7 +57,9 @@ struct InnerTube: Sendable {
         var client: [String: Any] = ["clientName": site.clientName, "clientVersion": site.version, "hl": "en", "gl": "US"]
         if let visitor { client["visitorData"] = visitor }
         var body = payload
-        body["context"] = ["client": client]
+        var context: [String: Any] = ["client": client]
+        if let page = ticket?.selection?.pageID { context["user"] = ["onBehalfOfUser": page] }
+        body["context"] = context
 
         var request = URLRequest(url: URL(string: "\(site.origin)/youtubei/v1/\(endpoint)?prettyPrint=false")!)
         request.httpMethod = "POST"
@@ -70,7 +72,7 @@ struct InnerTube: Sendable {
         request.setValue(site.version, forHTTPHeaderField: "X-YouTube-Client-Version")
         if let visitor { request.setValue(visitor, forHTTPHeaderField: "X-Goog-Visitor-Id") }
         if let ticket {
-            for (field, value) in SAPISIDHash.headers(for: ticket.cookies, origin: site.origin) { request.setValue(value, forHTTPHeaderField: field) }
+            for (field, value) in SAPISIDHash.headers(for: ticket.cookies, origin: site.origin, selection: ticket.selection) { request.setValue(value, forHTTPHeaderField: field) }
         }
 
         let (data, response): (Data, URLResponse)
@@ -107,7 +109,7 @@ struct InnerTube: Sendable {
         request.setValue(Clients.browserUserAgent, forHTTPHeaderField: "User-Agent")
         request.setValue(origin, forHTTPHeaderField: "Origin")
         request.setValue(referer, forHTTPHeaderField: "Referer")
-        for (field, value) in SAPISIDHash.headers(for: ticket.cookies, origin: origin) { request.setValue(value, forHTTPHeaderField: field) }
+        for (field, value) in SAPISIDHash.headers(for: ticket.cookies, origin: origin, selection: ticket.selection) { request.setValue(value, forHTTPHeaderField: field) }
         let response: URLResponse
         do {
             (_, response) = try await session.data(for: request)

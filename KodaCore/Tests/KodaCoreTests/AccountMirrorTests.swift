@@ -8,6 +8,25 @@ import Testing
     let b = Song(id: "b", title: "B", artistLine: "X")
     let c = Song(id: "c", title: "C", artistLine: "X")
 
+    @Test func lastSuccessfulSyncSurvivesReloadAndLaterQueuedChanges() throws {
+        var mirror = AccountMirror()
+        let date = Date(timeIntervalSince1970: 1_790_000_000)
+        mirror.lastSyncedAt = date
+        mirror.queue(.liked(a, true))
+        mirror.sent(.liked(a, true), at: date + 60)
+        let restored = try JSONDecoder().decode(AccountMirror.self, from: JSONEncoder().encode(mirror))
+        #expect(restored.lastSyncedAt == date)
+        #expect(restored.settling.count == 1)
+    }
+
+    @Test func oldMirrorsHaveNoInventedSuccessfulSyncTime() throws {
+        let old = Data(#"{"liked":["a"],"playlists":["saved-playlist"]}"#.utf8)
+        let restored = try JSONDecoder().decode(AccountMirror.self, from: old)
+        #expect(restored.lastSyncedAt == nil)
+        #expect(restored.liked == ["a"])
+        #expect(restored.playlists == ["saved-playlist"])
+    }
+
     @Test func theFirstSyncBringsTheAccountInAndKeepsWhatIsOnlyHere() {
         let library = Library(directory: nil)
         library.toggleLike(c)

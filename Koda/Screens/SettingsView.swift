@@ -15,10 +15,10 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section {
-                    NavigationLink { SoundCloudSettingsView() } label: {
-                        SettingLabel("SoundCloud", systemImage: "cloud.fill", tint: .orange)
+                    NavigationLink { MusicSourcesView() } label: {
+                        SettingLabel("Music Sources", systemImage: "music.note.list", tint: .blue)
                     }
-                } header: { Text("Music Sources") }
+                } header: { Text("Accounts") }
                 Section {
                     Toggle(isOn: $player.autoplay) {
                         SettingLabel("Autoplay", systemImage: "infinity", tint: .indigo)
@@ -73,8 +73,6 @@ struct SettingsView: View {
                     }
                 } header: {
                     Text("Playback")
-                } footer: {
-                    Text("Autoplay keeps the music going with songs like the last one when the queue ends. Normalize Volume plays loud masters at a similar level to everything else. AutoMix blends songs like a DJ, lining up beats and skipping silence; Crossfade overlaps the end of one song with the start of the next. Both give skips a short fade. Skip Buttons jump back or ahead within the song from Now Playing.")
                 }
 
                 Section {
@@ -106,10 +104,8 @@ struct SettingsView: View {
                 } header: {
                     Text("Videos")
                 } footer: {
-                    if !settings.videoModeEnabled {
-                        Text("Video Mode adds YouTube itself beside your music: a Music and Video switch on Home, with videos, subscriptions and the video player.")
-                    } else {
-                        Text("Video Mode adds a Music and Video switch on Home. Each video starts at the Default Quality, or the best it has below it; Auto follows the connection. The player's menu changes the quality of the video playing. Double-tap either side of a video to skip 10 seconds, and keep tapping to skip further. Hold to Speed Up plays at 2× while you hold, and sliding sideways changes the speed. Swipe up on a video for full screen and down to leave it; in full screen, Swipe for Brightness sets the screen from the left half, and pinching fills the screen. Skip Sponsors uses SponsorBlock and Show Dislikes uses Return YouTube Dislike, services run by volunteers: SponsorBlock is told only part of a fingerprint of each video's id, Return YouTube Dislike the id itself.")
+                    if settings.videoModeEnabled {
+                        Text("Skip Sponsors shares a video fingerprint with SponsorBlock; Show Dislikes shares the video ID with Return YouTube Dislike.")
                     }
                 }
 
@@ -134,8 +130,6 @@ struct SettingsView: View {
                     }
                 } header: {
                     Text("Look and Feel")
-                } footer: {
-                    Text("The colours of the playing song's cover drift behind Now Playing. Turned off, they hold still. They always hold still with Reduce Motion on.\n\nAnimated Art plays album covers that move, in Now Playing and on the Lock Screen. Koda finds them by looking up the playing song's title and artist in Apple Music's catalogue. Covers already downloaded play on any network.")
                 }
 
                 Section {
@@ -165,8 +159,6 @@ struct SettingsView: View {
                     }
                 } header: {
                     Text("Scrobbling")
-                } footer: {
-                    Text("Keep a record of what you play on your Last.fm profile.")
                 }
 
                 Section {
@@ -184,8 +176,6 @@ struct SettingsView: View {
                     }
                 } header: {
                     Text("Home")
-                } footer: {
-                    Text("Your Taste is the artists, genres and songs Home starts from. Your Mix is a mix of radios from the artists you play most. Charts on Home adds YouTube Music's global and local charts to Home.")
                 }
 
                 Section {
@@ -206,8 +196,6 @@ struct SettingsView: View {
                     }
                 } header: {
                     Text("Your Data")
-                } footer: {
-                    Text("Your library, history and stats stay on this iPhone.")
                 }
 
                 Section {
@@ -222,7 +210,7 @@ struct SettingsView: View {
                 } header: {
                     Text("About")
                 } footer: {
-                    Text("Koda is an unofficial client and is not affiliated with YouTube or Google. Lyrics come from YouLyPlus, BetterLyrics and LRCLIB. App icon by sameerasw (github.com/sameerasw).")
+                    Text("Unofficial client; not affiliated with YouTube or Google. Lyrics: YouLyPlus, BetterLyrics, LRCLIB. Icon: sameerasw (github.com/sameerasw).")
                 }
             }
             .navigationTitle("Settings")
@@ -292,8 +280,6 @@ struct LyricsSettingsView: View {
                 .onMove { settings.lyricsSourceOrder.move(fromOffsets: $0, toOffset: $1) }
             } header: {
                 Text("Sources")
-            } footer: {
-                Text("Koda asks every source at once. Word-by-word lyrics win; among equals, the higher source wins. Drag to reorder. At least one source stays on.")
             }
 
             Section {
@@ -305,16 +291,12 @@ struct LyricsSettingsView: View {
                 Toggle("Duet Sides", isOn: $settings.duetSides)
             } header: {
                 Text("Display")
-            } footer: {
-                Text("Word Motion lifts each word as it is sung and lets long notes swell. Backing vocals appear smaller under their line. Duet Sides puts the second singer's lines on the right.")
             }
 
             Section {
                 Button("Look Up Lyrics Again") {
                     Task { await app.lyrics.clearCache() }
                 }
-            } footer: {
-                Text("Lyrics found earlier are kept until Koda closes. This forgets them, so the next song you open asks the sources again.")
             }
         }
         #if os(iOS)
@@ -343,7 +325,7 @@ struct PrivacySettingsView: View {
                 Toggle("Save Listening History", isOn: $settings.savesListeningHistory)
                 Toggle("Save Search History", isOn: $settings.savesSearchHistory)
             } footer: {
-                Text("With listening history off, songs you play aren't added to Recently Played, Quick picks, Your Mix or your stats. What is already saved stays until you clear it.")
+                Text("Listening history also powers recommendations, stats and scrobbling.")
             }
             Section {
                 NavigationLink {
@@ -425,8 +407,6 @@ struct StorageSettingsView: View {
                     .disabled(downloads.songs.isEmpty)
             } header: {
                 Text("Downloads")
-            } footer: {
-                Text("Downloaded songs play without a connection and stay until you remove them.")
             }
             Section {
                 Toggle("Keep Songs You Play", isOn: $player.cachesWhileStreaming)
@@ -452,8 +432,6 @@ struct StorageSettingsView: View {
                 .disabled((cacheBytes ?? 0) == 0)
             } header: {
                 Text("Listening Cache")
-            } footer: {
-                Text("Songs are kept as you play them, so they start at once next time and play without a connection. Past the limit, the ones played longest ago are removed.")
             }
             Section {
                 LabeledContent("Artwork") {
@@ -472,8 +450,6 @@ struct StorageSettingsView: View {
                     }
                 }
                 .disabled((artworkBytes ?? 0) == 0)
-            } footer: {
-                Text("Covers are kept so pages open quickly and work with a weak connection. Cleared, they download again as you browse. Koda never keeps more than 300 MB.")
             }
         }
         .navigationTitle("Storage")
@@ -502,7 +478,7 @@ struct StorageSettingsView: View {
 /// A library backup as a file for the share sheet and Files.
 extension AndroidImportSummary {
     /// What importing takes, said beside the button.
-    static let explanation = "Adds liked songs, listening history and stats, searches, the playlists you made and the albums and playlists you saved from a Koda for Android backup file. Nothing here is replaced. Videos, subscriptions, settings and songs that were files on the phone stay behind."
+    static let explanation = "Adds to your library without replacing it."
 
     /// What was added, as one sentence.
     var sentence: String {
@@ -582,8 +558,6 @@ struct BackupSettingsView: View {
                 } label: {
                     Label("Back Up Library", systemImage: "square.and.arrow.up")
                 }
-            } footer: {
-                Text("Saves liked songs, playlists you made, saved albums, playlists and artists, history, stats and lyric timings to one file you can keep in Files or iCloud Drive.")
             }
             Section {
                 Button {
@@ -592,7 +566,7 @@ struct BackupSettingsView: View {
                     Label("Restore from Backup", systemImage: "square.and.arrow.down")
                 }
             } footer: {
-                Text("Replaces everything in your library with what the backup holds.")
+                Text("Replaces your current library.")
             }
             Section {
                 // On the button rather than the form: two file importers on one view, and

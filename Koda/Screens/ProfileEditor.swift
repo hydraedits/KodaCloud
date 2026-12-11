@@ -79,7 +79,6 @@ struct ProfileEditorView: View {
     @State private var avatar = KodaAvatar()
     @State private var photo: PhotosPickerItem?
     @State private var confirmDelete = false
-    @State private var confirmSignOut = false
 
     private var profile: KodaProfile? { app.roster.profile(profileID) }
 
@@ -133,19 +132,15 @@ struct ProfileEditorView: View {
                     PhotosPicker(app.profilePhotos.photo(for: profile) == nil ? "Choose Photo…" : "Choose Another Photo…",
                                  selection: $photo, matching: .images)
                 case .account:
-                    Text("Your Google account's picture. It changes when you change it on Google.")
-                        .font(.scaled(.footnote))
-                        .foregroundStyle(.secondary)
+                    EmptyView()
                 }
             }
 
-            AccountSection(profile: profile, confirmSignOut: $confirmSignOut)
+            AccountSection(profile: profile)
 
             if app.roster.profiles.count > 1 {
                 Section {
                     Button("Delete Profile…", role: .destructive) { confirmDelete = true }
-                } footer: {
-                    Text("Deletes this profile's liked songs, playlists, history and stats from this \(Platform.isMac ? "Mac" : "iPhone").")
                 }
             }
         }
@@ -189,56 +184,14 @@ struct ProfileEditorView: View {
     }
 }
 
-/// The profile's YouTube Music account: signing in, the account it is signed in to, and
-/// signing out, which keeps the profile and everything in it on this device.
+/// Profile editing links to the same provider controls as Settings.
 private struct AccountSection: View {
     let profile: KodaProfile
-    @Binding var confirmSignOut: Bool
-    @Environment(AppModel.self) private var app
-
     var body: some View {
-        Section {
-            if profile.isSignedIn {
-                LabeledContent("YouTube Music", value: profile.handle ?? profile.displayName)
-                if profile.isExpired {
-                    NavigationLink("Sign In Again") { YouTubeSignInView(into: profile.id) }
-                } else if profile.id == app.roster.activeID {
-                    Button {
-                        app.syncAccount(force: true)
-                    } label: {
-                        LabeledContent("Sync Library Now") {
-                            if app.isSyncingAccount { ProgressView() }
-                        }
-                    }
-                    .disabled(app.isSyncingAccount)
-                }
-                Toggle("Add Plays to YouTube History", isOn: Binding(
-                    get: { profile.sendsPlaysToYouTube },
-                    set: { on in app.roster.update(profile.id) { $0.sendsPlaysToYouTube = on } }))
-                if profile.id == app.roster.activeID {
-                    if let count = app.pendingAccountChanges[profile.id], count > 0 {
-                        Text("\(count) account change\(count == 1 ? "" : "s") waiting to sync")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                    if let message = app.accountSyncMessages[profile.id] {
-                        Text(message).font(.footnote).foregroundStyle(.secondary)
-                    }
-                }
-                Button("Sign Out…", role: .destructive) { confirmSignOut = true }
-            } else {
-                NavigationLink("Sign In to YouTube Music") { YouTubeSignInView(into: profile.id) }
+        Section("Music Sources") {
+            NavigationLink { MusicSourcesView(profileID: profile.id) } label: {
+                LabeledContent("Manage Connections", value: profile.handle ?? (profile.isSignedIn ? "YouTube Music" : "Not connected"))
             }
-        } header: {
-            Text("Account")
-        } footer: {
-            Text(profile.isSignedIn
-                 ? "Home and your library follow your YouTube Music account. With YouTube history on, songs you play for 15 seconds appear in your history on YouTube Music and shape its recommendations; nothing is sent while Koda's listening history is off."
-                 : "Sign in to bring your YouTube Music likes, playlists and Home to this profile. Everything already here stays.")
-        }
-        .confirmationDialog("Sign out of YouTube Music?", isPresented: $confirmSignOut, titleVisibility: .visible) {
-            Button("Sign Out", role: .destructive) { app.signOut(profile.id) }
-        } message: {
-            Text("“\(profile.displayName)” stays on this device with its likes, playlists and history.")
         }
     }
 }

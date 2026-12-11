@@ -4,10 +4,12 @@ import Foundation
 public struct AccountSession: Sendable, Hashable {
     public var profileID: UUID
     public var cookies: YouTubeCookies
+    public var selection: YouTubeAccountSelection?
 
-    public init(profileID: UUID, cookies: YouTubeCookies) {
+    public init(profileID: UUID, cookies: YouTubeCookies, selection: YouTubeAccountSelection? = nil) {
         self.profileID = profileID
         self.cookies = cookies
+        self.selection = selection
     }
 }
 
@@ -30,6 +32,7 @@ struct AccountTicket: Sendable {
     let profileID: UUID
     let generation: Int
     let cookies: YouTubeCookies
+    let selection: YouTubeAccountSelection?
 }
 
 /// The session `YouTubeMusic` signs requests with, and the bookkeeping that follows them.
@@ -47,6 +50,7 @@ public actor AccountSessions {
     private struct Entry {
         var generation: Int
         var cookies: YouTubeCookies
+        var selection: YouTubeAccountSelection?
         var signedIn: Bool?
     }
 
@@ -68,8 +72,8 @@ public actor AccountSessions {
     /// already seen the profile, the cookies it holds are kept: they include rotations
     /// the app's copy may predate. A profile seen for the first time takes `session`'s.
     public func activate(_ session: AccountSession) {
-        if entries[session.profileID] == nil {
-            entries[session.profileID] = Entry(generation: nextGeneration(), cookies: session.cookies)
+        if entries[session.profileID] == nil || entries[session.profileID]?.selection != session.selection {
+            entries[session.profileID] = Entry(generation: nextGeneration(), cookies: session.cookies, selection: session.selection)
         }
         activeID = session.profileID
     }
@@ -77,7 +81,7 @@ public actor AccountSessions {
     /// A fresh sign-in for the profile: replaces whatever it had, writes it to the store,
     /// and makes it active. Responses to requests from before it no longer count.
     public func signIn(_ session: AccountSession) {
-        entries[session.profileID] = Entry(generation: nextGeneration(), cookies: session.cookies)
+        entries[session.profileID] = Entry(generation: nextGeneration(), cookies: session.cookies, selection: session.selection)
         store?.save(session.cookies, for: session.profileID)
         activeID = session.profileID
     }
@@ -97,7 +101,7 @@ public actor AccountSessions {
     /// The session requests are signed with now, cookies as of the latest rotation.
     public var active: AccountSession? {
         guard let activeID, let entry = entries[activeID] else { return nil }
-        return AccountSession(profileID: activeID, cookies: entry.cookies)
+        return AccountSession(profileID: activeID, cookies: entry.cookies, selection: entry.selection)
     }
 
     /// The profile's newest cookies this run, rotations included.
@@ -114,7 +118,7 @@ public actor AccountSessions {
 
     func ticket() -> AccountTicket? {
         guard let activeID, let entry = entries[activeID] else { return nil }
-        return AccountTicket(profileID: activeID, generation: entry.generation, cookies: entry.cookies)
+        return AccountTicket(profileID: activeID, generation: entry.generation, cookies: entry.cookies, selection: entry.selection)
     }
 
     /// What the page cache is keyed by, so one profile's signed-in pages are never
