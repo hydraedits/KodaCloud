@@ -256,7 +256,7 @@ struct SavedSongsView: View {
         // Finding plays the matches, as Music does from a filtered list.
         let shown = LibrarySearch.songs(songs, matching: query)
         return List(selection: $selection) {
-            if source == .liked {
+            if source == .liked, !selecting {
                 VStack(alignment: .leading, spacing: 10) {
                     sourcePicker
                     Text(songListDetail(shown)).font(.footnote).foregroundStyle(.secondary)
