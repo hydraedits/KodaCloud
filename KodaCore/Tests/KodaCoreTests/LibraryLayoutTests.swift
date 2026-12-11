@@ -54,6 +54,28 @@ import Testing
         #expect(restored.liked == [song])
     }
 
+    @Test func sectionOrderIsSavedAndHiddenSectionsKeepTheirPlace() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "koda-order-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = Library(directory: root)
+        library.setLibrarySections([.playlists, .liked, .history], order: [.history, .playlists, .stats, .liked, .playlists])
+        #expect(library.librarySections == [.history, .playlists, .liked])
+        #expect(Array(library.librarySectionOrder.prefix(4)) == [.history, .playlists, .stats, .liked])
+        #expect(Set(library.librarySectionOrder) == Set(LibrarySection.allCases))
+        #expect(library.librarySectionOrder.count == LibrarySection.allCases.count)
+        // Showing a hidden section again puts it back where Edit listed it.
+        library.setLibrarySections([.playlists, .liked, .history, .stats])
+        #expect(library.librarySections == [.history, .playlists, .stats, .liked])
+        library.flush(force: true)
+        let reopened = Library(directory: root)
+        #expect(reopened.librarySections == [.history, .playlists, .stats, .liked])
+        #expect(reopened.librarySectionOrder == library.librarySectionOrder)
+        let restored = Library(directory: nil)
+        try restored.restore(from: #require(library.backupData()))
+        #expect(restored.librarySections == [.history, .playlists, .stats, .liked])
+    }
+
     @Test func recentAdditionsIncludeLocalPlaylistsByCreationAndKeepProviderIDs() throws {
         let library = Library(directory: nil)
         library.toggleSave(AlbumSummary(id: "album", title: "Old album", artistLine: "Artist"), at: Date(timeIntervalSince1970: 100))
