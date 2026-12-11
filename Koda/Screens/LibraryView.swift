@@ -24,19 +24,92 @@ enum LibrarySort: String, CaseIterable, Identifiable {
     }
 }
 
-/// Music's Library structure: editable categories, followed by recently added collections.
+/// Music's Library: the title beside its buttons, editable categories, then recently added
+/// collections. Edit turns the categories into a checklist in place, as Music does.
 struct LibraryView: View {
     @Environment(AppModel.self) private var app
     @Environment(Library.self) private var library
     @State private var showsProfile = false
-    @State private var namingPlaylist = false
-    @State private var playlistName = ""
-    @State private var editingSections = false
+    @State private var editing = false
+    @State private var draftOrder: [LibrarySection] = []
+    @State private var draftShown = Set<LibrarySection>()
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private var sections: [LibrarySection] { library.librarySections.filter { $0 != .pinned } }
 
     var body: some View {
+        Group {
+            if editing { sectionEditor } else { overview }
+        }
+        .navigationTitle("Library")
+        #if os(iOS)
+        .toolbarTitleDisplayMode(.inlineLarge)
+        #endif
+        .task { app.soundCloud.syncIfDue() }
+        #if os(iOS)
+        .toolbar {
+            if editing {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done", systemImage: "checkmark") { finishEditing() }
+                }
+            } else {
+                // New Playlist lives in Playlists, so Edit is Library's only button.
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Edit", systemImage: "checklist") { startEditing() }
+                }
+                ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                ToolbarItem(placement: .topBarTrailing) { ProfileToolbarButton { showsProfile = true } }
+            }
+        }
+        #endif
+        .sheet(isPresented: $showsProfile) { ProfileView().appEnvironment(app) }
+        .onChange(of: app.roster.activeID) { _, _ in editing = false }
+    }
+
+    /// Every category with a check to show it and a handle to move it. Nothing changes until Done.
+    /// The checks are drawn here rather than by list selection, which would also shade the row.
+    private var sectionEditor: some View {
+        List {
+            ForEach(draftOrder) { section in
+                let shown = draftShown.contains(section)
+                Button {
+                    if shown { draftShown.remove(section) } else { draftShown.insert(section) }
+                } label: {
+                    HStack(spacing: 14) {
+                        Image(systemName: shown ? "checkmark.circle.fill" : "circle")
+                            .symbolRenderingMode(.palette)
+                            .foregroundStyle(shown ? AnyShapeStyle(.background) : AnyShapeStyle(.secondary), .primary)
+                            .font(.scaled(.title3))
+                            .contentTransition(.symbolEffect(.replace))
+                        Image(systemName: section.symbol).font(.scaled(.title3)).frame(width: 26)
+                        Text(section.title).font(.scaled(.body))
+                    }
+                    .foregroundStyle(.primary)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(shown ? .isSelected : [])
+            }
+            .onMove { draftOrder.move(fromOffsets: $0, toOffset: $1) }
+        }
+        .listStyle(.plain)
+        #if os(iOS)
+        .environment(\.editMode, .constant(.active))
+        #endif
+    }
+
+    private func startEditing() {
+        draftOrder = library.librarySectionOrder
+        draftShown = Set(library.librarySections)
+        withAnimation(.smooth) { editing = true }
+    }
+
+    private func finishEditing() {
+        library.setLibrarySections(draftShown, order: draftOrder)
+        withAnimation(.smooth) { editing = false }
+    }
+
+    private var overview: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
                 VStack(spacing: 0) {
@@ -45,6 +118,7 @@ struct LibraryView: View {
                         if section != sections.last { Divider().padding(.leading, 42) }
                     }
                 }
+                .buttonStyle(.plain)
                 .padding(.horizontal, 20)
 
                 if library.librarySections.contains(.pinned), !library.pins.isEmpty { PinnedGrid() }
@@ -68,32 +142,10 @@ struct LibraryView: View {
             }
             .padding(.vertical, 12)
         }
-        .navigationTitle("Library")
-        .alert("New Playlist", isPresented: $namingPlaylist) {
-            TextField("Name", text: $playlistName)
-            Button("Cancel", role: .cancel) {}
-            Button("Create") { app.open(.userPlaylist(library.createPlaylist(named: playlistName).id)) }
-        }
-
-        .task { app.soundCloud.syncIfDue() }
         .refreshable {
             if app.roster.active.isSignedIn { await app.refreshAccount() }
             if app.soundCloud.connected || !app.soundCloud.publicURL.isEmpty { await app.soundCloud.sync() }
         }
-        #if os(iOS)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu("Library Options", systemImage: "ellipsis") {
-                    Button("Edit Sections", systemImage: "checklist") { editingSections = true }
-                    Button("New Playlist", systemImage: "plus") { playlistName = ""; namingPlaylist = true }
-                }
-            }
-            ToolbarSpacer(.fixed, placement: .topBarTrailing)
-            ToolbarItem(placement: .topBarTrailing) { ProfileToolbarButton { showsProfile = true } }
-        }
-        #endif
-        .sheet(isPresented: $showsProfile) { ProfileView().appEnvironment(app) }
-        .sheet(isPresented: $editingSections) { LibrarySectionsSheet().appEnvironment(app) }
     }
 
     @ViewBuilder
@@ -117,7 +169,7 @@ struct LibraryView: View {
 
     private func categoryLabel(_ section: LibrarySection) -> some View {
         HStack(spacing: 16) {
-            Image(systemName: section.symbol).font(.scaled(.title2)).foregroundStyle(Color.accentColor).frame(width: 26)
+            Image(systemName: section.symbol).font(.scaled(.title2)).foregroundStyle(.primary).frame(width: 26)
             Text(section.title).font(.scaled(.title3)).foregroundStyle(.primary)
             Spacer(minLength: 8)
             Image(systemName: "chevron.right").font(.scaled(.footnote).weight(.semibold)).foregroundStyle(.tertiary)
