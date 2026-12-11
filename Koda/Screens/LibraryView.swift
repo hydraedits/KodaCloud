@@ -25,8 +25,8 @@ enum LibrarySort: String, CaseIterable, Identifiable {
 }
 
 /// Music's Library: the title beside its buttons, editable categories, then recently added
-/// collections. It is one list, so Edit animates as Music's does: checks slide in, chevrons
-/// give way to handles, hidden categories fade in where they belong and the rest fades out.
+/// collections. Edit animates as Music's does: checks slide in, chevrons give way to handles,
+/// hidden categories fade in where they belong and the rest of the page fades out.
 struct LibraryView: View {
     @Environment(AppModel.self) private var app
     @Environment(Library.self) private var library
@@ -36,6 +36,11 @@ struct LibraryView: View {
     @State private var draftShown = Set<LibrarySection>()
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .title3) private var rowHeight: CGFloat = 50
+    @ScaledMetric(relativeTo: .title2) private var checkWidth: CGFloat = 26
+    /// The category being dragged by its handle, and how far it sits from its slot.
+    @State private var dragging: LibrarySection?
+    @State private var dragOffset: CGFloat = 0
+    @State private var dragStart = 0
 
     /// The rows on screen: every category while editing, otherwise the shown ones. Pinned is a
     /// grid below them, so it is only a row while editing.
@@ -82,38 +87,73 @@ struct LibraryView: View {
         }
         #endif
         .sheet(isPresented: $showsProfile) { ProfileView().appEnvironment(app) }
-        .onChange(of: app.roster.activeID) { _, _ in editing = false }
+        .onChange(of: app.roster.activeID) { _, _ in
+            editing = false
+        }
     }
 
-    /// The categories are a list of their own, sized to its rows, so Edit gets the system's
-    /// animation and drag handles while the grids below stay ordinary links.
+    /// The categories, drawn here rather than by a system list so that everything Edit changes
+    /// animates as Music's does: checks slide in from the left, handles from the right, hidden
+    /// categories fade in where they belong. A handle drags its row to a new place.
     private var categories: some View {
-        var move: ((IndexSet, Int) -> Void)?
-        if editing { move = { from, to in draftOrder.move(fromOffsets: from, toOffset: to) } }
-        return List {
+        VStack(spacing: 0) {
             ForEach(rows) { section in
-                categoryRow(section)
+                let lifted = dragging == section
+                categoryRow(section, last: section == rows.last)
                     .frame(height: rowHeight)
-                    .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
-                    .listRowBackground(Color.clear)
+                    .padding(.horizontal, 20)
+                    .background {
+                        if lifted { Rectangle().fill(.background.secondary).shadow(color: .black.opacity(0.3), radius: 10, y: 4) }
+                    }
+                    .offset(y: lifted ? dragOffset : 0)
+                    .zIndex(lifted ? 1 : 0)
+                    .transition(.opacity)
             }
-            .onMove(perform: move)
         }
-        .listStyle(.plain)
-        .scrollDisabled(true)
-        .scrollContentBackground(.hidden)
-        .contentMargins(.vertical, 0, for: .scrollContent)
-        .environment(\.defaultMinListRowHeight, rowHeight)
-        #if os(iOS)
-        .environment(\.editMode, Binding<EditMode>.constant(editing ? .active : .inactive))
-        #endif
-        .frame(height: rowHeight * CGFloat(rows.count))
+        .coordinateSpace(.named("categories"))
+        .sensoryFeedback(.selection, trigger: draftOrder)
+    }
+
+    /// The handle: follows the finger, and the row trades places with each neighbour it passes.
+    private func handle(_ section: LibrarySection) -> some View {
+        Image(systemName: "line.3.horizontal")
+            .font(.scaled(.title3))
+            .foregroundStyle(.secondary)
+            .frame(width: 44, height: rowHeight)
+            .contentShape(.rect)
+            .gesture(
+                DragGesture(minimumDistance: 0, coordinateSpace: .named("categories"))
+                    .onChanged { value in
+                        guard editing, let index = draftOrder.firstIndex(of: section) else { return }
+                        if dragging != section {
+                            dragging = section
+                            dragStart = index
+                        }
+                        let target = min(max(dragStart + Int((value.translation.height / rowHeight).rounded()), 0), draftOrder.count - 1)
+                        if target != index {
+                            withAnimation(.snappy(duration: 0.25)) {
+                                draftOrder.move(fromOffsets: [index], toOffset: target > index ? target + 1 : target)
+                            }
+                        }
+                        let slot = draftOrder.firstIndex(of: section) ?? index
+                        dragOffset = value.translation.height - CGFloat(slot - dragStart) * rowHeight
+                    }
+                    .onEnded { _ in
+                        withAnimation(.snappy(duration: 0.25)) {
+                            dragging = nil
+                            dragOffset = 0
+                        }
+                    }
+            )
+            .accessibilityHidden(true)
     }
 
     private func startEditing() {
         draftOrder = library.librarySectionOrder
         draftShown = Set(library.librarySections)
-        withAnimation(.snappy) { editing = true }
+        withAnimation(.snappy) {
+            editing = true
+        }
     }
 
     /// Nothing changes until Done.
@@ -124,44 +164,72 @@ struct LibraryView: View {
         }
     }
 
-    /// The same row in both modes, so the list moves it rather than swapping it: a tap opens the
-    /// category, or while editing shows or hides it. The check is drawn here, since list
-    /// selection would also shade the row.
-    private func categoryRow(_ section: LibrarySection) -> some View {
+    /// The same row in both modes, so Edit moves its parts rather than swapping it: a tap opens
+    /// the category, or while editing shows or hides it. The check and the handle are always
+    /// here, sized to nothing outside Edit, so they slide in and out with the row's content.
+    private func categoryRow(_ section: LibrarySection, last: Bool) -> some View {
         let shown = draftShown.contains(section)
-        return Button {
-            if editing {
-                if shown { draftShown.remove(section) } else { draftShown.insert(section) }
-            } else if let route = route(section) {
-                app.open(route)
-            }
-        } label: {
-            HStack(spacing: 16) {
+        return HStack(spacing: 0) {
+            Button {
                 if editing {
+                    withAnimation(.snappy(duration: 0.2)) {
+                        if shown { draftShown.remove(section) } else { draftShown.insert(section) }
+                    }
+                } else if let route = route(section) {
+                    app.open(route)
+                }
+            } label: {
+                HStack(spacing: 0) {
                     Image(systemName: shown ? "checkmark.circle.fill" : "circle")
                         .symbolRenderingMode(.palette)
                         .foregroundStyle(shown ? AnyShapeStyle(.background) : AnyShapeStyle(.secondary), .primary)
                         .font(.scaled(.title2))
-                        .contentTransition(.symbolEffect(.replace))
-                        .transition(.move(edge: .leading).combined(with: .opacity))
-                }
-                Image(systemName: section.symbol).font(.scaled(.title2)).frame(width: 26)
-                Text(section.title).font(.scaled(.title3))
-                Spacer(minLength: 8)
-                if !editing {
+                        .frame(width: checkWidth)
+                        .offset(x: editing ? 0 : -checkWidth)
+                        .opacity(editing ? 1 : 0)
+                        .frame(width: editing ? checkWidth + 16 : 0, alignment: .leading)
+                        .clipped()
+                    Image(systemName: section.symbol).font(.scaled(.title2)).frame(width: 26)
+                        .padding(.trailing, 16)
+                    Text(section.title).font(.scaled(.title3))
+                    Spacer(minLength: 8)
                     Image(systemName: "chevron.right")
                         .font(.scaled(.footnote).weight(.semibold))
                         .foregroundStyle(.tertiary)
-                        .transition(.opacity)
+                        .opacity(editing ? 0 : 1)
+                }
+                .foregroundStyle(.primary)
+                .frame(maxHeight: .infinity)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .contextMenu {
+                if !editing, section == .liked { PinMenuItem(pin: .liked) }
+            }
+
+            handle(section)
+                .offset(x: editing ? 0 : 44)
+                .opacity(editing ? 1 : 0)
+                .frame(width: editing ? 44 : 0, alignment: .leading)
+                .clipped()
+                .padding(.trailing, editing ? -10 : 0)
+        }
+        .overlay(alignment: .bottom) {
+            if !last {
+                Divider().padding(.leading, (editing ? checkWidth + 16 : 0) + 42)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(editing && shown ? .isSelected : [])
+        .accessibilityActions {
+            if editing, let index = draftOrder.firstIndex(of: section) {
+                if index > 0 {
+                    Button("Move Up") { withAnimation(.snappy) { draftOrder.move(fromOffsets: [index], toOffset: index - 1) } }
+                }
+                if index < draftOrder.count - 1 {
+                    Button("Move Down") { withAnimation(.snappy) { draftOrder.move(fromOffsets: [index], toOffset: index + 2) } }
                 }
             }
-            .foregroundStyle(.primary)
-            .contentShape(.rect)
-        }
-        .tint(.primary)
-        .accessibilityAddTraits(editing && shown ? .isSelected : [])
-        .contextMenu {
-            if !editing, section == .liked { PinMenuItem(pin: .liked) }
         }
     }
 
