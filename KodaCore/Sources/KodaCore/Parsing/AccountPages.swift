@@ -47,6 +47,35 @@ enum AccountPages {
             datasyncId: root["responseContext"]["mainAppWebResponseContext"]["datasyncId"].nonEmpty)
     }
 
+    /// Account and channel choices from account/accounts_list. Only the routing
+    /// identity is retained; supported sign-in URLs and tokens never leave this parser.
+    static func accountChoices(_ root: JSON) -> [YouTubeAccountChoice] {
+        let groups = root.objects("accountSectionListRenderer")
+        let scopes = groups.isEmpty ? [root] : groups
+        var result: [YouTubeAccountChoice] = []
+        for scope in scopes {
+            let account = scope.first("googleAccountHeaderRenderer")["email"].text.nonEmptyString
+                ?? scope.first("googleAccountHeaderRenderer")["name"].text.nonEmptyString
+            for item in scope.objects("accountItem") + scope.objects("accountItemRenderer") {
+                guard let name = item["accountName"].text.nonEmptyString else { continue }
+                let tokens = item["serviceEndpoint"]["selectActiveIdentityEndpoint"]["supportedTokens"]
+                let dataID = tokens.objects("datasyncIdToken").first?["datasyncIdToken"].nonEmpty
+                let signin = tokens.objects("accountSigninToken").first?["signinUrl"].nonEmpty
+                let index = signin.flatMap { URLComponents(string: $0)?.queryItems?.first(where: { $0.name == "authuser" })?.value }.flatMap(Int.init)
+                // Never guess another Google account's index when there are multiple groups.
+                guard let authUser = index ?? (scopes.count == 1 ? 0 : nil), let dataID,
+                      let selection = YouTubeAccountSelection(authUser: authUser, datasyncId: dataID) else { continue }
+                let choice = YouTubeAccountChoice(selection: selection, name: name,
+                    handle: item["channelHandle"].text.nonEmptyString, googleAccount: account,
+                    photo: item["accountPhoto"].bestThumbnail,
+                    isSelected: item["isSelected"].bool == true,
+                    isDisabled: item["isDisabled"].bool == true || item["hasChannel"].bool == false)
+                if !result.contains(where: { $0.id == choice.id }) { result.append(choice) }
+            }
+        }
+        return result
+    }
+
     // MARK: Library pages (FEmusic_liked_videos, _liked_playlists, _liked_albums, _library_corpus_artists)
 
     /// Where a library page and its continuations keep their items: a list shelf of rows
@@ -55,6 +84,10 @@ enum AccountPages {
         root.objects("musicShelfRenderer") + root.objects("gridRenderer")
             + root.objects("musicShelfContinuation") + root.objects("gridContinuation")
             + root.objects("appendContinuationItemsAction")
+    }
+
+    static func isLibraryPage(_ root: JSON) -> Bool {
+        !libraryContainers(root).isEmpty || root.first("musicEmptyStateRenderer").exists
     }
 
     static func libraryItems(_ root: JSON) -> [MusicItem] {

@@ -1,6 +1,12 @@
 import Foundation
 import KodaCore
 
+/// A temporary candidate: cookies stay in memory until the listener chooses a channel.
+nonisolated struct PreparedYouTubeSignIn: Sendable {
+    let cookies: YouTubeCookies
+    let choices: [YouTubeAccountChoice]
+}
+
 /// Profiles' YouTube Music accounts: which session signs requests, signing in and out,
 /// YouTube's verdicts on sessions, and keeping a profile's library in step with its account.
 ///
@@ -73,43 +79,61 @@ extension AppModel {
         }
     }
 
-    /// The sign-in page has youtube.com's cookies. YouTube is asked who they belong to before the
-    /// roster changes: a known account (by `datasyncId`) repairs its profile, `into` signs that
-    /// profile in keeping what it holds, and otherwise the account becomes a profile of its own.
-    /// The app then switches to it and brings its library in.
-    func completeSignIn(cookies httpCookies: [HTTPCookie], into: UUID?) async throws {
-        let cookies = YouTubeCookies(httpCookies)
+    /// Inspect a fresh sign-in without replacing the session currently serving playback,
+    /// background reads or queued writes. Canceling the picker changes nothing.
+    func prepareYouTubeSignIn(cookies: [HTTPCookie]) async throws -> PreparedYouTubeSignIn {
+        try await prepareYouTubeSignIn(YouTubeCookies(cookies), selection: nil)
+    }
+
+    func prepareYouTubeAccounts(for profileID: UUID) async throws -> PreparedYouTubeSignIn {
+        guard let profile = roster.profile(profileID), profile.isSignedIn else { throw SignInError.noSession }
+        guard case .found(let cookies) = keychain.read(profileID) else { throw SignInError.noSession }
+        return try await prepareYouTubeSignIn(cookies, selection: profile.youtubeAccount)
+    }
+
+    private func prepareYouTubeSignIn(_ cookies: YouTubeCookies, selection: YouTubeAccountSelection?) async throws -> PreparedYouTubeSignIn {
         guard cookies.looksSignedIn else { throw SignInError.noSession }
-        let trial = into ?? UUID()
-        let profileID: UUID = try await withAccountWork { [self] in
-            await music.accounts.signIn(AccountSession(profileID: trial, cookies: cookies))
-            let info: AccountInfo
-            do {
-                info = try await music.accountInfo()
-            } catch {
-                await music.accounts.forget(trial)
-                keychain.delete(trial)
-                await activateSession(for: roster.active)
-                throw error
-            }
-            let profile = roster.addAccount(name: info.name, handle: info.handle, photo: info.photo?.url,
-                                            datasyncId: info.datasyncId, into: into)
-            if profile.id != trial {
-                // Known already under another profile: the session moves there, rotations included.
-                let latest = await music.accounts.cookies(for: trial) ?? cookies
-                await music.accounts.forget(trial)
-                keychain.delete(trial)
-                await music.accounts.signIn(AccountSession(profileID: profile.id, cookies: latest))
-            }
+        let client = YouTubeMusic()
+        let trial = UUID()
+        await client.accounts.signIn(AccountSession(profileID: trial, cookies: cookies, selection: selection))
+        let choices = try await client.accountChoices()
+        let latest = await client.accounts.cookies(for: trial) ?? cookies
+        return PreparedYouTubeSignIn(cookies: latest, choices: choices)
+    }
+
+    /// Validate routing on a separate client, then commit the chosen identity. A new
+    /// channel opens another profile so the old library and outbox cannot be sent to it.
+    func completeSignIn(_ prepared: PreparedYouTubeSignIn, choice: YouTubeAccountChoice, into: UUID?) async throws {
+        guard prepared.choices.contains(choice), !choice.isDisabled else { throw SignInError.noSession }
+        let source = roster.activeID
+        let client = YouTubeMusic()
+        let trial = UUID()
+        await client.accounts.signIn(AccountSession(profileID: trial, cookies: prepared.cookies, selection: choice.selection))
+        let verified = try await client.validateAccountSelection(choice.selection)
+        let cookies = await client.accounts.cookies(for: trial) ?? prepared.cookies
+        guard roster.activeID == source else { throw CancellationError() }
+        stopSync()
+        let profileID = try await withAccountWork { [self] in
+            guard roster.activeID == source else { throw CancellationError() }
+            let destination = roster.accountDestination(selection: choice.selection, handle: verified.handle, into: into)
+            let profile = roster.addAccount(name: verified.name, handle: verified.handle, photo: verified.photo?.url,
+                datasyncId: choice.selection.datasyncId, into: destination, selection: choice.selection)
+            await music.accounts.signIn(AccountSession(profileID: profile.id, cookies: cookies, selection: choice.selection))
             return profile.id
         }
-        if profileID != roster.activeID {
+        guard roster.activeID == source else { throw CancellationError() }
+        if profileID != source {
             switchProfile(to: profileID)
         } else {
-            // Signed in where the listener already was: the session is live, the identity changes.
             enqueueAccountWork { [self] in await music.renewVisitorIdentity() }
             syncAccount(force: true)
         }
+    }
+
+    var youtubePlaylists: [PlaylistSummary] {
+        guard roster.active.isSignedIn else { return [] }
+        let held = mirror(roster.activeID).playlists
+        return library.playlists.filter { held.contains($0.id) }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
     }
 
     /// The account is let go; the profile stays on this device with everything it holds.
@@ -168,9 +192,9 @@ extension AppModel {
                 async let playlists = music.libraryPlaylists()
                 async let artists = music.libraryArtists()
                 let account = try await AccountLibrary(liked: liked, albums: albums, playlists: playlists, artists: artists)
-                let info = try? await music.accountInfo()
+                let info = roster.active.youtubeAccount == nil ? (try? await music.accountInfo()) : nil
                 // Switched away (or away and back) while it read: these pages may not all be this account's.
-                guard !Task.isCancelled, roster.activeID == id else { return }
+                guard !Task.isCancelled, roster.activeID == id, syncRound == round else { return }
                 let before = mirror(id)
                 let firstSync = before.liked.isEmpty && before.albums.isEmpty && before.playlists.isEmpty && before.artists.isEmpty
                 updateMirror(id) {
@@ -190,10 +214,12 @@ extension AppModel {
                     }
                 }
             } catch MusicError.signedOut {
+                guard syncRound == round, roster.activeID == id else { return }
                 roster.update(id) { $0.isExpired = true }
                 accountSyncMessages[id] = "Sign in to YouTube Music again. Your changes remain saved here."
             } catch {
                 // Offline or refused for now: the next chance tries again.
+                guard syncRound == round, roster.activeID == id else { return }
                 lastAccountSync[id] = nil
                 if !Task.isCancelled, roster.activeID == id, accountSyncMessages[id] == nil {
                     accountSyncMessages[id] = accountSyncProblem(error)
@@ -464,7 +490,7 @@ extension AppModel {
         }
         switch keychain.read(profile.id) {
         case .found(let cookies):
-            await music.accounts.activate(AccountSession(profileID: profile.id, cookies: cookies))
+            await music.accounts.activate(AccountSession(profileID: profile.id, cookies: cookies, selection: profile.youtubeAccount))
         case .missing:
             await music.accounts.deactivate()
             roster.update(profile.id) { $0.isExpired = true }

@@ -16,9 +16,10 @@ struct YouTubeSignInView: View {
     @State private var progress = 0.0
     @State private var phase = Phase.browsing
     @State private var attempt = 0
+    @State private var prepared: PreparedYouTubeSignIn?
 
     enum Phase: Equatable {
-        case browsing, finishing, failed(String)
+        case browsing, finishing, choosing, failed(String)
     }
 
     var body: some View {
@@ -26,7 +27,7 @@ struct YouTubeSignInView: View {
             SignInWebView(attempt: attempt, progress: $progress) { cookies in
                 guard phase == .browsing else { return false }
                 guard AccountCookies.isSignedIn(cookies) else { return false }
-                finish(with: cookies)
+                prepare(with: cookies)
                 return true
             }
             .opacity(phase == .browsing ? 1 : 0.3)
@@ -43,6 +44,12 @@ struct YouTubeSignInView: View {
                 .padding(24)
                 .glassEffect(.regular, in: .rect(cornerRadius: 24, style: .continuous))
                 .transition(.scale(scale: 0.9).combined(with: .opacity))
+            case .choosing:
+                if let prepared {
+                    YouTubeAccountChoiceList(choices: prepared.choices, selected: nil, connecting: false, message: nil) { choice in
+                        finish(prepared, choice: choice)
+                    }.background(.background)
+                }
             case .failed(let message):
                 ContentUnavailableView {
                     Label("Couldn't Sign In", systemImage: "person.crop.circle.badge.exclamationmark")
@@ -66,33 +73,43 @@ struct YouTubeSignInView: View {
             }
         }
         .animation(.smooth, value: phase)
-        .navigationTitle("Sign In")
+        .navigationTitle(phase == .choosing ? "Choose Account" : "Sign In")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .toolbar {
             ToolbarItem(placement: .principal) {
-                Label("accounts.google.com", systemImage: "lock.fill")
-                    .labelStyle(.titleAndIcon)
-                    .font(.scaled(.footnote).weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .accessibilityLabel("Secure Google sign-in page")
+                if phase == .browsing {
+                    Label("accounts.google.com", systemImage: "lock.fill")
+                        .labelStyle(.titleAndIcon)
+                        .font(.scaled(.footnote).weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel("Secure Google sign-in page")
+                }
             }
         }
     }
 
-    private func finish(with cookies: [HTTPCookie]) {
+    private func prepare(with cookies: [HTTPCookie]) {
+        phase = .finishing
+        Task {
+            do { prepared = try await app.prepareYouTubeSignIn(cookies: cookies); phase = .choosing }
+            catch { phase = .failed("YouTube Music couldn't load your accounts. Try signing in again.") }
+        }
+    }
+
+    private func finish(_ prepared: PreparedYouTubeSignIn, choice: YouTubeAccountChoice) {
         phase = .finishing
         Task {
             do {
-                try await app.completeSignIn(cookies: cookies, into: into)
-                onFinish()
-                dismiss()
+                try await app.completeSignIn(prepared, choice: choice, into: into)
+                onFinish(); dismiss()
             } catch {
-                phase = .failed((error as? LocalizedError)?.errorDescription ?? "YouTube Music didn't accept the sign-in. Try again in a moment.")
+                phase = .failed("YouTube Music did not confirm the chosen channel. Your existing connection is unchanged.")
             }
         }
     }
+
 }
 
 /// The youtube.com session in a cookie jar, by the exact cookie names Google sets on sign-in.

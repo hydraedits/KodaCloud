@@ -5,14 +5,16 @@ import UniformTypeIdentifiers
 
 /// A part of the Mac's Settings window.
 enum MacSettingsPane: String, CaseIterable, Identifiable {
-    case profile, soundcloud, playback, lyrics, appearance, lastFM, discord, privacy, storage, backup, about
+    case profile
+    case musicSources = "soundcloud"
+    case playback, lyrics, appearance, lastFM, discord, privacy, storage, backup, about
 
     var id: Self { self }
 
     var title: String {
         switch self {
         case .profile: "Profiles"
-        case .soundcloud: "SoundCloud"
+        case .musicSources: "Music Sources"
         case .playback: "Playback"
         case .lyrics: "Lyrics"
         case .appearance: "Appearance"
@@ -28,7 +30,7 @@ enum MacSettingsPane: String, CaseIterable, Identifiable {
     var systemImage: String {
         switch self {
         case .profile: "person.crop.circle.fill"
-        case .soundcloud: "cloud.fill"
+        case .musicSources: "music.note.list"
         case .playback: "play.fill"
         case .lyrics: "quote.bubble.fill"
         case .appearance: "circle.lefthalf.filled"
@@ -44,7 +46,7 @@ enum MacSettingsPane: String, CaseIterable, Identifiable {
     var tint: Color {
         switch self {
         case .profile: .accentColor
-        case .soundcloud: .orange
+        case .musicSources: .blue
         case .playback: .indigo
         case .lyrics: .purple
         case .appearance: .blue
@@ -140,7 +142,7 @@ struct MacSettingsView: View {
     private func paneContent(_ pane: MacSettingsPane) -> some View {
         switch pane {
         case .profile: MacProfilePane()
-        case .soundcloud: NavigationStack { SoundCloudSettingsView() }
+        case .musicSources: MacMusicSourcesPane()
         case .playback: MacPlaybackPane()
         case .lyrics: MacLyricsPane()
         case .appearance: MacAppearancePane()
@@ -293,9 +295,7 @@ private struct MacProfilePane: View {
     @State private var selected: UUID?
     @State private var photo: PhotosPickerItem?
     @State private var adding = false
-    @State private var signingIn: UUID?
     @State private var confirmDelete = false
-    @State private var confirmSignOut = false
     @State private var tuningTaste = false
     @Environment(Library.self) private var library
 
@@ -313,11 +313,6 @@ private struct MacProfilePane: View {
         editor(profile)
             .id(profile.id)
             .sheet(isPresented: $adding) { AddProfileView().appEnvironment(app) }
-            .sheet(item: Binding(get: { signingIn.map(SignInTarget.init) }, set: { signingIn = $0?.id })) { target in
-                NavigationStack { YouTubeSignInView(into: target.id) { signingIn = nil } }
-                    .frame(minWidth: 520, minHeight: 640)
-                    .appEnvironment(app)
-            }
             .onChange(of: photo) { _, item in
                 guard let item else { return }
                 let id = profile.id
@@ -376,44 +371,13 @@ private struct MacProfilePane: View {
                 OnboardingView(start: .taste, music: app.music, library: library).appEnvironment(app)
             }
         }
-        MacSettingsGroup(title: "YouTube Music", footer: profile.isSignedIn
-                         ? "Home and the library follow this account. Signing out keeps the profile and everything in it on this Mac."
-                         : "Sign in to bring your YouTube Music likes, playlists and Home to this profile. Everything already here stays.") {
-            if profile.isSignedIn {
-                let syncing = app.isSyncingAccount && id == app.roster.activeID
-                MacSettingsRow(title: profile.handle ?? profile.displayName,
-                               detail: profile.isExpired ? "Signed out by YouTube. Sign in again to keep in step." : syncing ? "Bringing in your library…" : "Signed in") {
-                    HStack {
-                        if profile.isExpired {
-                            Button("Sign In Again…") { signingIn = id }
-                        } else if id == app.roster.activeID {
-                            Button("Sync Now") { app.syncAccount(force: true) }.disabled(syncing)
-                        }
-                        Button("Sign Out…") { confirmSignOut = true }
-                    }
-                }
-                if id == app.roster.activeID {
-                    if let count = app.pendingAccountChanges[id], count > 0 {
-                        MacSettingsRow(title: "Waiting to sync", detail: "\(count) account change\(count == 1 ? "" : "s")") { EmptyView() }
-                    }
-                    if let message = app.accountSyncMessages[id] {
-                        Text(message).font(.footnote).foregroundStyle(.secondary)
-                    }
-                }
-                MacSettingsToggle(title: "Add plays to YouTube history",
-                                  detail: "Songs played for 15 seconds appear in your YouTube Music history and shape its recommendations. Nothing is sent while listening history is off.",
-                                  isOn: Binding(get: { profile.sendsPlaysToYouTube },
-                                                set: { on in app.roster.update(id) { $0.sendsPlaysToYouTube = on } }))
-            } else {
-                MacSettingsRow(title: "Not signed in") {
-                    Button("Sign In…") { signingIn = id }
+        MacSettingsGroup(title: "Music Sources") {
+            MacSettingsRow(title: "YouTube Music and SoundCloud", detail: "Manage connections for this profile.") {
+                Button("Manage…") {
+                    app.switchProfile(to: id)
+                    app.requestedSettingsPane = .musicSources
                 }
             }
-        }
-        .confirmationDialog("Sign out of YouTube Music?", isPresented: $confirmSignOut, titleVisibility: .visible) {
-            Button("Sign Out", role: .destructive) { app.signOut(id) }
-        } message: {
-            Text("“\(profile.displayName)” stays on this Mac with its likes, playlists and history.")
         }
         if app.roster.profiles.count > 1 {
             MacSettingsGroup(footer: "Deletes this profile's liked songs, playlists, history and stats from this Mac.\(profile.isSignedIn ? " Your YouTube Music account isn't affected." : "")") {

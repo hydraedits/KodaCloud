@@ -4,7 +4,11 @@ An iKoda fork that keeps its native iPhone interface and adds SoundCloud alongsi
 
 ## Connect
 
-Open Settings → Music Sources → SoundCloud → Connect SoundCloud. Sign in yourself on SoundCloud's website. The window closes automatically after the account is validated against `/me` and the session is saved in this device's Keychain; Likes import continues in the background. A failed connection shows the reason and offers Try Again. Likes and unlikes on SoundCloud songs use the connected SoundCloud account; YouTube songs keep using the existing YouTube integration. Sessions and pending changes are separated by Koda profile.
+Open Settings → Music Sources to manage both YouTube Music and SoundCloud for the current profile. The same controls are available from Edit Profile; Mac Settings has a Music Sources pane.
+
+For YouTube Music, connect through Google's own sign-in page and choose the account/channel that owns your Likes and playlists. Choose Account or Channel changes an existing connection; Use Another Google Account starts a fresh sign-in. A different channel opens its own Koda profile, retaining the previous channel's library and queued changes. The selected channel persists across relaunches. YouTube Playlists is available in the provider settings and Library, with refresh and accurate empty/error feedback.
+
+For SoundCloud, choose Connect SoundCloud and sign in yourself on SoundCloud's website. The window closes after account validation and saving the session in this device's Keychain; Likes import continues in the background. A failed connection shows the reason and offers Try Again. Likes and unlikes stay with their provider and selected profile.
 
 Alternatively enter a public SoundCloud profile URL and sync without signing in. This imports public Likes but cannot write account changes. Sync brings in a complete snapshot, keeps unsent changes from being undone, and displays any difference between SoundCloud's reported count and the tracks its API returns. Open Library → SoundCloud Likes, or the normal mixed Liked Songs list.
 

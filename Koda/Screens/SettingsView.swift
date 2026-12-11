@@ -15,10 +15,10 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section {
-                    NavigationLink { SoundCloudSettingsView() } label: {
-                        SettingLabel("SoundCloud", systemImage: "cloud.fill", tint: .orange)
+                    NavigationLink { MusicSourcesView() } label: {
+                        SettingLabel("Music Sources", systemImage: "music.note.list", tint: .blue)
                     }
-                } header: { Text("Music Sources") }
+                } header: { Text("Accounts") }
                 Section {
                     Toggle(isOn: $player.autoplay) {
                         SettingLabel("Autoplay", systemImage: "infinity", tint: .indigo)

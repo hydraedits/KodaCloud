@@ -19,11 +19,12 @@ public enum SAPISIDHash {
 
     /// The headers that carry an account on an InnerTube request. Without a SAPISID the
     /// cookies still go but nothing is signed: an empty Authorization is worse than none.
-    static func headers(for cookies: YouTubeCookies, origin: String = musicOrigin, at date: Date = Date()) -> [String: String] {
+    static func headers(for cookies: YouTubeCookies, origin: String = musicOrigin, at date: Date = Date(), selection: YouTubeAccountSelection? = nil) -> [String: String] {
         var headers = ["Cookie": cookies.header, "X-Origin": origin]
         if let sapisid = cookies.sapisid {
             headers["Authorization"] = authorization(sapisid: sapisid, origin: origin, at: date)
-            headers["X-Goog-AuthUser"] = "0"
+            headers["X-Goog-AuthUser"] = String(selection?.authUser ?? 0)
+            if let page = selection?.pageID { headers["X-Goog-PageId"] = page }
         }
         return headers
     }

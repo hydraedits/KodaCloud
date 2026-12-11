@@ -29,6 +29,7 @@ public struct KodaProfile: Identifiable, Hashable, Codable, Sendable {
     /// The account's own picture, from Google.
     public var accountPhoto: URL?
     public var datasyncId: String?
+    public var youtubeAccount: YouTubeAccountSelection?
     public var avatar: KodaAvatar
     public var picture: Picture
     /// Bumped with each new photo, so an image cached under the old one isn't shown.
@@ -68,6 +69,7 @@ public struct KodaProfile: Identifiable, Hashable, Codable, Sendable {
         handle = try c.decodeIfPresent(String.self, forKey: .handle)
         accountPhoto = try c.decodeIfPresent(URL.self, forKey: .accountPhoto)
         datasyncId = try c.decodeIfPresent(String.self, forKey: .datasyncId)
+        youtubeAccount = try c.decodeIfPresent(YouTubeAccountSelection.self, forKey: .youtubeAccount)
         avatar = try c.decodeIfPresent(KodaAvatar.self, forKey: .avatar) ?? .seeded(id.uuidString)
         picture = try c.decodeIfPresent(Picture.self, forKey: .picture) ?? .drawn
         photoVersion = try c.decodeIfPresent(Int.self, forKey: .photoVersion) ?? 0
@@ -156,7 +158,7 @@ public final class ProfileRoster {
     /// profile it was before is repaired instead of duplicated. `into` turns an existing
     /// profile into this account's, keeping everything it holds.
     @discardableResult
-    public func addAccount(name: String, handle: String?, photo: URL?, datasyncId: String?, into existing: UUID? = nil) -> KodaProfile {
+    public func addAccount(name: String, handle: String?, photo: URL?, datasyncId: String?, into existing: UUID? = nil, selection: YouTubeAccountSelection? = nil) -> KodaProfile {
         let match = datasyncId.flatMap { id in profiles.first { $0.datasyncId == id } } ?? existing.flatMap(profile)
         var profile = match ?? KodaProfile(kind: .youtube, name: name)
         profile.kind = .youtube
@@ -164,10 +166,21 @@ public final class ProfileRoster {
         profile.handle = handle ?? profile.handle
         profile.accountPhoto = photo ?? profile.accountPhoto
         profile.datasyncId = datasyncId ?? profile.datasyncId
+        profile.youtubeAccount = selection ?? profile.youtubeAccount
         if profile.picture == .drawn, profile.accountPhoto != nil { profile.picture = .account }
         profile.isExpired = false
         upsert(profile)
         return profile
+    }
+
+    /// A different channel gets its own library/outbox. Only a device profile or
+    /// a verified re-sign-in may keep the requested profile's existing data.
+    public func accountDestination(selection: YouTubeAccountSelection, handle: String?, into id: UUID?) -> UUID? {
+        if let known = profiles.first(where: { $0.datasyncId == selection.datasyncId }) { return known.id }
+        guard let id, let existing = profile(id) else { return nil }
+        if !existing.isSignedIn { return id }
+        if existing.datasyncId == nil, let handle, existing.handle == handle { return id }
+        return nil
     }
 
     public func update(_ id: UUID, _ change: (inout KodaProfile) -> Void) {
@@ -183,6 +196,7 @@ public final class ProfileRoster {
             profile.kind = .device
             profile.handle = nil
             profile.datasyncId = nil
+            profile.youtubeAccount = nil
             profile.isExpired = false
             if profile.picture == .account { profile.picture = .drawn }
             profile.accountPhoto = nil
