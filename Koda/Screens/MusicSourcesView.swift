@@ -37,25 +37,31 @@ struct YouTubeMusicSettingsView: View {
     @Environment(Library.self) private var library
     @State private var choosing = false
     @State private var signingOut = false
+    @State private var channelsProfile: KodaProfile?
+    @State private var hasMultipleChannels = false
     private var profile: KodaProfile { app.roster.active }
 
     var body: some View {
         Form {
             Section {
                 if profile.isSignedIn {
-                    LabeledContent("Channel", value: profile.handle ?? profile.displayName)
+                    if channelsProfile == profile, hasMultipleChannels, !profile.isExpired {
+                        Button { choosing = true } label: {
+                            LabeledContent("Channel", value: profile.handle ?? profile.displayName)
+                        }
+                        .accessibilityHint("Choose a YouTube channel")
+                    } else {
+                        LabeledContent("Channel", value: profile.handle ?? profile.displayName)
+                    }
                     if profile.isExpired {
                         NavigationLink("Sign In Again") { YouTubeSignInView(into: profile.id) }
-                    } else {
-                        Button("Choose Account or Channel…") { choosing = true }
                     }
-                    NavigationLink("Use Another Google Account…") { YouTubeSignInView(into: profile.id) }
                     Button("Sign Out…", role: .destructive) { signingOut = true }
                 } else {
                     NavigationLink("Connect YouTube Music") { YouTubeSignInView(into: profile.id) }
                 }
             } footer: {
-                Text("Choose the channel that owns your Likes and playlists. Each YouTube channel keeps its own Koda profile, so switching leaves the previous library and pending changes intact.")
+                Text("Likes and playlists belong to this channel. Each YouTube channel keeps its own Koda profile, so switching leaves the previous library and pending changes intact.")
             }
             if profile.isSignedIn {
                 Section("Library") {
@@ -80,11 +86,23 @@ struct YouTubeMusicSettingsView: View {
             }
         }
         .navigationTitle("YouTube Music")
+        .task(id: profile) {
+            let current = profile
+            channelsProfile = nil
+            hasMultipleChannels = false
+            guard current.isSignedIn, !current.isExpired else { return }
+            do {
+                let accounts = try await app.prepareYouTubeAccounts(for: current.id)
+                guard !Task.isCancelled, profile == current else { return }
+                hasMultipleChannels = accounts.choices.filter { !$0.isDisabled }.count > 1
+                channelsProfile = current
+            } catch { /* Keep the channel informational when its alternatives cannot be loaded. */ }
+        }
         .sheet(isPresented: $choosing) { YouTubeAccountPicker(profileID: profile.id).appEnvironment(app) }
         .confirmationDialog("Sign out of YouTube Music?", isPresented: $signingOut, titleVisibility: .visible) {
             Button("Sign Out", role: .destructive) { app.signOut(profile.id) }
         } message: { Text("This profile stays on your device with its library and history.") }
-        .onChange(of: app.roster.activeID) { _, _ in signingOut = false }
+        .onChange(of: app.roster.activeID) { _, _ in signingOut = false; choosing = false }
     }
 }
 

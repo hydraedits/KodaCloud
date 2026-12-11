@@ -6,7 +6,7 @@ An iKoda fork that keeps its native iPhone interface and adds SoundCloud alongsi
 
 Open Settings → Music Sources to manage both YouTube Music and SoundCloud for the current profile. The same controls are available from Edit Profile; Mac Settings has a Music Sources pane.
 
-For YouTube Music, connect through Google's own sign-in page and choose the account/channel that owns your Likes and playlists. Choose Account or Channel changes an existing connection; Use Another Google Account starts a fresh sign-in. A different channel opens its own Koda profile, retaining the previous channel's library and queued changes. The selected channel persists across relaunches. YouTube Playlists is available in the provider settings and Library, with refresh and accurate empty/error feedback.
+For YouTube Music, connect through Google's own sign-in page and choose the account/channel that owns your Likes and playlists. The Channel row opens the channel picker only when multiple available channels are returned. With one channel, it just shows the connected channel. To use a different Google account, sign out and connect again. A different channel opens its own Koda profile, retaining the previous channel's library and queued changes. The selected channel persists across relaunches. YouTube Playlists is available in the provider settings and Library, with refresh and accurate empty/error feedback.
 
 For SoundCloud, choose Connect SoundCloud and sign in yourself on SoundCloud's website. The window closes after account validation and saving the session in this device's Keychain; Likes import continues in the background. A failed connection shows the reason and offers Try Again. Likes and unlikes stay with their provider and selected profile.
 
