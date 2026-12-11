@@ -26,6 +26,10 @@ Search offers All, YouTube Music, SoundCloud and Your Library scopes. SoundCloud
 
 SoundCloud audio stays on the existing AVQueuePlayer pipeline, including Lock Screen, Control Center and normal system Now Playing behavior. HLS never goes through the progressive download cache. If SoundCloud cannot provide a full stream, YouTube fallback requires a matching artist, title, version and duration; it does not silently choose a different recording. Fallback audio does not replace the SoundCloud upload's identity or artwork.
 
+## Settings
+
+Settings uses concise labels and values across iPhone and Mac, without explanatory paragraphs. Setup steps, sync/error feedback, necessary data-sharing notes, destructive-action confirmations and credits remain concise.
+
 ## Limits and validation
 
 Settings → About shows the installed version and build together (for example, `0.4.1 (8)`) on iPhone and Mac, so SideStore test builds can be distinguished even when their version stays the same.

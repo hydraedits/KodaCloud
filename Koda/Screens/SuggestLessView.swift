@@ -45,7 +45,7 @@ struct SuggestLessView: View {
         .overlay {
             if hidden.isEmpty {
                 ContentUnavailableView("Nothing Here", systemImage: "hand.thumbsdown",
-                                       description: Text("Choose Suggest Less on a song to keep it, or its artist, out of Home, mixes, radio and autoplay."))
+                                       description: Text("Choose Suggest Less from a song’s menu."))
             }
         }
         .navigationTitle("Suggest Less")
@@ -60,8 +60,8 @@ struct MacSuggestLessGroup: View {
         let hidden = library.notInterested
         MacSettingsGroup(title: "Suggest less",
                          footer: hidden.isEmpty
-                             ? "Choose Suggest Less on a song to keep it, or its artist, out of Home, mixes, radio and autoplay."
-                             : "Kept out of Home, mixes, radio and autoplay. Songs you pick yourself still play.") {
+                             ? "Choose Suggest Less from a song’s menu."
+                             : nil) {
             ForEach(hidden.artists, id: \.self) { artist in
                 MacSettingsRow(title: artist.name, detail: "Artist") {
                     Button("Suggest Again") { library.unhide(artist: artist) }

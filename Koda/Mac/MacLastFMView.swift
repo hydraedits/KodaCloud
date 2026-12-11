@@ -112,10 +112,6 @@ private struct MacLastFMConnected: View {
                     .foregroundStyle(.secondary)
             }
 
-            Text("A song counts once you've heard half of it, or four minutes. Videos aren't scrobbled. Offline plays wait on this Mac and send in order later.")
-                .font(.scaled(.caption))
-                .foregroundStyle(.secondary)
-
             Divider()
 
             HStack {
@@ -198,7 +194,7 @@ private struct MacLastFMConnect: View {
                     .background(Color.red.gradient, in: .rect(cornerRadius: 15, style: .continuous))
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Scrobble to Last.fm").font(.scaled(.title2).bold())
-                    Text("Keep a record of what you play in Koda on your Last.fm profile. Koda never sees your password: you approve it on Last.fm's own page.")
+                    Text("Connect your Last.fm account.")
                         .font(.scaled(.callout))
                         .foregroundStyle(.secondary)
                 }
@@ -208,13 +204,13 @@ private struct MacLastFMConnect: View {
                 waiting
             } else {
                 step(1, "Create your API account",
-                     "It's free. Any name and description will do; leave Callback URL empty. Each person uses their own, so no keys ship with Koda.") {
+                     "Leave Callback URL blank.") {
                     Link(destination: LastFMUI.createAccountURL) {
                         Label("Create API Account", systemImage: "arrow.up.right.square")
                     }
                     .buttonStyle(.glass)
                 }
-                step(2, "Enter its keys", "Both are on the page Last.fm shows after you create the account.") {
+                step(2, "Enter its keys", "Use your API account’s key and secret.") {
                     Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
                         GridRow {
                             Text("API key").foregroundStyle(.secondary)
@@ -231,7 +227,7 @@ private struct MacLastFMConnect: View {
                     .autocorrectionDisabled()
                     .frame(maxWidth: 440)
                 }
-                step(3, "Approve Koda", "Last.fm opens in a window. Approve Koda there and close it; Koda finishes connecting by itself.") {
+                step(3, "Approve Koda", "Approve Koda, then close the window.") {
                     HStack(spacing: 10) {
                         Button(action: connect) {
                             Label("Connect to Last.fm", systemImage: "link")
@@ -250,9 +246,6 @@ private struct MacLastFMConnect: View {
                     .font(.scaled(.callout))
                     .foregroundStyle(.orange)
             }
-            Text("Your API keys and session stay in this Mac's Keychain, out of backups. Turn scrobbling off any time; pausing listening history pauses it too.")
-                .font(.scaled(.caption))
-                .foregroundStyle(.secondary)
         }
         .padding(28)
         .frame(maxWidth: 640, alignment: .leading)
@@ -266,9 +259,6 @@ private struct MacLastFMConnect: View {
         VStack(alignment: .leading, spacing: 12) {
             Label("Waiting for you to approve Koda on Last.fm", systemImage: "hourglass")
                 .font(.scaled(.headline))
-            Text("The approval page is good for an hour.")
-                .font(.scaled(.callout))
-                .foregroundStyle(.secondary)
             HStack(spacing: 10) {
                 Button("I've Approved Koda") { Task { try? await lastFM.finishSignIn() } }
                     .buttonStyle(.glassProminent)

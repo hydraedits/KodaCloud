@@ -12,7 +12,7 @@ extension StreamQuality {
     var detail: String {
         switch self {
         case .high: "AAC 128 kbps"
-        case .dataSaver: "HE-AAC 48 kbps, about a third of the data"
+        case .dataSaver: "HE-AAC 48 kbps"
         }
     }
 }
@@ -41,8 +41,6 @@ struct EqualizerSettingsView: View {
                     }
                     .accessibilityAddTraits(player.equalizer == preset ? .isSelected : [])
                 }
-            } footer: {
-                Text("The equalizer shapes every song you play, from the next moment of the one playing. Songs that are boosted are played a little quieter, so loud ones never distort.")
             }
         }
         .sensoryFeedback(.selection, trigger: player.equalizer)
@@ -69,12 +67,10 @@ struct AudioQualitySettingsView: View {
             } header: {
                 Text("Streaming")
             } footer: {
-                Text("Data Saver streams use about a third of the data. In Low Data Mode, Koda always uses Data Saver. Songs kept as you play them are always High Quality, so a Data Saver stream isn't kept.")
+                Text("Low Data Mode always uses Data Saver.")
             }
             Section {
                 picker("Downloads", selection: $downloads.quality)
-            } footer: {
-                Text("Data Saver downloads are about a third of the size and arrive faster. Songs already kept from listening are downloaded as they are.")
             }
         }
         .navigationTitle("Audio Quality")

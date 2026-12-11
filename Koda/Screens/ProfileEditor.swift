@@ -132,9 +132,7 @@ struct ProfileEditorView: View {
                     PhotosPicker(app.profilePhotos.photo(for: profile) == nil ? "Choose Photo…" : "Choose Another Photo…",
                                  selection: $photo, matching: .images)
                 case .account:
-                    Text("Your Google account's picture. It changes when you change it on Google.")
-                        .font(.scaled(.footnote))
-                        .foregroundStyle(.secondary)
+                    EmptyView()
                 }
             }
 
@@ -143,8 +141,6 @@ struct ProfileEditorView: View {
             if app.roster.profiles.count > 1 {
                 Section {
                     Button("Delete Profile…", role: .destructive) { confirmDelete = true }
-                } footer: {
-                    Text("Deletes this profile's liked songs, playlists, history and stats from this \(Platform.isMac ? "Mac" : "iPhone").")
                 }
             }
         }

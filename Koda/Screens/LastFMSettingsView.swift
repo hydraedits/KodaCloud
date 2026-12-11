@@ -99,8 +99,6 @@ struct LastFMSettingsView: View {
                 }
             }
             .font(.scaled(.subheadline))
-        } footer: {
-            Text("A song counts once you've heard half of it, or four minutes, whichever is first. Videos aren't scrobbled. Plays wait on this iPhone while you're offline and send in order later, with the time you played them.")
         }
 
         let live = lastFM.refreshedAt.map { Date().timeIntervalSince($0) < 120 } ?? false
@@ -112,8 +110,6 @@ struct LastFMSettingsView: View {
 
         Section {
             Button("Disconnect…", role: .destructive) { confirmsDisconnect = true }
-        } footer: {
-            Text("Signed in as \(lastFM.user). Koda keeps your API keys and session in this iPhone's Keychain only; they aren't in backups.")
         }
     }
 
@@ -129,9 +125,6 @@ struct LastFMSettingsView: View {
                     .frame(width: 56, height: 56)
                     .background(Color.red.gradient, in: .rect(cornerRadius: 14, style: .continuous))
                 Text("Scrobble to Last.fm").font(.scaled(.title3).bold())
-                Text("Keep a record of what you play in Koda on your Last.fm profile. Koda never sees your password: you sign in on Last.fm's own page.")
-                    .font(.scaled(.subheadline))
-                    .foregroundStyle(.secondary)
             }
             .padding(.vertical, 6)
         }
@@ -144,8 +137,6 @@ struct LastFMSettingsView: View {
                 Button("Open Last.fm Again") { signIn(restart: true) }
                     .disabled(lastFM.isBusy)
                 Button("Start Over", role: .destructive) { lastFM.setEnabled(false) }
-            } footer: {
-                Text("The approval page is good for an hour.")
             }
         } else {
             Section {
@@ -155,7 +146,7 @@ struct LastFMSettingsView: View {
             } header: {
                 Text("1. Your API Account")
             } footer: {
-                Text("It's free. Any name and description will do, and leave Callback URL empty. Each person uses their own, so no keys ship with Koda.")
+                Text("Leave Callback URL blank.")
             }
 
             Section {
@@ -169,8 +160,6 @@ struct LastFMSettingsView: View {
                     .onSubmit { signIn(restart: false) }
             } header: {
                 Text("2. Its Keys")
-            } footer: {
-                Text("Both are on the page Last.fm shows after you create the account.")
             }
             #if os(iOS)
             .textInputAutocapitalization(.never)
@@ -190,7 +179,7 @@ struct LastFMSettingsView: View {
                 }
                 .disabled(!canConnect || lastFM.isBusy)
             } footer: {
-                Text("Last.fm opens for you to approve Koda. Close it when you're done and Koda finishes connecting.")
+                Text("Approve Koda on Last.fm, then return here.")
             }
         }
     }

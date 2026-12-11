@@ -12,7 +12,7 @@ struct MusicSourcesView: View {
             if let profileID, profileID != app.roster.activeID, !usingProfile {
                 Section {
                     Button("Use This Profile") { app.switchProfile(to: profileID); usingProfile = true }
-                } footer: { Text("Switch to this profile to manage its music connections.") }
+                }
             } else {
                 Section {
                     LabeledContent("Profile", value: app.roster.active.displayName)
@@ -24,7 +24,7 @@ struct MusicSourcesView: View {
                         LabeledContent { Text(app.soundCloud.accountName ?? "Not connected") }
                         label: { Label("SoundCloud", systemImage: "cloud.fill").foregroundStyle(.primary) }
                     }
-                } footer: { Text("Connections, libraries and changes waiting to sync stay with this profile.") }
+                }
             }
         }
         .navigationTitle("Music Sources")
@@ -60,8 +60,6 @@ struct YouTubeMusicSettingsView: View {
                 } else {
                     NavigationLink("Connect YouTube Music") { YouTubeSignInView(into: profile.id) }
                 }
-            } footer: {
-                Text("Likes and playlists belong to this channel. Each YouTube channel keeps its own Koda profile, so switching leaves the previous library and pending changes intact.")
             }
             if profile.isSignedIn {
                 Section("Library") {
@@ -90,7 +88,7 @@ struct YouTubeMusicSettingsView: View {
                 Section {
                     Toggle("Add Plays to YouTube History", isOn: Binding(get: { profile.sendsPlaysToYouTube },
                         set: { on in app.roster.update(profile.id) { $0.sendsPlaysToYouTube = on } }))
-                } footer: { Text("Songs played for 15 seconds appear in this channel's YouTube history. Nothing is sent while Koda's listening history is off.") }
+                }
             }
         }
         .navigationTitle("YouTube Music")
@@ -197,7 +195,7 @@ struct YouTubeAccountChoiceList: View {
             Section {
                 if connecting { ProgressView("Connecting…") }
                 if let message { Text(message).foregroundStyle(.secondary) }
-            } footer: { Text("Each channel keeps a separate library and sync queue. Cancel to keep the current connection.") }
+            }
         }
     }
 }
@@ -210,7 +208,7 @@ struct YouTubeAccountPlaylistsView: View {
                 if app.isSyncingAccount { ProgressView("Loading playlists…") }
                 else {
                     ContentUnavailableView("No YouTube Playlists", systemImage: "music.note.list",
-                        description: Text(app.accountSyncMessages[app.roster.activeID] ?? "No playlists were returned for this channel. Choose another channel in Music Sources, or pull down to refresh."))
+                        description: Text(app.accountSyncMessages[app.roster.activeID] ?? "Pull down to refresh."))
                 }
             } else {
                 ForEach(app.youtubePlaylists) { playlist in
@@ -230,7 +228,7 @@ struct MacMusicSourcesPane: View {
     @State private var youtube = false
     @State private var soundcloud = false
     var body: some View {
-        MacSettingsGroup(title: "Music Sources", footer: "Connections belong to the active profile: \(app.roster.active.displayName).") {
+        MacSettingsGroup(title: "Music Sources") {
             MacSettingsRow(title: "YouTube Music", detail: app.roster.active.handle ?? (app.roster.active.isSignedIn ? "Connected" : "Not connected")) {
                 Button("Manage…") { youtube = true }
             }
