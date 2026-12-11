@@ -78,16 +78,26 @@ struct ShelfGridView: View {
 struct SavedSongsView: View {
     let title: String
     let source: Route.SongSource
+    private let initialFilter: SongSourceFilter
+    @Environment(AppModel.self) private var app
     @Environment(Player.self) private var player
     @Environment(Library.self) private var library
     @Environment(Downloads.self) private var downloads
     @AppStorage("koda.likedSort") private var sort: SongSort = .recent
     @State private var query = ""
+    @State private var sourceFilter: SongSourceFilter
     /// Select (iPhone): the ids chosen while the list is in edit mode.
     @State private var selection = Set<String>()
     #if os(iOS)
     @State private var editMode: EditMode = .inactive
     #endif
+
+    init(title: String, source: Route.SongSource, filter: SongSourceFilter = .all) {
+        self.title = title
+        self.source = source
+        initialFilter = filter
+        _sourceFilter = State(initialValue: filter)
+    }
 
     private var songs: [Song] {
         switch source {
@@ -97,7 +107,7 @@ struct SavedSongsView: View {
         case .offline: return downloads.store.completeSongs
         case .liked: break
         }
-        let liked = library.liked
+        let liked = sourceFilter.apply(to: library.liked)
         switch sort {
         case .recent: return liked
         case .title: return liked.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
@@ -112,7 +122,34 @@ struct SavedSongsView: View {
     }
 
     var body: some View {
+        Group {
+            if source == .liked {
+                collection.refreshable {
+                    if app.roster.active.isSignedIn { await app.refreshAccount() }
+                    if app.soundCloud.connected || !app.soundCloud.publicURL.isEmpty { await app.soundCloud.sync() }
+                }
+            } else {
+                collection
+            }
+        }
+        .onChange(of: sourceFilter) { _, _ in selection = [] }
+        .onChange(of: app.roster.activeID) { _, _ in sourceFilter = initialFilter; selection = [] }
+        .task { if source == .liked { app.soundCloud.syncIfDue() } }
+    }
+
+    @ViewBuilder
+    private var collection: some View {
         if Platform.isMac { macBody } else { phoneBody }
+    }
+
+    private var sourcePicker: some View {
+        Picker("Source", selection: $sourceFilter) {
+            ForEach(SongSourceFilter.allCases) { filter in
+                Text(filter.title).tag(filter)
+            }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
     }
 
     private var symbol: (String, Color) {
@@ -131,7 +168,7 @@ struct SavedSongsView: View {
             MacCollectionHeader(
                 kind: "Library",
                 title: title,
-                detail: songs.isEmpty ? nil : songListDetail(songs),
+                detail: source == .liked || !songs.isEmpty ? songListDetail(songs) : nil,
                 canPlay: !songs.isEmpty,
                 play: { player.play(songs) },
                 shuffle: { player.play(songs, startAt: Int.random(in: 0..<max(songs.count, 1)), shuffled: true) }
@@ -152,6 +189,10 @@ struct SavedSongsView: View {
                         .buttonStyle(.glass)
                         .controlSize(.large)
                 }
+            }
+            if source == .liked {
+                sourcePicker.frame(maxWidth: 420).padding(.horizontal, MacMetrics.gutter)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             if songs.isEmpty {
                 emptyState.frame(maxWidth: .infinity, minHeight: 300)
@@ -176,7 +217,8 @@ struct SavedSongsView: View {
     private var emptyState: some View {
         switch source {
         case .liked:
-            ContentUnavailableView("No Liked Songs", systemImage: "heart", description: Text("Songs you like appear here."))
+            ContentUnavailableView(sourceFilter == .all ? "No Liked Songs" : "No \(sourceFilter.title) Likes",
+                                   systemImage: "heart", description: Text(sourceFilter == .all ? "Songs you like appear here." : "Try another source."))
         case .recent:
             ContentUnavailableView("Nothing Played Yet", systemImage: "clock", description: Text("Songs you play appear here."))
         case .downloaded:
@@ -214,10 +256,30 @@ struct SavedSongsView: View {
         // Finding plays the matches, as Music does from a filtered list.
         let shown = LibrarySearch.songs(songs, matching: query)
         return List(selection: $selection) {
+            if source == .liked, !selecting {
+                VStack(alignment: .leading, spacing: 10) {
+                    sourcePicker
+                    Text(songListDetail(shown)).font(.footnote).foregroundStyle(.secondary)
+                }
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+            }
             if !shown.isEmpty, !selecting {
                 PlayShuffleButtons(play: { player.play(shown) }, shuffle: {
                     player.play(shown, startAt: Int.random(in: 0..<shown.count), shuffled: true)
                 })
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+            }
+            if source == .liked, shown.isEmpty {
+                Group {
+                    if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        ContentUnavailableView.search(text: query)
+                    } else {
+                        emptyState
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 240)
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)
             }
@@ -248,22 +310,9 @@ struct SavedSongsView: View {
         .searchable(text: $query, placement: .navigationBarDrawer, prompt: "Find in \(title)")
         #endif
         .overlay {
-            if !songs.isEmpty, shown.isEmpty {
-                ContentUnavailableView.search(text: query)
-            }
-            if songs.isEmpty {
-                switch source {
-                case .liked:
-                    ContentUnavailableView("No Liked Songs", systemImage: "heart", description: Text("Songs you like appear here."))
-                case .recent:
-                    ContentUnavailableView("Nothing Played Yet", systemImage: "clock", description: Text("Songs you play appear here."))
-                case .downloaded:
-                    ContentUnavailableView("No Downloads", systemImage: "arrow.down.circle",
-                                           description: Text("Download songs, albums and playlists to play them without a connection."))
-                case .offline:
-                    ContentUnavailableView("Nothing Ready Offline", systemImage: "airplane",
-                                           description: Text(SavedSongsView.offlineNote))
-                }
+            if source != .liked {
+                if songs.isEmpty { emptyState }
+                else if shown.isEmpty { ContentUnavailableView.search(text: query) }
             }
         }
         #if os(iOS)
@@ -312,6 +361,16 @@ struct SavedSongsView: View {
         #else
         .navigationTitle(title)
         #endif
+    }
+}
+
+private extension SongSourceFilter {
+    var title: String {
+        switch self {
+        case .all: "All"
+        case .youtubeMusic: "YouTube Music"
+        case .soundCloud: "SoundCloud"
+        }
     }
 }
 
