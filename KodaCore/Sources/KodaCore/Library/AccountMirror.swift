@@ -41,6 +41,8 @@ public struct AccountMirror: Codable, Sendable, Equatable {
     public var albums: Set<String> = []
     public var playlists: Set<String> = []
     public var artists: Set<String> = []
+    /// The last complete library read applied to this profile, never a sync attempt.
+    public var lastSyncedAt: Date?
     /// Oldest first, one per item: a newer change to the same item replaces the older.
     public private(set) var pending: [LibraryChange] = []
     /// Changes the account took that no read has shown yet. YouTube's library pages lag a write
@@ -87,6 +89,7 @@ public struct AccountMirror: Codable, Sendable, Equatable {
         albums = try c.decodeIfPresent(Set<String>.self, forKey: .albums) ?? []
         playlists = try c.decodeIfPresent(Set<String>.self, forKey: .playlists) ?? []
         artists = try c.decodeIfPresent(Set<String>.self, forKey: .artists) ?? []
+        lastSyncedAt = try c.decodeIfPresent(Date.self, forKey: .lastSyncedAt)
         pending = try c.decodeIfPresent([LibraryChange].self, forKey: .pending) ?? []
         settling = try c.decodeIfPresent([Settling].self, forKey: .settling) ?? []
     }

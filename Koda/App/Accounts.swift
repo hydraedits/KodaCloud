@@ -153,6 +153,7 @@ extension AppModel {
         mirrors[id] = nil
         pendingAccountChanges[id] = nil
         accountSyncMessages[id] = nil
+        accountLastSyncedAt[id] = nil
         lastAccountSync[id] = nil
         enqueueAccountWork { [self] in await music.accounts.forget(id) }
     }
@@ -180,12 +181,12 @@ extension AppModel {
         syncTask?.cancel()
         syncRound += 1
         let round = syncRound
+        isSyncingAccount = true
         syncTask = Task { [self] in
-            await sendPending(for: id)
-            guard !Task.isCancelled, roster.activeID == id else { return }
-            let captured = mirror(id)
-            isSyncingAccount = true
             defer { if syncRound == round { isSyncingAccount = false } }
+            await sendPending(for: id)
+            guard !Task.isCancelled, roster.activeID == id, syncRound == round else { return }
+            let captured = mirror(id)
             do {
                 async let liked = music.likedSongs()
                 async let albums = music.libraryAlbums()
@@ -200,9 +201,12 @@ extension AppModel {
                 updateMirror(id) {
                     account.confirmYouTubeLikes(in: &$0, captured: captured)
                     library.reconcile(with: account, mirror: &$0)
+                    $0.lastSyncedAt = Date()
                 }
                 if mirror(id).pending.count > 0, accountSyncMessages[id] == nil {
                     accountSyncMessages[id] = "Waiting for YouTube Music to confirm your changes. They remain saved here."
+                } else if !mirror(id).settling.isEmpty, accountSyncMessages[id] == nil {
+                    accountSyncMessages[id] = "Library refreshed. Waiting for YouTube Music to show your recent changes."
                 }
                 // Home was made before the account's likes arrived, so Your Mix had nothing to seed from.
                 if firstSync, home.profile == id { Task { await loadHome(home) } }
@@ -537,6 +541,7 @@ extension AppModel {
         let loaded = (try? Data(contentsOf: mirrorFile(id))).flatMap { try? JSONDecoder().decode(AccountMirror.self, from: $0) } ?? AccountMirror()
         mirrors[id] = loaded
         pendingAccountChanges[id] = loaded.pending.count
+        accountLastSyncedAt[id] = loaded.lastSyncedAt
         return loaded
     }
 
@@ -545,6 +550,7 @@ extension AppModel {
         let before = value
         change(&value)
         pendingAccountChanges[id] = value.pending.count
+        accountLastSyncedAt[id] = value.lastSyncedAt
         if value.pending.isEmpty { accountSyncMessages[id] = nil }
         guard value != before else { return }
         mirrors[id] = value

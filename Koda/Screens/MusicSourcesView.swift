@@ -66,17 +66,26 @@ struct YouTubeMusicSettingsView: View {
             if profile.isSignedIn {
                 Section("Library") {
                     Button { app.syncAccount(force: true) } label: {
-                        HStack { Text("Sync Library Now"); Spacer(); if app.isSyncingAccount { ProgressView() } }
+                        HStack { Text(app.isSyncingAccount ? "Syncing…" : "Sync Library Now"); Spacer(); if app.isSyncingAccount { ProgressView() } }
                     }.disabled(app.isSyncingAccount || profile.isExpired)
                     LabeledContent("YouTube Likes", value: "\(library.liked.filter { !$0.isSoundCloud }.count)")
                     NavigationLink { YouTubeAccountPlaylistsView() } label: {
                         LabeledContent("YouTube Playlists", value: "\(app.youtubePlaylists.count)")
                     }
+                    LabeledContent("Last synced", value: app.accountLastSyncedAt[profile.id]?.formatted(date: .abbreviated, time: .standard) ?? "Not yet")
                     if let count = app.pendingAccountChanges[profile.id], count > 0 {
                         Text("\(count) account change\(count == 1 ? "" : "s") waiting to sync").font(.footnote).foregroundStyle(.secondary)
                     }
-                    if let message = app.accountSyncMessages[profile.id] {
+                    if app.isSyncingAccount {
+                        Text("Refreshing your YouTube Music library…").font(.footnote).foregroundStyle(.secondary)
+                    } else if let message = app.accountSyncMessages[profile.id] {
                         Text(message).font(.footnote).foregroundStyle(.secondary)
+                    } else if profile.isExpired {
+                        Text("Sign in again to sync your library.").font(.footnote).foregroundStyle(.secondary)
+                    } else if app.accountLastSyncedAt[profile.id] != nil {
+                        Label("Synced successfully", systemImage: "checkmark.circle.fill").font(.footnote).foregroundStyle(.secondary)
+                    } else {
+                        Text("No successful sync yet.").font(.footnote).foregroundStyle(.secondary)
                     }
                 }
                 Section {
