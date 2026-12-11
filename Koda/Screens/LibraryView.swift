@@ -25,7 +25,8 @@ enum LibrarySort: String, CaseIterable, Identifiable {
 }
 
 /// Music's Library: the title beside its buttons, editable categories, then recently added
-/// collections. Edit turns the categories into a checklist in place, as Music does.
+/// collections. It is one list, so Edit animates as Music's does: checks slide in, chevrons
+/// give way to handles, hidden categories fade in where they belong and the rest fades out.
 struct LibraryView: View {
     @Environment(AppModel.self) private var app
     @Environment(Library.self) private var library
@@ -34,18 +35,36 @@ struct LibraryView: View {
     @State private var draftOrder: [LibrarySection] = []
     @State private var draftShown = Set<LibrarySection>()
     @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .title3) private var rowHeight: CGFloat = 50
 
-    private var sections: [LibrarySection] { library.librarySections.filter { $0 != .pinned } }
+    /// The rows on screen: every category while editing, otherwise the shown ones. Pinned is a
+    /// grid below them, so it is only a row while editing.
+    private var rows: [LibrarySection] {
+        editing ? draftOrder : library.librarySections.filter { $0 != .pinned }
+    }
 
     var body: some View {
-        Group {
-            if editing { sectionEditor } else { overview }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 28) {
+                categories
+                if !editing {
+                    if library.librarySections.contains(.pinned), !library.pins.isEmpty {
+                        PinnedGrid().transition(.opacity)
+                    }
+                    recentlyAdded.transition(.opacity)
+                }
+            }
+            .padding(.bottom, 12)
         }
         .navigationTitle("Library")
         #if os(iOS)
         .toolbarTitleDisplayMode(.inlineLarge)
         #endif
         .task { app.soundCloud.syncIfDue() }
+        .refreshable {
+            if app.roster.active.isSignedIn { await app.refreshAccount() }
+            if app.soundCloud.connected || !app.soundCloud.publicURL.isEmpty { await app.soundCloud.sync() }
+        }
         #if os(iOS)
         .toolbar {
             if editing {
@@ -66,116 +85,119 @@ struct LibraryView: View {
         .onChange(of: app.roster.activeID) { _, _ in editing = false }
     }
 
-    /// Every category with a check to show it and a handle to move it. Nothing changes until Done.
-    /// The checks are drawn here rather than by list selection, which would also shade the row.
-    private var sectionEditor: some View {
-        List {
-            ForEach(draftOrder) { section in
-                let shown = draftShown.contains(section)
-                Button {
-                    if shown { draftShown.remove(section) } else { draftShown.insert(section) }
-                } label: {
-                    HStack(spacing: 14) {
-                        Image(systemName: shown ? "checkmark.circle.fill" : "circle")
-                            .symbolRenderingMode(.palette)
-                            .foregroundStyle(shown ? AnyShapeStyle(.background) : AnyShapeStyle(.secondary), .primary)
-                            .font(.scaled(.title3))
-                            .contentTransition(.symbolEffect(.replace))
-                        Image(systemName: section.symbol).font(.scaled(.title3)).frame(width: 26)
-                        Text(section.title).font(.scaled(.body))
-                    }
-                    .foregroundStyle(.primary)
-                    .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(shown ? .isSelected : [])
+    /// The categories are a list of their own, sized to its rows, so Edit gets the system's
+    /// animation and drag handles while the grids below stay ordinary links.
+    private var categories: some View {
+        var move: ((IndexSet, Int) -> Void)?
+        if editing { move = { from, to in draftOrder.move(fromOffsets: from, toOffset: to) } }
+        return List {
+            ForEach(rows) { section in
+                categoryRow(section)
+                    .frame(height: rowHeight)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
+                    .listRowBackground(Color.clear)
             }
-            .onMove { draftOrder.move(fromOffsets: $0, toOffset: $1) }
+            .onMove(perform: move)
         }
         .listStyle(.plain)
+        .scrollDisabled(true)
+        .scrollContentBackground(.hidden)
+        .contentMargins(.vertical, 0, for: .scrollContent)
+        .environment(\.defaultMinListRowHeight, rowHeight)
         #if os(iOS)
-        .environment(\.editMode, .constant(.active))
+        .environment(\.editMode, Binding<EditMode>.constant(editing ? .active : .inactive))
         #endif
+        .frame(height: rowHeight * CGFloat(rows.count))
     }
 
     private func startEditing() {
         draftOrder = library.librarySectionOrder
         draftShown = Set(library.librarySections)
-        withAnimation(.smooth) { editing = true }
+        withAnimation(.snappy) { editing = true }
     }
 
+    /// Nothing changes until Done.
     private func finishEditing() {
-        library.setLibrarySections(draftShown, order: draftOrder)
-        withAnimation(.smooth) { editing = false }
+        withAnimation(.snappy) {
+            library.setLibrarySections(draftShown, order: draftOrder)
+            editing = false
+        }
     }
 
-    private var overview: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 28) {
-                VStack(spacing: 0) {
-                    ForEach(sections) { section in
-                        category(section)
-                        if section != sections.last { Divider().padding(.leading, 42) }
-                    }
-                }
-                .buttonStyle(.plain)
-                .padding(.horizontal, 20)
-
-                if library.librarySections.contains(.pinned), !library.pins.isEmpty { PinnedGrid() }
-
-                VStack(alignment: .leading, spacing: 16) {
-                    SectionHeader(title: "Recently Added")
-                    if library.recentAdditions.isEmpty {
-                        ContentUnavailableView("No Recently Added Music", systemImage: "square.stack",
-                            description: Text("Albums and playlists you add appear here."))
-                            .frame(maxWidth: .infinity)
-                    } else {
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16, alignment: .top),
-                                                 count: typeSize.isAccessibilitySize ? 1 : 2), spacing: 22) {
-                            ForEach(library.recentAdditions) { addition in
-                                LibraryAdditionTile(addition: addition)
-                            }
-                        }
-                    }
-                }
-                .padding(.horizontal, 20)
+    /// The same row in both modes, so the list moves it rather than swapping it: a tap opens the
+    /// category, or while editing shows or hides it. The check is drawn here, since list
+    /// selection would also shade the row.
+    private func categoryRow(_ section: LibrarySection) -> some View {
+        let shown = draftShown.contains(section)
+        return Button {
+            if editing {
+                if shown { draftShown.remove(section) } else { draftShown.insert(section) }
+            } else if let route = route(section) {
+                app.open(route)
             }
-            .padding(.vertical, 12)
+        } label: {
+            HStack(spacing: 16) {
+                if editing {
+                    Image(systemName: shown ? "checkmark.circle.fill" : "circle")
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(shown ? AnyShapeStyle(.background) : AnyShapeStyle(.secondary), .primary)
+                        .font(.scaled(.title2))
+                        .contentTransition(.symbolEffect(.replace))
+                        .transition(.move(edge: .leading).combined(with: .opacity))
+                }
+                Image(systemName: section.symbol).font(.scaled(.title2)).frame(width: 26)
+                Text(section.title).font(.scaled(.title3))
+                Spacer(minLength: 8)
+                if !editing {
+                    Image(systemName: "chevron.right")
+                        .font(.scaled(.footnote).weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                        .transition(.opacity)
+                }
+            }
+            .foregroundStyle(.primary)
+            .contentShape(.rect)
         }
-        .refreshable {
-            if app.roster.active.isSignedIn { await app.refreshAccount() }
-            if app.soundCloud.connected || !app.soundCloud.publicURL.isEmpty { await app.soundCloud.sync() }
+        .tint(.primary)
+        .accessibilityAddTraits(editing && shown ? .isSelected : [])
+        .contextMenu {
+            if !editing, section == .liked { PinMenuItem(pin: .liked) }
         }
     }
 
-    @ViewBuilder
-    private func category(_ section: LibrarySection) -> some View {
+    private func route(_ section: LibrarySection) -> Route? {
         switch section {
-        case .liked:
-            NavigationLink(value: Route.songs(title: "Liked Songs", source: .liked)) { categoryLabel(section) }
-                .contextMenu { PinMenuItem(pin: .liked) }
-        case .artists: NavigationLink(value: Route.libraryCollection(.artists)) { categoryLabel(section) }
-        case .albums: NavigationLink(value: Route.libraryCollection(.albums)) { categoryLabel(section) }
-        case .genres: NavigationLink(value: Route.libraryGenres) { categoryLabel(section) }
-        case .playlists: NavigationLink(value: Route.libraryCollection(.playlists)) { categoryLabel(section) }
-        case .downloads: NavigationLink(value: Route.songs(title: section.title, source: .downloaded)) { categoryLabel(section) }
-        case .offline: NavigationLink(value: Route.songs(title: section.title, source: .offline)) { categoryLabel(section) }
-        case .recent: NavigationLink(value: Route.songs(title: section.title, source: .recent)) { categoryLabel(section) }
-        case .history: NavigationLink(value: Route.history) { categoryLabel(section) }
-        case .stats: NavigationLink(value: Route.stats) { categoryLabel(section) }
-        case .pinned: EmptyView()
+        case .liked: .songs(title: "Liked Songs", source: .liked)
+        case .artists: .libraryCollection(.artists)
+        case .albums: .libraryCollection(.albums)
+        case .genres: .libraryGenres
+        case .playlists: .libraryCollection(.playlists)
+        case .downloads: .songs(title: section.title, source: .downloaded)
+        case .offline: .songs(title: section.title, source: .offline)
+        case .recent: .songs(title: section.title, source: .recent)
+        case .history: .history
+        case .stats: .stats
+        case .pinned: nil
         }
     }
 
-    private func categoryLabel(_ section: LibrarySection) -> some View {
-        HStack(spacing: 16) {
-            Image(systemName: section.symbol).font(.scaled(.title2)).foregroundStyle(.primary).frame(width: 26)
-            Text(section.title).font(.scaled(.title3)).foregroundStyle(.primary)
-            Spacer(minLength: 8)
-            Image(systemName: "chevron.right").font(.scaled(.footnote).weight(.semibold)).foregroundStyle(.tertiary)
+    private var recentlyAdded: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            SectionHeader(title: "Recently Added")
+            if library.recentAdditions.isEmpty {
+                ContentUnavailableView("No Recently Added Music", systemImage: "square.stack",
+                    description: Text("Albums and playlists you add appear here."))
+                    .frame(maxWidth: .infinity)
+            } else {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16, alignment: .top),
+                                         count: typeSize.isAccessibilitySize ? 1 : 2), spacing: 22) {
+                    ForEach(library.recentAdditions) { addition in
+                        LibraryAdditionTile(addition: addition)
+                    }
+                }
+            }
         }
-        .padding(.vertical, 11)
-        .contentShape(.rect)
+        .padding(.horizontal, 20)
     }
 }
 
