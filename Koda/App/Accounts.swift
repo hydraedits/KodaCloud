@@ -222,7 +222,7 @@ extension AppModel {
                 guard syncRound == round, roster.activeID == id else { return }
                 lastAccountSync[id] = nil
                 if !Task.isCancelled, roster.activeID == id, accountSyncMessages[id] == nil {
-                    accountSyncMessages[id] = accountSyncProblem(error)
+                    accountSyncMessages[id] = accountSyncProblem(error, readingLibrary: true)
                 }
             }
         }
@@ -308,8 +308,9 @@ extension AppModel {
         }
     }
 
-    private func accountSyncProblem(_ error: Error) -> String {
+    private func accountSyncProblem(_ error: Error, readingLibrary: Bool = false) -> String {
         if case MusicError.badResponse(let status) = error {
+            if status == 200, readingLibrary { return "YouTube Music returned an unreadable library. Your saved library and changes remain intact. Try syncing again." }
             if status == 200 { return "YouTube Music did not confirm the change. It remains saved and will retry on the next sync." }
             return "YouTube Music could not complete the request (HTTP \(status)). Your changes remain saved here."
         }

@@ -86,8 +86,21 @@ enum AccountPages {
             + root.objects("appendContinuationItemsAction")
     }
 
-    static func isLibraryPage(_ root: JSON) -> Bool {
-        !libraryContainers(root).isEmpty || root.first("musicEmptyStateRenderer").exists
+    static func isLibraryPage(_ root: JSON, browseId: String? = nil) -> Bool {
+        if !libraryContainers(root).isEmpty || root.first("musicEmptyStateRenderer").exists { return true }
+        // Empty Albums uses a message, also used for errors. Only accept the observed
+        // empty state in the library content, with the English text our requests ask for.
+        guard browseId == "FEmusic_liked_albums" else { return false }
+        return root["contents"].objects("sectionListRenderer").contains { section in
+            let sections = section["contents"].array
+            guard sections.count == 1 else { return false }
+            let items = sections[0]["itemSectionRenderer"]["contents"].array
+            guard items.count == 1 else { return false }
+            let message = items[0]["messageRenderer"]
+            return message["icon"]["iconType"].string == "ALBUM"
+                && message["style"]["value"].string == "RENDER_STYLE_VERTICAL_CENTERED"
+                && message["text"].text == "No albums yet"
+        }
     }
 
     static func libraryItems(_ root: JSON) -> [MusicItem] {

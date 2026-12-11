@@ -95,7 +95,7 @@ extension YouTubeMusic {
     /// A library page and its continuations.
     private func library(_ browseId: String, limit: Int = 5000) async throws -> [MusicItem] {
         var root = try await api.music("browse", ["browseId": browseId], signing: .required)
-        guard AccountPages.isLibraryPage(root) else { throw MusicError.badResponse(200) }
+        guard AccountPages.isLibraryPage(root, browseId: browseId) else { throw MusicError.badResponse(200) }
         var items = AccountPages.libraryItems(root)
         var seen = Set<String>()
         // 100 rows a page: 80 pages is past any library, so a chain that long isn't ending.
