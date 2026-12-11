@@ -26,6 +26,12 @@ Search offers All, YouTube Music, SoundCloud and Your Library scopes. SoundCloud
 
 SoundCloud audio stays on the existing AVQueuePlayer pipeline, including Lock Screen, Control Center and normal system Now Playing behavior. HLS never goes through the progressive download cache. If SoundCloud cannot provide a full stream, YouTube fallback requires a matching artist, title, version and duration; it does not silently choose a different recording. Fallback audio does not replace the SoundCloud upload's identity or artwork.
 
+## Library
+
+Library uses an Apple Music-style category list above Recently Added. Open Library Options → Edit Sections to choose Liked Songs, Artists, Albums, Genres, Playlists, Downloads, Ready Offline, Recently Played, History, Listening Stats and Pinned. Choices are saved per profile and included in backups; hiding a section does not remove its content. Playlists contains local, saved and connected YouTube playlists, plus New Playlist. New Playlist also stays in Library Options even when the Playlists row is hidden.
+
+Recently Added combines saved albums and playlists with local playlists, newest addition/creation first. Older undated saves stay at the end. Changing a playlist's contents or name does not change its addition date. Genres groups saved songs using verified artist genres already in the app's catalogue cache; music without that metadata remains in Likes and Playlists. No genre is guessed from a title or uploader name.
+
 ## Settings
 
 Settings uses concise labels and values across iPhone and Mac, without explanatory paragraphs. Setup steps, sync/error feedback, necessary data-sharing notes, destructive-action confirmations and credits remain concise.

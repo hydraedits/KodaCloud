@@ -81,6 +81,14 @@ public final class Library {
         load()
     }
 
+    /// Visible Library categories. Hiding a category never removes its content.
+    public private(set) var librarySections = LibrarySection.defaults
+
+    public func setLibrarySections(_ sections: Set<LibrarySection>) {
+        librarySections = LibrarySection.allCases.filter(sections.contains)
+        save()
+    }
+
     // MARK: Songs
 
     public func isLiked(_ song: Song) -> Bool { liked.contains { $0.id == song.id } }
@@ -564,6 +572,7 @@ public final class Library {
         var androidPlaysImportedThrough: Date?
         var pins: [Pin] = []
         var savedDates: [String: Date] = [:]
+        var librarySections = LibrarySection.defaults
 
         init() {}
 
@@ -588,6 +597,11 @@ public final class Library {
             // A pin of a kind a later version adds is dropped, not the whole file.
             pins = (try? c.decodeIfPresent([Lossy<Pin>].self, forKey: .pins))?.compactMap(\.value) ?? []
             savedDates = try c.decodeIfPresent([String: Date].self, forKey: .savedDates) ?? [:]
+            if let sections = try c.decodeIfPresent([String].self, forKey: .librarySections) {
+                let known = Set(sections.compactMap(LibrarySection.init(rawValue:)))
+                librarySections = LibrarySection.allCases.filter(known.contains)
+            }
+
         }
     }
 
@@ -620,6 +634,7 @@ public final class Library {
         androidPlaysImportedThrough = snapshot.androidPlaysImportedThrough
         pins = snapshot.pins
         savedDates = snapshot.savedDates
+        librarySections = snapshot.librarySections
     }
 
     /// Write the library a moment later, off the main thread, and only its newest state: with
@@ -696,6 +711,7 @@ public final class Library {
         snapshot.androidPlaysImportedThrough = androidPlaysImportedThrough
         snapshot.pins = pins
         snapshot.savedDates = savedDates
+        snapshot.librarySections = librarySections
         return snapshot
     }
 

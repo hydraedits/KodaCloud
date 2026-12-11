@@ -1,0 +1,155 @@
+import KodaCore
+import SwiftUI
+
+/// Each category stays available even with no saved collections.
+struct LibraryCollectionsView: View {
+    enum Kind { case albums, artists, playlists }
+    let kind: Kind
+    @Environment(AppModel.self) private var app
+    @Environment(Library.self) private var library
+    @AppStorage("koda.library.sort") private var sort: LibrarySort = .recent
+    @State private var query = ""
+    @State private var namingPlaylist = false
+    @State private var playlistName = ""
+
+    private var title: String {
+        switch kind { case .albums: "Albums"; case .artists: "Artists"; case .playlists: "Playlists" }
+    }
+
+    var body: some View {
+        let matches = query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : library.search(query)
+        List {
+            switch kind {
+            case .albums:
+                let albums = ordered(matches?.albums ?? library.albums, title: { $0.title }, artist: { $0.artistLine })
+                if albums.isEmpty { empty(symbol: "square.stack") }
+                ForEach(albums) { album in
+                    NavigationLink(value: Route.album(album)) { collectionRow(title: album.title, subtitle: album.artistLine, artwork: album.artwork) }
+                        .contextMenu { CollectionMenuItems(item: .album(album)) }
+                }
+            case .artists:
+                let artists = ordered(matches?.artists ?? library.artists, title: { $0.name }, artist: { $0.name })
+                if artists.isEmpty { empty(symbol: "music.mic") }
+                ForEach(artists) { artist in
+                    NavigationLink(value: Route.artist(artist)) { collectionRow(title: artist.name, subtitle: nil, artwork: artist.artwork, round: true) }
+                        .contextMenu { CollectionMenuItems(item: .artist(artist)) }
+                }
+            case .playlists:
+                Button("New Playlist", systemImage: "plus") { playlistName = ""; namingPlaylist = true }
+                if app.roster.active.isSignedIn {
+                    NavigationLink { YouTubeAccountPlaylistsView() } label: { Label("YouTube Playlists", systemImage: "play.rectangle") }
+                }
+                let local = ordered(matches?.userPlaylists ?? library.userPlaylists, title: { $0.name }, artist: { $0.name })
+                let saved = ordered(matches?.playlists ?? library.playlists, title: { $0.title }, artist: { $0.subtitle ?? "" })
+                if local.isEmpty && saved.isEmpty { empty(symbol: "music.note.list") }
+                if !local.isEmpty {
+                    Section("Your Playlists") {
+                        ForEach(local) { playlist in
+                            NavigationLink(value: Route.userPlaylist(playlist.id)) {
+                                HStack(spacing: 12) {
+                                    PlaylistCover(playlist: playlist, size: 52, cornerRadius: 6)
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(playlist.name)
+                                        Text(playlist.songs.count == 1 ? "1 song" : "\(playlist.songs.count) songs").font(.subheadline).foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                            .contextMenu { PinMenuItem(pin: .userPlaylist(playlist.id)) }
+                        }
+                    }
+                }
+                if !saved.isEmpty {
+                    Section("Saved Playlists") {
+                        ForEach(saved) { playlist in
+                            NavigationLink(value: Route.playlist(playlist)) { collectionRow(title: playlist.title, subtitle: playlist.subtitle, artwork: playlist.artwork) }
+                                .contextMenu { CollectionMenuItems(item: .playlist(playlist)) }
+                        }
+                    }
+                }
+            }
+        }
+        .listStyle(.plain)
+        .navigationTitle(title)
+        .alert("New Playlist", isPresented: $namingPlaylist) {
+            TextField("Name", text: $playlistName)
+            Button("Cancel", role: .cancel) {}
+            Button("Create") { app.open(.userPlaylist(library.createPlaylist(named: playlistName).id)) }
+        }
+
+        .searchable(text: $query, prompt: "Find in \(title)")
+        .toolbar {
+            Menu("Sort", systemImage: "arrow.up.arrow.down") {
+                Picker("Sort By", selection: $sort) {
+                    ForEach(LibrarySort.allCases) { Text($0.title).tag($0) }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func empty(symbol: String) -> some View {
+        if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            ContentUnavailableView("No \(title)", systemImage: symbol)
+        } else { ContentUnavailableView.search(text: query) }
+    }
+
+    private func collectionRow(title: String, subtitle: String?, artwork: Artwork?, round: Bool = false) -> some View {
+        HStack(spacing: 12) {
+            ArtworkView(artwork: artwork, size: 52, cornerRadius: round ? 26 : 6)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).lineLimit(2)
+                if let subtitle { Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1) }
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func ordered<T>(_ items: [T], title: (T) -> String, artist: (T) -> String) -> [T] {
+        guard sort != .recent else { return items }
+        return items.sorted {
+            let first = sort == .artist ? artist($0) : title($0)
+            let second = sort == .artist ? artist($1) : title($1)
+            let order = first.localizedStandardCompare(second)
+            return order == .orderedSame ? title($0).localizedStandardCompare(title($1)) == .orderedAscending : order == .orderedAscending
+        }
+    }
+}
+
+/// Genres already verified by the app's artist catalogue cache. No guesses or library-wide
+/// network scan: a missing genre leaves its songs available in Liked Songs and Playlists.
+struct LibraryGenresView: View {
+    @Environment(AppModel.self) private var app
+    @Environment(Library.self) private var library
+    @Environment(Downloads.self) private var downloads
+    @State private var artistGenres: [String: String] = [:]
+    @State private var loading = true
+
+    private var songs: [Song] { library.liked + library.userPlaylists.flatMap(\.songs) + downloads.songs }
+    private var artistIDs: [String] { Array(Set(songs.flatMap(\.artists).compactMap(\.id))).sorted() }
+
+    var body: some View {
+        let groups = LibraryGenre.groups(songs: songs, artistGenres: artistGenres)
+        List {
+            if groups.isEmpty {
+                if loading { ProgressView() }
+                else { ContentUnavailableView("No Genres Available", systemImage: "guitars", description: Text("Your saved music has no known genre information.")) }
+            }
+            ForEach(groups) { genre in
+                NavigationLink(value: Route.songList(title: genre.name, subtitle: "Your Library", songs: genre.songs)) {
+                    LabeledContent(genre.name, value: "\(genre.songs.count)")
+                }
+            }
+        }
+        .navigationTitle("Genres")
+        .task(id: artistIDs) {
+            loading = true
+            var found: [String: String] = [:]
+            for id in artistIDs {
+                guard !Task.isCancelled else { return }
+                if let genre = await app.motionArtwork.knownArtist(id)?.genre { found[id] = genre }
+            }
+            guard !Task.isCancelled else { return }
+            artistGenres = found
+            loading = false
+        }
+    }
+}
