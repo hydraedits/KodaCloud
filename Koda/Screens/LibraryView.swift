@@ -102,10 +102,10 @@ struct LibraryView: View {
         case .liked:
             NavigationLink(value: Route.songs(title: "Liked Songs", source: .liked)) { categoryLabel(section) }
                 .contextMenu { PinMenuItem(pin: .liked) }
-        case .artists: NavigationLink { LibraryCollectionsView(kind: .artists).routeDestinations() } label: { categoryLabel(section) }
-        case .albums: NavigationLink { LibraryCollectionsView(kind: .albums).routeDestinations() } label: { categoryLabel(section) }
-        case .genres: NavigationLink { LibraryGenresView().routeDestinations() } label: { categoryLabel(section) }
-        case .playlists: NavigationLink { LibraryCollectionsView(kind: .playlists).routeDestinations() } label: { categoryLabel(section) }
+        case .artists: NavigationLink(value: Route.libraryCollection(.artists)) { categoryLabel(section) }
+        case .albums: NavigationLink(value: Route.libraryCollection(.albums)) { categoryLabel(section) }
+        case .genres: NavigationLink(value: Route.libraryGenres) { categoryLabel(section) }
+        case .playlists: NavigationLink(value: Route.libraryCollection(.playlists)) { categoryLabel(section) }
         case .downloads: NavigationLink(value: Route.songs(title: section.title, source: .downloaded)) { categoryLabel(section) }
         case .offline: NavigationLink(value: Route.songs(title: section.title, source: .offline)) { categoryLabel(section) }
         case .recent: NavigationLink(value: Route.songs(title: section.title, source: .recent)) { categoryLabel(section) }

@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Each category stays available even with no saved collections.
 struct LibraryCollectionsView: View {
-    enum Kind { case albums, artists, playlists }
+    enum Kind: Hashable { case albums, artists, playlists }
     let kind: Kind
     @Environment(AppModel.self) private var app
     @Environment(Library.self) private var library
