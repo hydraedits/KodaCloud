@@ -21,8 +21,8 @@ struct MiniPlayer: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            HStack(spacing: 12) {
-                ArtworkView(artwork: player.current?.artwork, size: isInline ? 28 : 36, cornerRadius: isInline ? 8 : 10)
+            HStack(spacing: 8) {
+                ArtworkView(artwork: player.current?.artwork, size: isInline ? 26 : 30, cornerRadius: isInline ? 6 : 7)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(player.current?.title ?? "Not Playing")
                         .font(.scaled(.subheadline).weight(.semibold))
@@ -58,7 +58,9 @@ struct MiniPlayer: View {
                 .accessibilityLabel("Next")
             }
         }
-        .padding(.leading, 6)
+        // Music's inset: the artwork sits as far in from the pill's rounded end as the controls
+        // at the other, never against the curve.
+        .padding(.leading, isInline ? 10 : 14)
         .padding(.trailing, 8)
         .contentShape(.rect)
         .onTapGesture {
