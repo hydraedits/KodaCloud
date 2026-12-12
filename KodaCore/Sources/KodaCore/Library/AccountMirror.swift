@@ -122,6 +122,7 @@ extension Library {
     /// a like made offline isn't dropped. Nor is either undone by a read that hasn't caught up
     /// with a change already sent (`AccountMirror.settling`).
     public func reconcile(with account: AccountLibrary, mirror: inout AccountMirror, at now: Date = Date()) {
+        rememberPlaylistRemovals(mirror.unsent(.playlist, adding: false))
         mirror.settle(with: account, at: now)
         func incoming<T: Identifiable>(_ items: [T], _ kind: LibraryChange.Kind) -> [T] where T.ID == String {
             let removedHere = mirror.unsent(kind, adding: false)

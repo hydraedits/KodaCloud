@@ -43,6 +43,9 @@ public final class Library {
     /// so Recently Added can put the two kinds in one order. What was saved before Koda kept
     /// these has none.
     public private(set) var savedDates: [String: Date] = [:]
+    /// Explicit removals from this profile's music Library. Owned video playlists can stay in
+    /// YouTube's account response after an unsave, so a sync must not silently add them again.
+    public private(set) var removedPlaylistIDs: Set<String> = []
     /// The newest play taken from a Koda for Android backup, so importing the same backup,
     /// or a later one that repeats its history, never counts a play twice.
     private var androidPlaysImportedThrough: Date?
@@ -269,9 +272,17 @@ public final class Library {
 
     public func toggleSave(_ playlist: PlaylistSummary, at date: Date = Date()) {
         let saved = toggle(playlist, in: &playlists)
+        if saved { removedPlaylistIDs.remove(playlist.id) }
+        else { removedPlaylistIDs.insert(playlist.id) }
         savedDates[Self.savedKey(playlist: playlist.id)] = saved ? date : nil
         save()
         onChange?(.playlist(playlist, saved))
+    }
+
+    /// Carry an older outbox removal into the durable Library preference before its
+    /// settling window expires. An already saved item may be a newer explicit addition.
+    func rememberPlaylistRemovals(_ ids: Set<String>) {
+        removedPlaylistIDs.formUnion(ids.filter { !isSaved(playlist: $0) })
     }
 
     public func toggleSave(_ artist: ArtistSummary) {
@@ -296,6 +307,7 @@ public final class Library {
     public func mergeAccount(liked accountLiked: [Song], albums accountAlbums: [AlbumSummary],
                              playlists accountPlaylists: [PlaylistSummary], artists accountArtists: [ArtistSummary],
                              at date: Date = Date()) {
+        let accountPlaylists = accountPlaylists.filter { !removedPlaylistIDs.contains($0.id) }
         // What arrives now is dated now: the account doesn't say when it was saved there.
         for album in accountAlbums where !isSaved(album: album.id) { savedDates[Self.savedKey(album: album.id)] = date }
         for playlist in accountPlaylists where !isSaved(playlist: playlist.id) { savedDates[Self.savedKey(playlist: playlist.id)] = date }
@@ -564,6 +576,7 @@ public final class Library {
         var androidPlaysImportedThrough: Date?
         var pins: [Pin] = []
         var savedDates: [String: Date] = [:]
+        var removedPlaylistIDs: Set<String> = []
 
         init() {}
 
@@ -588,6 +601,7 @@ public final class Library {
             // A pin of a kind a later version adds is dropped, not the whole file.
             pins = (try? c.decodeIfPresent([Lossy<Pin>].self, forKey: .pins))?.compactMap(\.value) ?? []
             savedDates = try c.decodeIfPresent([String: Date].self, forKey: .savedDates) ?? [:]
+            removedPlaylistIDs = try c.decodeIfPresent(Set<String>.self, forKey: .removedPlaylistIDs) ?? []
         }
     }
 
@@ -620,6 +634,7 @@ public final class Library {
         androidPlaysImportedThrough = snapshot.androidPlaysImportedThrough
         pins = snapshot.pins
         savedDates = snapshot.savedDates
+        removedPlaylistIDs = snapshot.removedPlaylistIDs
     }
 
     /// Write the library a moment later, off the main thread, and only its newest state: with
@@ -696,6 +711,7 @@ public final class Library {
         snapshot.androidPlaysImportedThrough = androidPlaysImportedThrough
         snapshot.pins = pins
         snapshot.savedDates = savedDates
+        snapshot.removedPlaylistIDs = removedPlaylistIDs
         return snapshot
     }
 
