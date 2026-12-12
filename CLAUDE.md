@@ -6,6 +6,8 @@ Read `AGENTS.md` before making changes. It is the canonical issue, branch, valid
 
 ## KodaCloud integration
 
+`Library.removedPlaylistIDs` is a profile-local persisted exclusion for explicit playlist removals. `toggleSave` sets it on removal and clears it only on explicit re-add; `mergeAccount` filters excluded IDs before inserting or dating playlists. This also covers owned video playlists that YouTube keeps listing after an unsave, without deleting their originals. `reconcile` carries older pending/settling playlist removals into the preference before settling expires, only for playlists absent locally. Backups/relaunch/profile switches retain exclusions; older libraries default to none. Other provider writes and settling behavior are unchanged. Tests: `PlaylistRemovalTests`.
+
 `SavedSongsView` has a native All / YouTube Music / SoundCloud segmented filter for Liked Songs on iPhone/Mac. `SongSourceFilter` uses original `sc:` identity, preserving ordering and metadata even when playback uses fallback audio. Filtering happens before sorting/search; counts, Play/Shuffle, selection and downloads use that collection. Empty filters retain the picker; changing source clears selection. Library has one Liked Songs entry; SoundCloud settings opens the same view prefiltered to SoundCloud. The old separate `SoundCloudLikesView` is removed. Filter state is local to the page; Likes storage, identity and sync queues are unchanged.
 
 Settings on iPhone/Mac keep labels, values and actionable status instead of explanatory paragraphs. Playback, appearance, lyrics, storage, profile and connection descriptions are trimmed; brief setup steps, data-sharing notes, restore/delete confirmations, sync feedback and attribution remain.

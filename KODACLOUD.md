@@ -26,6 +26,8 @@ Search offers All, YouTube Music, SoundCloud and Your Library scopes. SoundCloud
 
 SoundCloud audio stays on the existing AVQueuePlayer pipeline, including Lock Screen, Control Center and normal system Now Playing behavior. HLS never goes through the progressive download cache. If SoundCloud cannot provide a full stream, YouTube fallback requires a matching artist, title, version and duration; it does not silently choose a different recording. Fallback audio does not replace the SoundCloud upload's identity or artwork.
 
+Removing a saved playlist from KodaCloud's Library stays effective across sync and relaunch, including your own channel's video playlists. The choice is kept per profile and included in backups. It does not delete the original YouTube playlist or its contents. To restore it, open the playlist and explicitly add it to Library again; automatic account sync does not override this local choice.
+
 ## Settings
 
 Settings uses concise labels and values across iPhone and Mac, without explanatory paragraphs. Setup steps, sync/error feedback, necessary data-sharing notes, destructive-action confirmations and credits remain concise.
