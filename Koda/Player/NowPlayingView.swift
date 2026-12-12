@@ -75,7 +75,11 @@ struct NowPlayingView: View {
                 topBar
                 tallPanel
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    // Lyrics already reserve side bleed for breathing dots and glowing words.
+                    // Clip vertical panel travel while retaining that horizontal drawing room.
+                    .padding(.horizontal, SyncedLyrics.bleed)
                     .clipped()
+                    .padding(.horizontal, -SyncedLyrics.bleed)
                 if case .failed(let message) = player.phase {
                     FailureBanner(message: message) { player.resume() }
                         .padding(.top, 12)
@@ -370,8 +374,7 @@ struct NowPlayingView: View {
         guard next != panel else { return }
         panelTransition += 1
         let transition = panelTransition
-        let animation: Animation? = reduceMotion ? nil :
-            (next == .queue || panel == .queue ? .smooth(duration: 0.22) : .spring(response: 0.45, dampingFraction: 0.85))
+        let animation: Animation? = reduceMotion ? nil : .smooth(duration: 0.22)
         isPanelAnimating = !reduceMotion
         withAnimation(animation, completionCriteria: .removed) {
             if next != .artwork { contentPanel = next }
