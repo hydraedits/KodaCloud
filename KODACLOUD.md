@@ -31,6 +31,7 @@ SoundCloud audio stays on the existing AVQueuePlayer pipeline, including Lock Sc
 Library uses an Apple Music-style category list above Recently Added. Open Library Options → Edit Sections to choose Liked Songs, Artists, Albums, Genres, Playlists, Downloads, Ready Offline, Recently Played, History, Listening Stats and Pinned. Choices are saved per profile and included in backups; hiding a section does not remove its content. Playlists contains local, saved and connected YouTube playlists, plus New Playlist. New Playlist also stays in Library Options even when the Playlists row is hidden.
 
 Recently Added combines saved albums and playlists with local playlists, newest addition/creation first. Older undated saves stay at the end. Changing a playlist's contents or name does not change its addition date. Genres groups saved songs using verified artist genres already in the app's catalogue cache; music without that metadata remains in Likes and Playlists. No genre is guessed from a title or uploader name.
+Removing a saved playlist from KodaCloud's Library stays effective across sync and relaunch, including your own channel's video playlists. The choice is kept per profile and included in backups. It does not delete the original YouTube playlist or its contents. To restore it, open the playlist and explicitly add it to Library again; automatic account sync does not override this local choice.
 
 ## Settings
 
