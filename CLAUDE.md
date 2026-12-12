@@ -2,7 +2,7 @@
 
 `Components/SongSwipeActions.swift` shares native iPhone List row actions through `SongRow`: leading Play Next/Add to Queue, trailing Like/Add to Playlist or screen-specific removal. Full swipe execution is disabled, and selecting/reordering disables actions. Playlist, Album, Search, Profile and Listening Stats song results use native Lists. `TopSongRows` emits direct rows for phone Lists while `TopSongsList` wraps the same rows on Mac. The phone Artist page uses a List with direct rows in its listening section; moving portraits, shelves and existing Mac presentation stay intact. Shared action builders also supply named accessibility actions, disabled in edit mode. Local-playlist swipe removal always uses original song IDs, including filtered results; offset-based moves/deletes remain disabled during search. Horizontal shelves retain paging with a Show All route to `SongListView`. Context menus remain the accessible alternative. `LibraryCollectionsView` stores each category's sort separately and limits irrelevant choices. No provider identity or sync mutations are duplicated in views; existing Library/Player APIs handle them.
 
-`QueuePanel` hides the system scroll-edge effect over the Now Playing backdrop; its existing alpha mask supplies the edge fade without a shaded band below Up Next.
+`QueuePanel` hides the system scroll-edge effect over the Now Playing backdrop and leaves the native List unmasked, keeping the scrollbar and first/last songs fully visible without a shaded band below Up Next.
 
 ## Shared workflow
 
