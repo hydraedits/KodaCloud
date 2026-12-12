@@ -9,6 +9,13 @@ struct QueuePanel: View {
     /// What the last Clear or Remove took out, offered back for a few seconds.
     @State private var undo: Undo?
     @State private var removals = 0
+    @State private var isScrolling = false
+    @State private var scrollEdges = ScrollEdges()
+
+    private struct ScrollEdges: Equatable {
+        var top = false
+        var bottom = false
+    }
 
     private enum Undo: Equatable {
         case cleared([Song])
@@ -77,9 +84,23 @@ struct QueuePanel: View {
             // Shuffle reorders every row; a fresh list draws only the rows on screen,
             // where diffing would animate a move for each of hundreds of songs.
             .id(player.isShuffled)
-            // Keep the first/last rows and scroll indicator fully visible. A List-wide
-            // fade also masks those elements, and system edge effects add a band below Up Next.
-            .scrollEdgeEffectHidden()
+            // Native effects leave the scroll indicator outside the fade. Only show an
+            // edge while moving and when there is more content beyond that edge.
+            .scrollEdgeEffectStyle(.soft, for: .all)
+            .scrollEdgeEffectHidden(!isScrolling || !scrollEdges.top, for: .top)
+            .scrollEdgeEffectHidden(!isScrolling || !scrollEdges.bottom, for: .bottom)
+            .onScrollPhaseChange { _, phase in isScrolling = phase.isScrolling }
+            .onChange(of: player.isShuffled) { _, _ in isScrolling = false }
+            .onScrollGeometryChange(for: ScrollEdges.self) { geometry in
+                let overflows = geometry.contentSize.height + geometry.contentInsets.top +
+                    geometry.contentInsets.bottom > geometry.containerSize.height + 1
+                return ScrollEdges(
+                    top: overflows && geometry.contentOffset.y + geometry.contentInsets.top > 1,
+                    bottom: overflows && geometry.contentOffset.y + geometry.containerSize.height <
+                        geometry.contentSize.height + geometry.contentInsets.bottom - 1)
+            } action: { _, edges in
+                scrollEdges = edges
+            }
             .scrollContentBackground(.hidden)
             .sensoryFeedback(.impact(weight: .light), trigger: removals)
         }
