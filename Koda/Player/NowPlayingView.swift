@@ -84,9 +84,9 @@ struct NowPlayingView: View {
                             LyricsPanel()
                                 .transition(.opacity.combined(with: .move(edge: .bottom)))
                         case .queue:
-                            compactHeader
+                            compactHeader.transition(.identity)
                             QueuePanel()
-                                .transition(.opacity)
+                                .transition(.move(edge: .bottom))
                         }
                     }
                 }
@@ -284,6 +284,8 @@ struct NowPlayingView: View {
             .id(player.current?.id)
             .transition(.opacity)
         }
+        .matchedGeometryEffect(id: "songDetails", in: artworkSpace)
+        .transition(.identity)
         .animation(reduceMotion ? nil : .smooth(duration: 0.35), value: player.current?.id)
     }
 

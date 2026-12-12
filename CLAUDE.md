@@ -4,7 +4,7 @@
 
 `QueuePanel` leaves the native List unmasked. Soft native edge effects appear only during an active scroll phase and only at edges with more content beyond them, using scroll geometry to suppress the top/bottom effect at the respective boundary. Idle queues, first/last rows at their boundaries and the scroll indicator remain clear.
 
-The phone Now Playing layout clips panel transitions inside a stable upper viewport. Queue changes crossfade with a smooth 0.35-second animation, while the floating matched cover stays outside the clip; queue rows cannot travel through the scrubber/transport/volume controls. Reduce Motion still disables panel animation.
+The phone Now Playing layout clips panel transitions inside a stable upper viewport. Queue modes/heading/rows slide upward together inside that viewport with a smooth 0.35-second animation; matched song details and the floating cover move upward into the compact header at the same time. The floating cover stays outside the clip, while queue rows cannot travel through the scrubber/transport/volume controls. Reduce Motion still disables panel animation.
 
 ## Shared workflow
 
