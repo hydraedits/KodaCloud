@@ -13,6 +13,7 @@ struct NowPlayingView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.closeNowPlaying) private var closeNowPlaying
     @State private var panel: Panel = .artwork
+    @State private var isPanelAnimating = false
     @Namespace private var artworkSpace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Room for the cover and the lyrics or queue side by side: a Mac window, an iPad in landscape.
@@ -35,14 +36,13 @@ struct NowPlayingView: View {
             if isWide, player.current != nil {
                 SideMotionArt(song: player.current, isPlaying: player.wantsToPlay, beside: panel != .artwork) { hasTallArt = $0 }
                     .opacity(showsMotionArt ? 1 : 0)
-                    .animation(.smooth(duration: 0.6), value: showsMotionArt)
-                    .animation(.smooth(duration: 0.45), value: panel)
+                    .animation(.smooth(duration: 0.6), value: hasTallArt)
             }
             if !isWide, player.current != nil {
                 // Kept while lyrics or the queue are open, paused, so coming back doesn't load it again.
                 FullScreenMotionArt(song: player.current, isPlaying: player.wantsToPlay && panel == .artwork) { hasTallArt = $0 }
                     .opacity(showsMotionArt ? 1 : 0)
-                    .animation(.smooth(duration: 0.6), value: showsMotionArt)
+                    .animation(.smooth(duration: 0.6), value: hasTallArt)
             }
             if isWide { wideLayout } else { tallLayout }
         }
@@ -85,13 +85,15 @@ struct NowPlayingView: View {
                                 .transition(.opacity.combined(with: .move(edge: .bottom)))
                         case .queue:
                             compactHeader.transition(.identity)
-                            QueuePanel()
+                            QueuePanel(canInteract: { !isPanelAnimating && panel == .queue })
                                 .transition(.move(edge: .bottom))
                         }
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
+                .allowsHitTesting(!isPanelAnimating)
+                .accessibilityHidden(isPanelAnimating)
                 if case .failed(let message) = player.phase {
                     FailureBanner(message: message) { player.resume() }
                         .padding(.top, 12)
@@ -148,7 +150,7 @@ struct NowPlayingView: View {
                 .frame(width: showsMotionArt && panel != .artwork ? max(440, sideArtWidth - 48) : nil)
                 if panel != .artwork {
                     Group {
-                        if panel == .lyrics { LyricsPanel() } else { QueuePanel() }
+                        if panel == .lyrics { LyricsPanel() } else { QueuePanel(canInteract: { !isPanelAnimating && panel == .queue }) }
                     }
                     .frame(maxWidth: 620, maxHeight: .infinity)
                     .padding(.vertical, 16)
@@ -250,8 +252,8 @@ struct NowPlayingView: View {
             .matchedGeometryEffect(id: "artwork", in: artworkSpace, isSource: false)
             // The full-screen loop takes the square cover's place.
             .opacity(showsMotionArt && (isWide || panel == .artwork) ? 0 : 1)
-            .animation(.smooth(duration: 0.6), value: showsMotionArt)
-            .onTapGesture { if !big { setPanel(.artwork) } }
+            .animation(.smooth(duration: 0.6), value: hasTallArt)
+            .onTapGesture { if !big && !isPanelAnimating { setPanel(.artwork) } }
             .accessibilityHidden(true)
     }
 
@@ -323,6 +325,7 @@ struct NowPlayingView: View {
     private func panelButton(_ target: Panel, systemImage: String, activeImage: String, label: String) -> some View {
         let active = panel == target
         return Button {
+            guard !isPanelAnimating else { return }
             setPanel(active ? .artwork : target)
         } label: {
             Image(systemName: active ? activeImage : systemImage)
@@ -330,6 +333,7 @@ struct NowPlayingView: View {
                 .frame(width: 52, height: 40)
         }
         .buttonStyle(PlayerToggleStyle(isOn: active))
+        .disabled(isPanelAnimating)
         .sensoryFeedback(.selection, trigger: active)
         .accessibilityLabel(label)
         .accessibilityAddTraits(active ? .isSelected : [])
@@ -337,9 +341,15 @@ struct NowPlayingView: View {
 
     /// With Reduce Motion the panel changes in place, without the cover travelling across the screen.
     private func setPanel(_ next: Panel) {
+        guard next != panel, !isPanelAnimating else { return }
         let animation: Animation? = reduceMotion ? nil :
-            (next == .queue || panel == .queue ? .smooth(duration: 0.35) : .spring(response: 0.45, dampingFraction: 0.85))
-        withAnimation(animation) { panel = next }
+            (next == .queue || panel == .queue ? .smooth(duration: 0.22) : .spring(response: 0.45, dampingFraction: 0.85))
+        isPanelAnimating = !reduceMotion
+        withAnimation(animation, completionCriteria: .removed) {
+            panel = next
+        } completion: {
+            isPanelAnimating = false
+        }
     }
 }
 

@@ -4,7 +4,7 @@
 
 `QueuePanel` leaves the native List unmasked. Soft native edge effects appear only during an active scroll phase and only at edges with more content beyond them, using scroll geometry to suppress the top/bottom effect at the respective boundary. Idle queues, first/last rows at their boundaries and the scroll indicator remain clear.
 
-The phone Now Playing layout clips panel transitions inside a stable upper viewport. Queue modes/heading/rows slide upward together inside that viewport with a smooth 0.35-second animation; matched song details and the floating cover move upward into the compact header at the same time. The floating cover stays outside the clip, while queue rows cannot travel through the scrubber/transport/volume controls. Reduce Motion still disables panel animation.
+The phone Now Playing layout clips panel transitions inside a stable upper viewport. Queue modes/heading/rows slide upward together inside that viewport with a smooth 0.22-second animation; matched song details and the floating cover move upward into the compact header at the same time. The floating cover stays outside the clip, while queue rows cannot travel through the scrubber/transport/volume controls. Queue/lyrics buttons and upper-panel interaction stay blocked until SwiftUI reports the active animation removed, preventing rapid taps from reversing the layout or selecting a moving row. Queue mutations/jumps also guard that gate. Tall-art panel fades share the same transaction so they do not prolong the lock. Reduce Motion still disables panel animation.
 
 ## Shared workflow
 
