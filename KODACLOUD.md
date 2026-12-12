@@ -26,6 +26,15 @@ Search offers All, YouTube Music, SoundCloud and Your Library scopes. SoundCloud
 
 SoundCloud audio stays on the existing AVQueuePlayer pipeline, including Lock Screen, Control Center and normal system Now Playing behavior. HLS never goes through the progressive download cache. If SoundCloud cannot provide a full stream, YouTube fallback requires a matching artist, title, version and duration; it does not silently choose a different recording. Fallback audio does not replace the SoundCloud upload's identity or artwork.
 
+## Library
+
+Library uses an Apple Music-style category list above Recently Added. Tap Edit to show, hide and reorder categories in place. Choices are saved per profile and included in backups. Playlists contains local, saved and connected YouTube playlists, plus New Playlist. Category pages keep their own sort order; View Options groups the available sorting and selection controls. Liked Songs retains its All / YouTube Music / SoundCloud filter.
+
+On iPhone, swipe right on a song in a vertical list for Play Next or Add to Queue, and left for Like or Add to Playlist. Liked Songs, Downloads, local playlists and History offer the relevant removal action. Tap a revealed action to confirm; full swipes do not perform changes. Swipes pause during selection/reordering. Profile, Listening Stats and artist listening rows offer the same actions, including named accessibility actions. Filtering a local playlist keeps its Remove from Playlist action. Horizontal song shelves retain sideways browsing and their menus; Show All opens the swipe-enabled list. Song menus remain available without swiping.
+
+Now Playing opens Lyrics and Queue with the same timing and coordinated upward movement and fading song details, heart and panel content. Repeated taps reverse the animation immediately; moving queue rows stay inactive until it settles. Tap the compact cover to return to the enlarged artwork. Queue edge shading appears only while scrolling, leaving the scroll indicator and boundary songs clear.
+
+Recently Added combines saved albums and playlists with local playlists, newest addition/creation first. Older undated saves stay at the end. Changing a playlist's contents or name does not change its addition date. Genres groups saved songs using verified artist genres already in the app's catalogue cache; music without that metadata remains in Likes and Playlists. No genre is guessed from a title or uploader name.
 Removing a saved playlist from KodaCloud's Library stays effective across sync and relaunch, including your own channel's video playlists. The choice is kept per profile and included in backups. It does not delete the original YouTube playlist or its contents. To restore it, open the playlist and explicitly add it to Library again; automatic account sync does not override this local choice.
 
 ## Settings

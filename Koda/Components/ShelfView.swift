@@ -81,7 +81,7 @@ struct SongColumnsShelf: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            SectionHeader(title: title, strapline: strapline, seeAll: seeAll)
+            SectionHeader(title: title, strapline: strapline, seeAll: seeAll ?? .songList(title: title, subtitle: strapline, songs: songs))
                 .padding(.horizontal, 20)
             ScrollView(.horizontal) {
                 LazyHGrid(rows: Array(repeating: GridItem(.fixed(60), spacing: 0), count: min(4, max(1, songs.count))), spacing: 20) {

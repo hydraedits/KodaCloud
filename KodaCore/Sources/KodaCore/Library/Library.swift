@@ -84,6 +84,18 @@ public final class Library {
         load()
     }
 
+    /// Visible Library categories, in the listener's order. Hiding a category never removes its content.
+    public private(set) var librarySections = LibrarySection.defaults
+    /// Every category in the listener's order, hidden ones included, as Edit lists them.
+    public private(set) var librarySectionOrder = LibrarySection.defaultOrder
+
+    /// Shows `sections`, in `order` when one is given, otherwise in the order already saved.
+    public func setLibrarySections(_ sections: Set<LibrarySection>, order: [LibrarySection]? = nil) {
+        if let order { librarySectionOrder = LibrarySection.complete(order) }
+        librarySections = librarySectionOrder.filter(sections.contains)
+        save()
+    }
+
     // MARK: Songs
 
     public func isLiked(_ song: Song) -> Bool { liked.contains { $0.id == song.id } }
@@ -576,6 +588,8 @@ public final class Library {
         var androidPlaysImportedThrough: Date?
         var pins: [Pin] = []
         var savedDates: [String: Date] = [:]
+        var librarySections = LibrarySection.defaults
+        var librarySectionOrder = LibrarySection.defaultOrder
         var removedPlaylistIDs: Set<String> = []
 
         init() {}
@@ -601,6 +615,15 @@ public final class Library {
             // A pin of a kind a later version adds is dropped, not the whole file.
             pins = (try? c.decodeIfPresent([Lossy<Pin>].self, forKey: .pins))?.compactMap(\.value) ?? []
             savedDates = try c.decodeIfPresent([String: Date].self, forKey: .savedDates) ?? [:]
+            // Unknown names, from a later version, are skipped; the rest keep their order.
+            if let order = try c.decodeIfPresent([String].self, forKey: .librarySectionOrder) {
+                librarySectionOrder = LibrarySection.complete(order.compactMap(LibrarySection.init(rawValue:)))
+            }
+            if let sections = try c.decodeIfPresent([String].self, forKey: .librarySections) {
+                let known = Set(sections.compactMap(LibrarySection.init(rawValue:)))
+                librarySections = librarySectionOrder.filter(known.contains)
+            }
+
             removedPlaylistIDs = try c.decodeIfPresent(Set<String>.self, forKey: .removedPlaylistIDs) ?? []
         }
     }
@@ -634,6 +657,8 @@ public final class Library {
         androidPlaysImportedThrough = snapshot.androidPlaysImportedThrough
         pins = snapshot.pins
         savedDates = snapshot.savedDates
+        librarySections = snapshot.librarySections
+        librarySectionOrder = snapshot.librarySectionOrder
         removedPlaylistIDs = snapshot.removedPlaylistIDs
     }
 
@@ -711,6 +736,8 @@ public final class Library {
         snapshot.androidPlaysImportedThrough = androidPlaysImportedThrough
         snapshot.pins = pins
         snapshot.savedDates = savedDates
+        snapshot.librarySections = librarySections
+        snapshot.librarySectionOrder = librarySectionOrder
         snapshot.removedPlaylistIDs = removedPlaylistIDs
         return snapshot
     }

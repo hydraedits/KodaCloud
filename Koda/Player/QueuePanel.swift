@@ -3,12 +3,20 @@ import SwiftUI
 
 /// Shuffle, repeat and autoplay over the list of what plays next.
 struct QueuePanel: View {
+    var canInteract: () -> Bool = { true }
     @Environment(AppModel.self) private var model
     @Environment(Player.self) private var player
     @Environment(Library.self) private var library
     /// What the last Clear or Remove took out, offered back for a few seconds.
     @State private var undo: Undo?
     @State private var removals = 0
+    @State private var isScrolling = false
+    @State private var scrollEdges = ScrollEdges()
+
+    private struct ScrollEdges: Equatable {
+        var top = false
+        var bottom = false
+    }
 
     private enum Undo: Equatable {
         case cleared([Song])
@@ -51,7 +59,10 @@ struct QueuePanel: View {
                     ForEach(player.upcoming) { item in
                         QueueRow(song: item.song)
                             .contentShape(.rect)
-                            .onTapGesture { player.jump(to: item.id) }
+                            .onTapGesture {
+                                guard canInteract() else { return }
+                                player.jump(to: item.id)
+                            }
                             // The cover lines up with the toggles and the heading above.
                             .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
                             .listRowBackground(Color.clear)
@@ -70,20 +81,38 @@ struct QueuePanel: View {
                     // Outside edit mode a row is picked up with a long press and dragged. Edit
                     // mode would show grab handles, but it also switches every swipe action off,
                     // which left songs impossible to remove.
-                    .onMove { source, destination in player.moveUpcoming(fromOffsets: source, toOffset: destination) }
+                    .onMove { source, destination in
+                        guard canInteract() else { return }
+                        player.moveUpcoming(fromOffsets: source, toOffset: destination)
+                    }
                 }
             }
             .listStyle(.plain)
             // Shuffle reorders every row; a fresh list draws only the rows on screen,
             // where diffing would animate a move for each of hundreds of songs.
             .id(player.isShuffled)
+            // Native effects leave the scroll indicator outside the fade. Only show an
+            // edge while moving and when there is more content beyond that edge.
             .scrollEdgeEffectStyle(.soft, for: .all)
+            .scrollEdgeEffectHidden(!isScrolling || !scrollEdges.top, for: .top)
+            .scrollEdgeEffectHidden(!isScrolling || !scrollEdges.bottom, for: .bottom)
+            .onScrollPhaseChange { _, phase in isScrolling = phase.isScrolling }
+            .onChange(of: player.isShuffled) { _, _ in isScrolling = false }
+            .onScrollGeometryChange(for: ScrollEdges.self) { geometry in
+                let overflows = geometry.contentSize.height + geometry.contentInsets.top +
+                    geometry.contentInsets.bottom > geometry.containerSize.height + 1
+                return ScrollEdges(
+                    top: overflows && geometry.contentOffset.y + geometry.contentInsets.top > 1,
+                    bottom: overflows && geometry.contentOffset.y + geometry.containerSize.height <
+                        geometry.contentSize.height + geometry.contentInsets.bottom - 1)
+            } action: { _, edges in
+                scrollEdges = edges
+            }
             .scrollContentBackground(.hidden)
             .sensoryFeedback(.impact(weight: .light), trigger: removals)
-            .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.04),
-                                         .init(color: .black, location: 0.94), .init(color: .clear, location: 1)],
-                                 startPoint: .top, endPoint: .bottom))
         }
+        .allowsHitTesting(canInteract())
+        .accessibilityHidden(!canInteract())
         .task(id: undo) {
             guard undo != nil else { return }
             try? await Task.sleep(for: .seconds(6))
@@ -113,6 +142,7 @@ struct QueuePanel: View {
     }
 
     private func remove(_ item: QueueItem) {
+        guard canInteract() else { return }
         guard let index = player.upcoming.firstIndex(where: { $0.id == item.id }) else { return }
         withAnimation { player.remove(item.id) }
         undo = .removed(item.song, at: index)
@@ -120,16 +150,19 @@ struct QueuePanel: View {
     }
 
     private func moveToTop(_ item: QueueItem) {
+        guard canInteract() else { return }
         guard let index = player.upcoming.firstIndex(where: { $0.id == item.id }), index > 0 else { return }
         withAnimation { player.moveUpcoming(fromOffsets: [index], toOffset: 0) }
     }
 
     private func clear() {
+        guard canInteract() else { return }
         undo = .cleared(player.upcoming.map(\.song))
         withAnimation { player.clearUpcoming() }
     }
 
     private func perform(_ undo: Undo) {
+        guard canInteract() else { return }
         self.undo = nil
         withAnimation {
             switch undo {
@@ -165,7 +198,10 @@ struct QueuePanel: View {
     }
 
     private func toggle(_ title: String, systemImage: String, isOn: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        Button {
+            guard canInteract() else { return }
+            action()
+        } label: {
             Label(title, systemImage: systemImage)
                 .labelStyle(.iconOnly)
                 .font(.scaled(.body).weight(.semibold))

@@ -149,7 +149,7 @@ struct VolumeSlider: View {
         .foregroundStyle(.white.opacity(0.6))
         #if os(iOS)
         .background {
-            if !Platform.isMac { HiddenSystemVolumeView(volume: volume).frame(width: 1, height: 1) }
+            if !Platform.isMac { HiddenSystemVolumeView(volume: volume).frame(width: 1, height: 1).clipped() }
         }
         #endif
         .accessibilityElement()
@@ -242,6 +242,10 @@ private struct HiddenSystemVolumeView: UIViewRepresentable {
         // Not isHidden: a hidden volume view no longer keeps the overlay away.
         view.alpha = 0.01
         view.isUserInteractionEnabled = false
+        // Its slider's glass thumb still showed, faintly, behind Koda's bar and moved with the
+        // volume: nothing of it is drawn past this single point. (Replacing the thumb's image
+        // hid it too, but then setting the slider no longer changed the volume.)
+        view.clipsToBounds = true
         return view
     }
 

@@ -246,6 +246,14 @@ struct SavedSongsView: View {
     }
     #endif
 
+    private var swipeRemoval: SongSwipeActions.Removal? {
+        switch source {
+        case .liked: .unlike
+        case .downloaded: .download
+        case .recent, .offline: nil
+        }
+    }
+
     private var phoneBody: some View {
         #if os(iOS)
         let selecting = editMode.isEditing
@@ -284,25 +292,11 @@ struct SavedSongsView: View {
                 .listRowBackground(Color.clear)
             }
             ForEach(Array(shown.enumerated()), id: \.element.id) { index, song in
-                SongRow(song: song) { player.play(shown, startAt: index) }
+                SongRow(song: song, swipeRemoval: swipeRemoval, swipesEnabled: !selecting) { player.play(shown, startAt: index) }
                     // While selecting, a tap is the list's: it selects the row.
                     .allowsHitTesting(!selecting)
                     .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 12))
-                    .swipeActions(edge: .leading) {
-                        Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { player.playNext([song]) }
-                            .tint(.indigo)
-                    }
-                    .swipeActions(edge: .trailing) {
-                        switch source {
-                        case .liked:
-                            Button("Unlike", systemImage: "heart.slash", role: .destructive) { library.toggleLike(song) }
-                        case .downloaded:
-                            Button("Remove Download", systemImage: "trash", role: .destructive) { downloads.remove([song]) }
-                        case .recent, .offline:
-                            Button("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") { player.addToQueue([song]) }
-                                .tint(.orange)
-                        }
-                    }
+
             }
         }
         .listStyle(.plain)
@@ -336,20 +330,20 @@ struct SavedSongsView: View {
                 if source == .liked, !songs.isEmpty {
                     ToolbarItem(placement: .topBarTrailing) { DownloadButton(songs: songs) }
                 }
-                if source == .liked, songs.count > 1 {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Menu("Sort", systemImage: "arrow.up.arrow.down") {
-                            Picker("Sort By", selection: $sort) {
-                                ForEach(SongSort.allCases) { option in
-                                    Label(option.title, systemImage: option.systemImage).tag(option)
-                                }
-                            }
-                        }
-                    }
-                }
                 if !shown.isEmpty {
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button("Select") { withAnimation { editMode = .active } }
+                        Menu("View Options", systemImage: "line.3.horizontal.decrease") {
+                            if source == .liked {
+                                Picker("Sort By", selection: $sort) {
+                                    ForEach(SongSort.allCases) { option in
+                                        Label(option.title, systemImage: option.systemImage).tag(option)
+                                    }
+                                }
+                            }
+                            Button("Select Songs", systemImage: "checkmark.circle") {
+                                withAnimation { editMode = .active }
+                            }
+                        }
                     }
                 }
             }
@@ -448,14 +442,7 @@ struct SongListView: View {
             ForEach(Array(songs.enumerated()), id: \.element.id) { index, song in
                 SongRow(song: song) { player.play(songs, startAt: index) }
                     .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 12))
-                    .swipeActions(edge: .leading) {
-                        Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { player.playNext([song]) }
-                            .tint(.indigo)
-                    }
-                    .swipeActions(edge: .trailing) {
-                        Button("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") { player.addToQueue([song]) }
-                            .tint(.orange)
-                    }
+
             }
         }
         .listStyle(.plain)

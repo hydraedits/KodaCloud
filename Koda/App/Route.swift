@@ -16,6 +16,8 @@ enum Route: Hashable {
     case stats
     /// Every play, by day.
     case history
+    case libraryCollection(LibraryCollectionsView.Kind)
+    case libraryGenres
     /// A YouTube video's watch page.
     case video(Video)
     /// A YouTube channel's page.
@@ -89,6 +91,8 @@ private struct RouteDestinations: ViewModifier {
         case .userPlaylist(let id): UserPlaylistView(id: id)
         case .stats: StatsView()
         case .history: HistoryView()
+        case .libraryCollection(let kind): LibraryCollectionsView(kind: kind)
+        case .libraryGenres: LibraryGenresView()
         case .video(let video): VideoWatchView(video: video)
         case .channel(let id, let name): ChannelView(channelId: id, name: name)
         case .watched: VideoLibraryView()
