@@ -100,6 +100,10 @@ struct NowPlayingView: View {
             }
     }
 
+    private var panelSwap: AnyTransition {
+        .asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .opacity)
+    }
+
     /// Stable layers can reverse from their current presentation instead of removing and
     /// recreating matched headers. Content moves and fades inside the control-free viewport.
     private var tallPanel: some View {
@@ -115,12 +119,14 @@ struct NowPlayingView: View {
                 // A real container, not a Group: a Group hands its offset and fade to each panel
                 // separately, so a panel swapped in arrived already in place instead of rising.
                 ZStack {
+                    // Switching straight from one to the other, the new panel rises from the bottom
+                    // as it does from the cover, while the old one fades where it is.
                     if contentPanel == .lyrics {
                         LyricsPanel()
-                            .transition(.opacity)
+                            .transition(panelSwap)
                     } else {
                         QueuePanel(canInteract: { !isPanelAnimating && panel == .queue })
-                            .transition(.opacity)
+                            .transition(panelSwap)
                     }
                 }
                 .frame(width: width, height: max(0, height - headerHeight))
@@ -377,14 +383,27 @@ struct NowPlayingView: View {
         guard next != panel else { return }
         panelTransition += 1
         let transition = panelTransition
-        let animation: Animation? = reduceMotion ? nil : .smooth(duration: 0.22)
         // Opening from the cover, the panel kept from last time is hidden: put the new one in its
         // place at once, so only the chosen panel rises, without the old one fading out over it.
-        if panel == .artwork, !isPanelAnimating, next != .artwork, contentPanel != next {
+        // It is built, hidden, a frame before it moves: built in the same frame as the motion, a
+        // panel took the motion's first frames on the phone and arrived already in place. This
+        // holds while the last one is still going down, too: it is leaving, so it can go at once.
+        if panel == .artwork, next != .artwork, contentPanel != next {
             var swap = Transaction()
             swap.disablesAnimations = true
             withTransaction(swap) { contentPanel = next }
+            isPanelAnimating = !reduceMotion
+            DispatchQueue.main.async {
+                guard transition == panelTransition else { return }
+                movePanel(to: next, transition: transition)
+            }
+            return
         }
+        movePanel(to: next, transition: transition)
+    }
+
+    private func movePanel(to next: Panel, transition: Int) {
+        let animation: Animation? = reduceMotion ? nil : .smooth(duration: 0.22)
         isPanelAnimating = !reduceMotion
         withAnimation(animation, completionCriteria: .removed) {
             if next != .artwork { contentPanel = next }

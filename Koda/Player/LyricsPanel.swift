@@ -7,10 +7,25 @@ struct LyricsPanel: View {
     @Environment(AppModel.self) private var app
     @Environment(Player.self) private var player
     @State private var state: LoadState<Lyrics?> = .loading
+    /// The last lyrics shown, kept past the panel: Queue takes Lyrics' place, so opening Lyrics
+    /// again builds a new panel, and one that started out loading slid up empty, its words fading
+    /// in where they belong after it stopped.
+    @MainActor private static var shownLast: (request: LyricsRequest, lyrics: Lyrics?)?
+
+    private var request: LyricsRequest {
+        LyricsRequest(songId: player.current?.id, sources: app.settings.lyricsSources)
+    }
+
+    /// What is on screen: while this panel looks lyrics up, the ones it showed last time, if they
+    /// are this song's.
+    private var shown: LoadState<Lyrics?> {
+        if case .loading = state, let last = Self.shownLast, last.request == request { return .loaded(last.lyrics) }
+        return state
+    }
 
     var body: some View {
         Group {
-            switch state {
+            switch shown {
             case .loading:
                 LyricsLoading()
             case .failed, .loaded(nil):
@@ -30,12 +45,14 @@ struct LyricsPanel: View {
             }
         }
         .frame(maxHeight: .infinity)
-        .task(id: LyricsRequest(songId: player.current?.id, sources: app.settings.lyricsSources)) {
+        .task(id: request) {
             guard let song = player.current else { return }
+            let asked = request
             state = .loading
             let found = await app.lyrics.lyrics(for: song, sources: app.settings.lyricsSources)
             guard player.current?.id == song.id else { return }
             state = .loaded(found)
+            Self.shownLast = (asked, found)
         }
     }
 }
