@@ -14,6 +14,10 @@ struct NowPlayingView: View {
     @Environment(\.closeNowPlaying) private var closeNowPlaying
     @State private var panel: Panel = .artwork
     @State private var isPanelAnimating = false
+    @State private var panelTransition = 0
+    // Keep the outgoing panel alive so reversing a tap continues its existing motion.
+    @State private var contentPanel: Panel = .queue
+    @ScaledMetric(relativeTo: .title3) private var detailsHeight: CGFloat = 50
     @Namespace private var artworkSpace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Room for the cover and the lyrics or queue side by side: a Mac window, an iPad in landscape.
@@ -69,31 +73,11 @@ struct NowPlayingView: View {
     private var tallLayout: some View {
             VStack(spacing: 0) {
                 topBar
-                // A fixed viewport keeps incoming/outgoing panel content above the controls.
-                // The floating cover is drawn separately, so its matched movement stays intact.
-                ZStack {
-                    VStack(spacing: 0) {
-                        switch panel {
-                        case .artwork:
-                            Spacer(minLength: 12)
-                            bigArtwork
-                            Spacer(minLength: 12)
-                            titleRow
-                        case .lyrics:
-                            compactHeader
-                            LyricsPanel()
-                                .transition(.opacity.combined(with: .move(edge: .bottom)))
-                        case .queue:
-                            compactHeader.transition(.identity)
-                            QueuePanel(canInteract: { !isPanelAnimating && panel == .queue })
-                                .transition(.move(edge: .bottom))
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipped()
-                .allowsHitTesting(!isPanelAnimating)
-                .accessibilityHidden(isPanelAnimating)
+                tallPanel
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
+                    .allowsHitTesting(!isPanelAnimating)
+                    .accessibilityHidden(isPanelAnimating)
                 if case .failed(let message) = player.phase {
                     FailureBanner(message: message) { player.resume() }
                         .padding(.top, 12)
@@ -112,6 +96,50 @@ struct NowPlayingView: View {
             .overlay {
                 if player.current != nil { floatingArtwork }
             }
+    }
+
+    /// Stable layers can reverse from their current presentation instead of removing and
+    /// recreating matched headers. Content moves and fades inside the control-free viewport.
+    private var tallPanel: some View {
+        GeometryReader { geometry in
+            let width = geometry.size.width
+            let height = geometry.size.height
+            let expanded = panel == .artwork
+            let headerHeight = max(96, detailsHeight + 32)
+            let coverSpace = max(0, height - detailsHeight - 24)
+            let coverSide = min(width, coverSpace)
+
+            ZStack(alignment: .topLeading) {
+                Group {
+                    if contentPanel == .lyrics {
+                        LyricsPanel()
+                    } else {
+                        QueuePanel(canInteract: { !isPanelAnimating && panel == .queue })
+                    }
+                }
+                .transition(.opacity)
+                .frame(width: width, height: max(0, height - headerHeight))
+                .offset(y: expanded ? height : headerHeight)
+                .opacity(expanded ? 0 : 1)
+                .allowsHitTesting(!isPanelAnimating && !expanded)
+                .accessibilityHidden(expanded || isPanelAnimating)
+
+                Color.clear
+                    .frame(width: expanded ? coverSide : 64, height: expanded ? coverSide : 64)
+                    .matchedGeometryEffect(id: "artwork", in: artworkSpace)
+                    .position(x: expanded ? width / 2 : 32,
+                              y: expanded ? 12 + coverSpace / 2 : headerHeight / 2)
+
+                // One persistent header keeps the heart and text together on reversals.
+                // Its typography, position and fade follow the same panel transaction.
+                songLines(title: expanded ? .title3.bold() : .headline,
+                          byline: expanded ? .title3 : .subheadline)
+                    .modifier(PlayerDetailsFade(progress: expanded ? 0 : 1))
+                .frame(width: max(0, width - (expanded ? 0 : 78)), height: detailsHeight)
+                .position(x: (width + (expanded ? 0 : 78)) / 2,
+                          y: expanded ? height - detailsHeight / 2 : headerHeight / 2)
+            }
+        }
     }
 
     /// The wide player: the cover and controls hold the left, and lyrics or the queue open
@@ -286,20 +314,7 @@ struct NowPlayingView: View {
             .id(player.current?.id)
             .transition(.opacity)
         }
-        .matchedGeometryEffect(id: "songDetails", in: artworkSpace)
-        .transition(.identity)
         .animation(reduceMotion ? nil : .smooth(duration: 0.35), value: player.current?.id)
-    }
-
-    /// The cover, title and like button in one row, above lyrics or the queue.
-    private var compactHeader: some View {
-        HStack(spacing: 14) {
-            Color.clear
-                .frame(width: 64, height: 64)
-                .matchedGeometryEffect(id: "artwork", in: artworkSpace)
-            songLines(title: .headline, byline: .subheadline)
-        }
-        .padding(.vertical, 16)
     }
 
     /// Lyrics, AirPlay and the queue, as plain symbols like the transport above them, each
@@ -325,15 +340,13 @@ struct NowPlayingView: View {
     private func panelButton(_ target: Panel, systemImage: String, activeImage: String, label: String) -> some View {
         let active = panel == target
         return Button {
-            guard !isPanelAnimating else { return }
-            setPanel(active ? .artwork : target)
+            setPanel(panel == target ? .artwork : target)
         } label: {
             Image(systemName: active ? activeImage : systemImage)
                 .font(.scaled(.body).weight(.semibold))
                 .frame(width: 52, height: 40)
         }
         .buttonStyle(PlayerToggleStyle(isOn: active))
-        .disabled(isPanelAnimating)
         .sensoryFeedback(.selection, trigger: active)
         .accessibilityLabel(label)
         .accessibilityAddTraits(active ? .isSelected : [])
@@ -341,15 +354,35 @@ struct NowPlayingView: View {
 
     /// With Reduce Motion the panel changes in place, without the cover travelling across the screen.
     private func setPanel(_ next: Panel) {
-        guard next != panel, !isPanelAnimating else { return }
+        guard next != panel else { return }
+        panelTransition += 1
+        let transition = panelTransition
         let animation: Animation? = reduceMotion ? nil :
             (next == .queue || panel == .queue ? .smooth(duration: 0.22) : .spring(response: 0.45, dampingFraction: 0.85))
         isPanelAnimating = !reduceMotion
         withAnimation(animation, completionCriteria: .removed) {
+            if next != .artwork { contentPanel = next }
             panel = next
         } completion: {
+            // An interrupted animation can complete after the replacement has started.
+            guard transition == panelTransition else { return }
             isPanelAnimating = false
         }
+    }
+}
+
+/// Fade the travelling header gently through the middle of its movement. Keeping one
+/// layer avoids overlapping copies of the title and heart when the direction reverses.
+private struct PlayerDetailsFade: AnimatableModifier {
+    var progress: Double
+
+    var animatableData: Double {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        content.opacity(0.7 + 0.3 * cos(progress * 2 * .pi))
     }
 }
 
