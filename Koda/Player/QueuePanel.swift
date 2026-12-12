@@ -77,7 +77,9 @@ struct QueuePanel: View {
             // Shuffle reorders every row; a fresh list draws only the rows on screen,
             // where diffing would animate a move for each of hundreds of songs.
             .id(player.isShuffled)
-            .scrollEdgeEffectStyle(.soft, for: .all)
+            // The queue already fades at its edges; a system scroll-edge effect adds a
+            // shaded band directly below Up Next over the Now Playing backdrop.
+            .scrollEdgeEffectHidden()
             .scrollContentBackground(.hidden)
             .sensoryFeedback(.impact(weight: .light), trigger: removals)
             .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.04),
