@@ -112,14 +112,17 @@ struct NowPlayingView: View {
             let coverSide = min(width, coverSpace)
 
             ZStack(alignment: .topLeading) {
-                Group {
+                // A real container, not a Group: a Group hands its offset and fade to each panel
+                // separately, so a panel swapped in arrived already in place instead of rising.
+                ZStack {
                     if contentPanel == .lyrics {
                         LyricsPanel()
+                            .transition(.opacity)
                     } else {
                         QueuePanel(canInteract: { !isPanelAnimating && panel == .queue })
+                            .transition(.opacity)
                     }
                 }
-                .transition(.opacity)
                 .frame(width: width, height: max(0, height - headerHeight))
                 .offset(y: expanded ? height : headerHeight)
                 .opacity(expanded ? 0 : 1)
@@ -375,6 +378,13 @@ struct NowPlayingView: View {
         panelTransition += 1
         let transition = panelTransition
         let animation: Animation? = reduceMotion ? nil : .smooth(duration: 0.22)
+        // Opening from the cover, the panel kept from last time is hidden: put the new one in its
+        // place at once, so only the chosen panel rises, without the old one fading out over it.
+        if panel == .artwork, !isPanelAnimating, next != .artwork, contentPanel != next {
+            var swap = Transaction()
+            swap.disablesAnimations = true
+            withTransaction(swap) { contentPanel = next }
+        }
         isPanelAnimating = !reduceMotion
         withAnimation(animation, completionCriteria: .removed) {
             if next != .artwork { contentPanel = next }
