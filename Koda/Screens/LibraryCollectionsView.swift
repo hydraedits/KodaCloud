@@ -3,11 +3,16 @@ import SwiftUI
 
 /// Each category stays available even with no saved collections.
 struct LibraryCollectionsView: View {
-    enum Kind: Hashable { case albums, artists, playlists }
+    enum Kind: String, Hashable { case albums, artists, playlists }
     let kind: Kind
     @Environment(AppModel.self) private var app
     @Environment(Library.self) private var library
-    @AppStorage("koda.library.sort") private var sort: LibrarySort = .recent
+    @AppStorage private var sort: LibrarySort
+
+    init(kind: Kind) {
+        self.kind = kind
+        _sort = AppStorage(wrappedValue: .recent, "koda.library.\(kind.rawValue).sort")
+    }
     @State private var query = ""
     @State private var namingPlaylist = false
     @State private var playlistName = ""
@@ -78,9 +83,11 @@ struct LibraryCollectionsView: View {
 
         .searchable(text: $query, prompt: "Find in \(title)")
         .toolbar {
-            Menu("Sort", systemImage: "arrow.up.arrow.down") {
+            Menu("View Options", systemImage: "line.3.horizontal.decrease") {
                 Picker("Sort By", selection: $sort) {
-                    ForEach(LibrarySort.allCases) { Text($0.title).tag($0) }
+                    ForEach(kind == .albums ? LibrarySort.allCases : [.recent, .title]) { option in
+                        Text(option == .title && kind == .artists ? "Name" : option.title).tag(option)
+                    }
                 }
             }
         }
@@ -139,6 +146,7 @@ struct LibraryGenresView: View {
                 }
             }
         }
+        .listStyle(.plain)
         .navigationTitle("Genres")
         .task(id: artistIDs) {
             loading = true

@@ -102,65 +102,36 @@ struct AlbumView: View {
 
     private var phoneBody: some View {
         let tall = tallCovers
-        return ScrollView {
-            VStack(spacing: 24) {
+        return List {
+            Group {
                 if let tall {
-                    // The tall loop across the top of the page, as Music shows it, the header
-                    // over its foot where it has melted into the page.
                     VStack(spacing: 0) {
                         AlbumMotionArt(covers: tall)
-                        header(showsArtwork: false)
-                            .padding(.top, -132)
+                        header(showsArtwork: false).padding(.top, -132)
                     }
-                } else {
-                    header(showsArtwork: true)
-                }
-
-                AsyncContent(state: state, retry: load, placeholder: .placeholder(summary)) { page in
-                    VStack(alignment: .leading, spacing: 24) {
-                        LazyVStack(spacing: 0) {
-                            ForEach(Array(page.songs.enumerated()), id: \.offset) { index, song in
-                                SongRow(song: song, number: index + 1, showsArtwork: false,
-                                        subtitle: song.artistLine == page.album.artistLine ? durationText(song) : song.artistLine) {
-                                    player.play(page.songs, startAt: index)
-                                }
-                                if index < page.songs.count - 1 {
-                                    Divider().padding(.leading, 40)
-                                }
-                            }
-                        }
-                        .padding(.horizontal, 20)
-
-                        // The record's own details at its foot, as on the back of the sleeve.
-                        let foot = [album.year.map { "Released \($0)" }, page.detailLine].compactMap { $0 }
-                        if !foot.isEmpty {
-                            VStack(alignment: .leading, spacing: 2) {
-                                ForEach(foot, id: \.self) { Text($0) }
-                            }
-                            .font(.scaled(.footnote))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 20)
-                        }
-                        if !moreByArtist.isEmpty, let artist = album.artists.first {
-                            ShelfView(title: "More by \(artist.name)") {
-                                ForEach(moreByArtist) { other in
-                                    ItemCard(item: .album(other),
-                                             subtitle: [other.kind?.rawValue, other.year.map(String.init)].compactMap { $0 }.joined(separator: " · ")) { _ in }
-                                }
-                            }
-                        }
-                        if !page.otherVersions.isEmpty {
-                            ShelfView(title: "Other versions") {
-                                ForEach(page.otherVersions) { other in
-                                    ItemCard(item: .album(other)) { _ in }
-                                }
-                            }
-                        }
-                    }
-                }
+                } else { header(showsArtwork: true) }
             }
-            .padding(.bottom, 32)
+            .listRowInsets(EdgeInsets())
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+
+            AsyncContent(state: state, retry: load, placeholder: .placeholder(summary)) { page in
+                ForEach(Array(page.songs.enumerated()), id: \.offset) { index, song in
+                    SongRow(song: song, number: index + 1, showsArtwork: false,
+                            subtitle: song.artistLine == page.album.artistLine ? durationText(song) : song.artistLine) {
+                        player.play(page.songs, startAt: index)
+                    }
+                    .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 12))
+                    .listRowBackground(Color.clear)
+                }
+                albumFooter(page)
+                    .listRowInsets(EdgeInsets())
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+            }
         }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
         .background { if tall == nil { ArtworkGlow(palette: palette.palette) } }
         .ignoresSafeArea(.container, edges: tall == nil ? [] : .top)
         #if os(iOS)
@@ -194,6 +165,28 @@ struct AlbumView: View {
         #endif
         .task { await palette.load(summary.artwork) }
         .task { if state.value == nil { await load() } }
+    }
+
+    private func albumFooter(_ page: AlbumPage) -> some View {
+        VStack(alignment: .leading, spacing: 24) {
+            let foot = [album.year.map { "Released \($0)" }, page.detailLine].compactMap { $0 }
+            if !foot.isEmpty {
+                VStack(alignment: .leading, spacing: 2) { ForEach(foot, id: \.self) { Text($0) } }
+                    .font(.scaled(.footnote)).foregroundStyle(.secondary).padding(.horizontal, 20)
+            }
+            if !moreByArtist.isEmpty, let artist = album.artists.first {
+                ShelfView(title: "More by \(artist.name)") {
+                    ForEach(moreByArtist) { other in
+                        ItemCard(item: .album(other),
+                                 subtitle: [other.kind?.rawValue, other.year.map(String.init)].compactMap { $0 }.joined(separator: " · ")) { _ in }
+                    }
+                }
+            }
+            if !page.otherVersions.isEmpty {
+                ShelfView(title: "Other versions") { ForEach(page.otherVersions) { other in ItemCard(item: .album(other)) { _ in } } }
+            }
+        }
+        .padding(.vertical, 24)
     }
 
     private func header(showsArtwork: Bool) -> some View {

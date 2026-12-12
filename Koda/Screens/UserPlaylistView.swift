@@ -55,17 +55,14 @@ struct UserPlaylistView: View {
             let finding = !query.isEmpty
             let shown = finding ? LibrarySearch.songs(playlist.songs, matching: query) : playlist.songs
             ForEach(shown) { song in
-                SongRow(song: song) {
+                SongRow(song: song, swipeRemoval: finding ? nil : .playlist(id), swipesEnabled: !editMode.isEditing) {
                     player.play(playlist.songs, startAt: playlist.songs.firstIndex { $0.id == song.id } ?? 0)
                 }
                 // While editing, a tap is the list's: it selects the row.
                 .allowsHitTesting(!editMode.isEditing)
                 .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 12))
                 .listRowSeparator(.hidden)
-                .swipeActions(edge: .leading) {
-                    Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { player.playNext([song]) }
-                        .tint(.indigo)
-                }
+
             }
             .onDelete(perform: finding ? nil : { library.removeSongs(atOffsets: $0, fromPlaylist: id) })
             .onMove(perform: finding ? nil : { library.moveSongs(fromOffsets: $0, toOffset: $1, inPlaylist: id) })

@@ -1,5 +1,7 @@
 # KodaCloud — map for Claude
 
+`Components/SongSwipeActions.swift` shares native iPhone List row actions through `SongRow`: leading Play Next/Add to Queue, trailing Like/Add to Playlist or screen-specific removal. Full swipe execution is disabled, and selecting/reordering disables actions. Playlist, Album and Search song results use native Lists; horizontal shelves retain paging with a Show All route to `SongListView`. Context menus remain the accessible alternative. `LibraryCollectionsView` stores each category's sort separately and limits irrelevant choices. No provider identity or sync mutations are duplicated in views; existing Library/Player APIs handle them.
+
 ## Shared workflow
 
 Read `AGENTS.md` before making changes. It is the canonical issue, branch, validation, handoff, and shipping workflow for both Codex and Claude. See `docs/WORKFLOW.md` for the owner-facing board and resume prompts, and `docs/UPSTREAM.md` for the exact incorporated iKoda baseline. Keep one issue in Working, preserve progress in GitHub, and leave app-change issues open in Test on iPhone until the owner confirms acceptance. These are KodaCloud's instructions; do not restore the upstream author's identity or machine-specific release process when integrating updates.
