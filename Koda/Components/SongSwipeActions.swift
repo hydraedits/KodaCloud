@@ -20,29 +20,41 @@ struct SongSwipeActions: ViewModifier {
         #if os(iOS)
         content
             .swipeActions(edge: .leading, allowsFullSwipe: false) {
-                if enabled {
-                    Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { player.playNext([song]) }
-                        .tint(.indigo)
-                    Button("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") { player.addToQueue([song]) }
-                        .tint(.orange)
-                }
+                if enabled { queueActions }
             }
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                if enabled { libraryActions }
+            }
+            .accessibilityActions {
                 if enabled {
-                    if let removal { removeButton(removal) }
-                    else {
-                        Button(library.isLiked(song) ? "Unlike" : "Like", systemImage: library.isLiked(song) ? "heart.slash" : "heart") {
-                            library.toggleLike(song)
-                        }
-                        .tint(.pink)
-                    }
-                    Button("Add to Playlist", systemImage: "text.badge.plus") { app.addToPlaylist([song]) }
-                        .tint(.blue)
+                    queueActions
+                    libraryActions
                 }
             }
         #else
         content
         #endif
+    }
+
+    private var queueActions: some View {
+        Group {
+            Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { player.playNext([song]) }
+                .tint(.indigo)
+            Button("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") { player.addToQueue([song]) }
+                .tint(.orange)
+        }
+    }
+
+    @ViewBuilder private var libraryActions: some View {
+        if let removal { removeButton(removal) }
+        else {
+            Button(library.isLiked(song) ? "Unlike" : "Like", systemImage: library.isLiked(song) ? "heart.slash" : "heart") {
+                library.toggleLike(song)
+            }
+            .tint(.pink)
+        }
+        Button("Add to Playlist", systemImage: "text.badge.plus") { app.addToPlaylist([song]) }
+            .tint(.blue)
     }
 
     @ViewBuilder private func removeButton(_ removal: Removal) -> some View {

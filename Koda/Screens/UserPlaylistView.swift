@@ -51,11 +51,11 @@ struct UserPlaylistView: View {
             .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 12, trailing: 20))
 
             // While finding, rows are the matches: offsets no longer point into the playlist, so
-            // moving and deleting wait until the search is cleared.
+            // Offset-based moves/deletes wait until search is cleared; swipe removal uses song IDs.
             let finding = !query.isEmpty
             let shown = finding ? LibrarySearch.songs(playlist.songs, matching: query) : playlist.songs
             ForEach(shown) { song in
-                SongRow(song: song, swipeRemoval: finding ? nil : .playlist(id), swipesEnabled: !editMode.isEditing) {
+                SongRow(song: song, swipeRemoval: .playlist(id), swipesEnabled: !editMode.isEditing) {
                     player.play(playlist.songs, startAt: playlist.songs.firstIndex { $0.id == song.id } ?? 0)
                 }
                 // While editing, a tap is the list's: it selects the row.
