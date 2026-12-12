@@ -4,6 +4,8 @@
 
 `QueuePanel` leaves the native List unmasked. Soft native edge effects appear only during an active scroll phase and only at edges with more content beyond them, using scroll geometry to suppress the top/bottom effect at the respective boundary. Idle queues, first/last rows at their boundaries and the scroll indicator remain clear.
 
+The phone Now Playing layout clips panel transitions inside a stable upper viewport. Queue changes crossfade with a smooth 0.35-second animation, while the floating matched cover stays outside the clip; queue rows cannot travel through the scrubber/transport/volume controls. Reduce Motion still disables panel animation.
+
 ## Shared workflow
 
 Read `AGENTS.md` before making changes. It is the canonical issue, branch, validation, handoff, and shipping workflow for both Codex and Claude. See `docs/WORKFLOW.md` for the owner-facing board and resume prompts, and `docs/UPSTREAM.md` for the exact incorporated iKoda baseline. Keep one issue in Working, preserve progress in GitHub, and leave app-change issues open in Test on iPhone until the owner confirms acceptance. These are KodaCloud's instructions; do not restore the upstream author's identity or machine-specific release process when integrating updates.

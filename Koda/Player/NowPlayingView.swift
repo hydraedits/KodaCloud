@@ -69,21 +69,29 @@ struct NowPlayingView: View {
     private var tallLayout: some View {
             VStack(spacing: 0) {
                 topBar
-                switch panel {
-                case .artwork:
-                    Spacer(minLength: 12)
-                    bigArtwork
-                    Spacer(minLength: 12)
-                    titleRow
-                case .lyrics:
-                    compactHeader
-                    LyricsPanel()
-                        .transition(.opacity.combined(with: .move(edge: .bottom)))
-                case .queue:
-                    compactHeader
-                    QueuePanel()
-                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+                // A fixed viewport keeps incoming/outgoing panel content above the controls.
+                // The floating cover is drawn separately, so its matched movement stays intact.
+                ZStack {
+                    VStack(spacing: 0) {
+                        switch panel {
+                        case .artwork:
+                            Spacer(minLength: 12)
+                            bigArtwork
+                            Spacer(minLength: 12)
+                            titleRow
+                        case .lyrics:
+                            compactHeader
+                            LyricsPanel()
+                                .transition(.opacity.combined(with: .move(edge: .bottom)))
+                        case .queue:
+                            compactHeader
+                            QueuePanel()
+                                .transition(.opacity)
+                        }
+                    }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
                 if case .failed(let message) = player.phase {
                     FailureBanner(message: message) { player.resume() }
                         .padding(.top, 12)
@@ -327,7 +335,9 @@ struct NowPlayingView: View {
 
     /// With Reduce Motion the panel changes in place, without the cover travelling across the screen.
     private func setPanel(_ next: Panel) {
-        withAnimation(reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.85)) { panel = next }
+        let animation: Animation? = reduceMotion ? nil :
+            (next == .queue || panel == .queue ? .smooth(duration: 0.35) : .spring(response: 0.45, dampingFraction: 0.85))
+        withAnimation(animation) { panel = next }
     }
 }
 
