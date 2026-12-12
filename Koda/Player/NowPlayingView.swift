@@ -122,17 +122,11 @@ struct NowPlayingView: View {
                 .allowsHitTesting(!isPanelAnimating && !expanded)
                 .accessibilityHidden(expanded || isPanelAnimating)
 
-                Button { setPanel(.artwork) } label: {
-                    Color.clear.contentShape(.rect)
-                }
-                    .buttonStyle(.plain)
+                Color.clear
                     .frame(width: expanded ? coverSide : 64, height: expanded ? coverSide : 64)
                     .matchedGeometryEffect(id: "artwork", in: artworkSpace)
                     .position(x: expanded ? width / 2 : 32,
                               y: expanded ? 12 + coverSpace / 2 : headerHeight / 2)
-                    .allowsHitTesting(!expanded)
-                    .accessibilityHidden(expanded)
-                    .accessibilityLabel("Show Album Artwork")
 
                 // One persistent header keeps the heart and text together on reversals.
                 // Its typography, position and fade follow the same panel transaction.
@@ -144,6 +138,18 @@ struct NowPlayingView: View {
                               y: expanded ? height - detailsHeight / 2 : headerHeight / 2)
                     .allowsHitTesting(!isPanelAnimating)
                     .accessibilityHidden(isPanelAnimating)
+
+                // Keep hit testing independent of the floating cover's matched transform.
+                Button { setPanel(.artwork) } label: {
+                    Color.clear
+                        .frame(width: 64, height: 64)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .position(x: 32, y: headerHeight / 2)
+                .allowsHitTesting(!expanded)
+                .accessibilityHidden(expanded)
+                .accessibilityLabel("Show Album Artwork")
             }
         }
     }
