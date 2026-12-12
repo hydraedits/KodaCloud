@@ -76,8 +76,6 @@ struct NowPlayingView: View {
                 tallPanel
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .clipped()
-                    .allowsHitTesting(!isPanelAnimating)
-                    .accessibilityHidden(isPanelAnimating)
                 if case .failed(let message) = player.phase {
                     FailureBanner(message: message) { player.resume() }
                         .padding(.top, 12)
@@ -124,20 +122,28 @@ struct NowPlayingView: View {
                 .allowsHitTesting(!isPanelAnimating && !expanded)
                 .accessibilityHidden(expanded || isPanelAnimating)
 
-                Color.clear
+                Button { setPanel(.artwork) } label: {
+                    Color.clear.contentShape(.rect)
+                }
+                    .buttonStyle(.plain)
                     .frame(width: expanded ? coverSide : 64, height: expanded ? coverSide : 64)
                     .matchedGeometryEffect(id: "artwork", in: artworkSpace)
                     .position(x: expanded ? width / 2 : 32,
                               y: expanded ? 12 + coverSpace / 2 : headerHeight / 2)
+                    .allowsHitTesting(!expanded)
+                    .accessibilityHidden(expanded)
+                    .accessibilityLabel("Show Album Artwork")
 
                 // One persistent header keeps the heart and text together on reversals.
                 // Its typography, position and fade follow the same panel transaction.
                 songLines(title: expanded ? .title3.bold() : .headline,
                           byline: expanded ? .title3 : .subheadline)
                     .modifier(PlayerDetailsFade(progress: expanded ? 0 : 1))
-                .frame(width: max(0, width - (expanded ? 0 : 78)), height: detailsHeight)
-                .position(x: (width + (expanded ? 0 : 78)) / 2,
-                          y: expanded ? height - detailsHeight / 2 : headerHeight / 2)
+                    .frame(width: max(0, width - (expanded ? 0 : 78)), height: detailsHeight)
+                    .position(x: (width + (expanded ? 0 : 78)) / 2,
+                              y: expanded ? height - detailsHeight / 2 : headerHeight / 2)
+                    .allowsHitTesting(!isPanelAnimating)
+                    .accessibilityHidden(isPanelAnimating)
             }
         }
     }
@@ -281,7 +287,8 @@ struct NowPlayingView: View {
             // The full-screen loop takes the square cover's place.
             .opacity(showsMotionArt && (isWide || panel == .artwork) ? 0 : 1)
             .animation(.smooth(duration: 0.6), value: hasTallArt)
-            .onTapGesture { if !big && !isPanelAnimating { setPanel(.artwork) } }
+            // The visible compact placeholder owns the button's actual hit area.
+            .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
 
