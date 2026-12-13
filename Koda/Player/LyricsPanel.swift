@@ -32,16 +32,11 @@ struct LyricsPanel: View {
                 ContentUnavailableView("No Lyrics", systemImage: "quote.bubble", description: Text("Lyrics for this song aren't available."))
                     .foregroundStyle(Color.primary)
             case .loaded(.plain(let text)?):
-                ScrollView {
-                    Text(text)
-                        .font(.scaled(.title3).weight(.semibold))
-                        .lineSpacing(6)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.vertical, 12)
-                }
-                .scrollIndicators(.hidden)
+                PlainLyrics(text: text)
+                    .id(request)
             case .loaded(.synced(let lines)?):
                 SyncedLyrics(lines: lines)
+                    .id(request)
             }
         }
         .frame(maxHeight: .infinity)
@@ -50,15 +45,15 @@ struct LyricsPanel: View {
             let asked = request
             state = .loading
             let found = await app.lyrics.lyrics(for: song, sources: app.settings.lyricsSources)
-            guard player.current?.id == song.id else { return }
-            state = .loaded(found)
-            Self.shownLast = (asked, found)
+            guard !Task.isCancelled, request == asked else { return }
+            state = .loaded(found?.normalized)
+            Self.shownLast = (asked, found?.normalized)
         }
     }
 }
 
 /// What the panel looks lyrics up for; a change of song or of sources looks again.
-private struct LyricsRequest: Equatable {
+private struct LyricsRequest: Hashable {
     var songId: String?
     var sources: [LyricsSource]
 }

@@ -1,7 +1,5 @@
 import KodaCore
 import SwiftUI
-import Translation
-import os
 
 /// Synced lyrics that follow the song. Word-timed lines fill word by word as
 /// they are sung: each word lights up from its left edge, rises a touch as it
@@ -20,16 +18,6 @@ struct SyncedLyrics: View {
     @State private var topFade: CGFloat = 0
     static let topFadeHeight: CGFloat = 56
     @State private var shareFrom: ShareStart?
-    /// The lyrics' language, told from all their lines.
-    @State private var language: String?
-    /// Each line in Latin letters, by line id, for lyrics in another script.
-    @State private var pronunciations: [Int: String] = [:]
-    /// Each line in the listener's language, by line id, once translated.
-    @State private var translations: [Int: String] = [:]
-    /// Set while translation is wanted and possible: the system translates on the device,
-    /// asking first to download the languages if they aren't yet.
-    @State private var translating: TranslationSession.Configuration?
-
     private struct ShareStart: Identifiable {
         let line: Int
         let song: Song
@@ -40,243 +28,109 @@ struct SyncedLyrics: View {
     private var offset: TimeInterval { player.current.map { library.lyricsOffset(for: $0.id) } ?? 0 }
     private var hasDuet: Bool { lines.contains { $0.voice != .lead } }
 
-    /// Whether Translation can take these lyrics into the listener's language; nil until asked.
-    @State private var translatable: Bool?
-
-    /// The listener's own language: the device's first, not `Locale.current`, which follows the
-    /// languages Koda is localized into (English only), so a Korean listener read as English.
-    static var listenerLanguage: Locale.Language {
-        Locale.preferredLanguages.first.map(Locale.Language.init(identifier:)) ?? Locale.current.language
-    }
-
-    /// Lyrics in a language other than the listener's, in a pair Translation supports.
-    private var canTranslate: Bool {
-        guard let language, let code = Locale.Language(identifier: language).languageCode else { return false }
-        return code != Self.listenerLanguage.languageCode && translatable == true
-    }
-
-    /// The line under a line, as chosen and available.
-    private func extra(for line: LyricLine) -> String? {
-        switch app.settings.lyricsExtra {
-        case .off: nil
-        case .translation: canTranslate ? translations[line.id] : nil
-        case .pronunciation: pronunciations[line.id]
-        }
-    }
-
-    /// What can go under the lines of these lyrics; Off always.
-    private var extraChoices: [AppSettings.LyricsExtra] {
-        AppSettings.LyricsExtra.allCases.filter { choice in
-            switch choice {
-            case .off: true
-            case .translation: canTranslate
-            case .pronunciation: !pronunciations.isEmpty
-            }
-        }
-    }
-
     /// Lead the audio slightly so a line lights up as it is sung, not after.
     static let lead: TimeInterval = 0.15
     /// How far past the panel's sides the lyrics may draw: Now Playing's own side margin.
     static let bleed: CGFloat = 24
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 0.1)) { context in
-            let time = player.position(at: context.date) + Self.lead - offset
-            let current = Lyrics.index(of: time, in: lines)
-            let interlude = Interlude(lines: lines, current: current, time: time)
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 26) {
-                        if let interlude, interlude.after == nil {
-                            InterludeDots(interlude: interlude).id("interlude")
-                        }
-                        ForEach(lines) { line in
-                            let isCurrent = line.id == current && interlude == nil
-                            LyricRow(line: line, isCurrent: isCurrent, distance: current.map { abs(line.id - $0) } ?? line.id + 1,
-                                     hasDuet: hasDuet, offset: offset, style: LyricsStyle(app.settings), player: player,
-                                     extra: extra(for: line))
-                                .id(line.id)
-                                .contentShape(.rect)
-                                .onTapGesture {
-                                    player.seek(to: max(0, line.time + offset))
-                                    userScrolled = false
-                                }
-                                .contextMenu {
-                                    if let song = player.current, !line.text.isEmpty {
-                                        Button("Share Lyrics…", systemImage: "square.and.arrow.up") {
-                                            shareFrom = ShareStart(line: line.id, song: song)
-                                        }
-                                        Button("Play from Here", systemImage: "play") {
-                                            player.seek(to: max(0, line.time + offset))
-                                            userScrolled = false
-                                        }
-                                    }
-                                }
-                            if let interlude, interlude.after == line.id {
+        LyricsExtras(lines: lines, horizontalInset: Self.bleed + 8) { extras in
+            TimelineView(.periodic(from: .now, by: 0.1)) { context in
+                let time = player.position(at: context.date) + Self.lead - offset
+                let current = Lyrics.index(of: time, in: lines)
+                let interlude = Interlude(lines: lines, current: current, time: time)
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 26) {
+                            if let interlude, interlude.after == nil {
                                 InterludeDots(interlude: interlude).id("interlude")
                             }
+                            ForEach(lines) { line in
+                                let isCurrent = line.id == current && interlude == nil
+                                LyricRow(line: line, isCurrent: isCurrent, distance: current.map { abs(line.id - $0) } ?? line.id + 1,
+                                         hasDuet: hasDuet, offset: offset, style: LyricsStyle(app.settings), player: player,
+                                         extra: extras[line.id])
+                                    .id(line.id)
+                                    .contentShape(.rect)
+                                    .onTapGesture {
+                                        player.seek(to: max(0, line.time + offset))
+                                        userScrolled = false
+                                    }
+                                    .contextMenu {
+                                        if let song = player.current, !line.text.isEmpty {
+                                            Button("Share Lyrics…", systemImage: "square.and.arrow.up") {
+                                                shareFrom = ShareStart(line: line.id, song: song)
+                                            }
+                                            Button("Play from Here", systemImage: "play") {
+                                                player.seek(to: max(0, line.time + offset))
+                                                userScrolled = false
+                                            }
+                                        }
+                                    }
+                                if let interlude, interlude.after == line.id {
+                                    InterludeDots(interlude: interlude).id("interlude")
+                                }
+                            }
                         }
+                        // The first line starts right under the song; the room below lets the
+                        // last lines still reach the reading position a third of the way down.
+                        .padding(.top, 12)
+                        .padding(.bottom, 380)
+                        .padding(.horizontal, SyncedLyrics.bleed)
+                        .animation(.spring(response: 0.5, dampingFraction: 0.85), value: current)
+                        .animation(.spring(response: 0.45, dampingFraction: 0.8), value: interlude?.after)
                     }
-                    // The first line starts right under the song; the room below lets the
-                    // last lines still reach the reading position a third of the way down.
-                    .padding(.top, 12)
-                    .padding(.bottom, 380)
-                    .padding(.horizontal, SyncedLyrics.bleed)
-                    .animation(.spring(response: 0.5, dampingFraction: 0.85), value: current)
-                    .animation(.spring(response: 0.45, dampingFraction: 0.8), value: interlude?.after)
-                }
-                .scrollIndicators(.hidden)
-                .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, scrolled in
-                    topFade = min(max(scrolled, 0), Self.topFadeHeight)
-                }
-                .onScrollPhaseChange { _, phase in
-                    if phase == .interacting { userScrolled = true }
-                }
-                .onChange(of: current) { _, index in
-                    guard let index, !userScrolled else { return }
-                    withAnimation(.spring(response: 0.55, dampingFraction: 0.9)) { proxy.scrollTo(index, anchor: UnitPoint(x: 0, y: 0.32)) }
-                }
-                .onChange(of: userScrolled) { _, scrolled in
-                    guard !scrolled, let current else { return }
-                    withAnimation(.spring(response: 0.55, dampingFraction: 0.9)) { proxy.scrollTo(current, anchor: UnitPoint(x: 0, y: 0.32)) }
-                }
-                .onAppear {
-                    if let current { proxy.scrollTo(current, anchor: UnitPoint(x: 0, y: 0.32)) }
+                    .scrollIndicators(.hidden)
+                    .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, scrolled in
+                        topFade = min(max(scrolled, 0), Self.topFadeHeight)
+                    }
+                    .onScrollPhaseChange { _, phase in
+                        if phase == .interacting { userScrolled = true }
+                    }
+                    .onChange(of: current) { _, index in
+                        guard let index, !userScrolled else { return }
+                        withAnimation(.spring(response: 0.55, dampingFraction: 0.9)) { proxy.scrollTo(index, anchor: UnitPoint(x: 0, y: 0.32)) }
+                    }
+                    .onChange(of: userScrolled) { _, scrolled in
+                        guard !scrolled, let current else { return }
+                        withAnimation(.spring(response: 0.55, dampingFraction: 0.9)) { proxy.scrollTo(current, anchor: UnitPoint(x: 0, y: 0.32)) }
+                    }
+                    .onAppear {
+                        if let current { proxy.scrollTo(current, anchor: UnitPoint(x: 0, y: 0.32)) }
+                    }
                 }
             }
-        }
-        // Lines fade as they pass under the song, but only once there are lines up there: at the
-        // top a fixed fade washed out the first line, which rests right under the title.
-        .mask {
-            VStack(spacing: 0) {
-                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
-                    .frame(height: topFade)
-                LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.83), .init(color: .clear, location: 1)],
-                               startPoint: .top, endPoint: .bottom)
+            // Lines fade as they pass under the song, but only once there are lines up there: at the
+            // top a fixed fade washed out the first line, which rests right under the title.
+            .mask {
+                VStack(spacing: 0) {
+                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                        .frame(height: topFade)
+                    LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.83), .init(color: .clear, location: 1)],
+                                   startPoint: .top, endPoint: .bottom)
+                }
             }
-        }
-        // The lyrics run out to the screen edges, padded back in line with the rest of the
-        // player, so a glowing or swelling word at either edge is not cut off by the scroll view.
-        .padding(.horizontal, -Self.bleed)
-        .overlay(alignment: .bottomTrailing) {
-            if userScrolled {
-                Button("Follow", systemImage: "arrow.down.to.line") { userScrolled = false }
-                    .font(.scaled(.footnote).weight(.semibold))
-                    .buttonStyle(.glass)
-                    .padding(.vertical, 8)
-                    .padding(.horizontal, Self.bleed + 8)
-                    .transition(.scale.combined(with: .opacity))
+            // The lyrics run out to the screen edges, padded back in line with the rest of the
+            // player, so a glowing or swelling word at either edge is not cut off by the scroll view.
+            .padding(.horizontal, -Self.bleed)
+            .overlay(alignment: .bottomTrailing) {
+                if userScrolled {
+                    Button("Follow", systemImage: "arrow.down.to.line") { userScrolled = false }
+                        .font(.scaled(.footnote).weight(.semibold))
+                        .buttonStyle(.glass)
+                        .padding(.vertical, 8)
+                        .padding(.horizontal, Self.bleed + 8)
+                        .transition(.scale.combined(with: .opacity))
+                }
             }
+            .animation(.spring(response: 0.35, dampingFraction: 0.8), value: userScrolled)
         }
-        .overlay(alignment: .bottomLeading) {
-            if extraChoices.count > 1 { extraMenu }
-        }
-        .animation(.spring(response: 0.35, dampingFraction: 0.8), value: userScrolled)
-        .animation(.smooth, value: app.settings.lyricsExtra)
-        .task(id: lines) { await readLanguage() }
-        .onChange(of: app.settings.lyricsExtra) { updateTranslation() }
-        .translationTask(translating, action: Self.translator(lines, into: $translations))
         .sheet(item: $shareFrom) { start in
             LyricsShareSheet(lines: lines, song: start.song, startingAt: start.line)
                 .appEnvironment(app)
                 .environment(\.colorScheme, .dark)
         }
     }
-}
-
-extension SyncedLyrics {
-    /// Translation or Pronunciation under each line, as Music offers them for lyrics in
-    /// another language or script; shown only when one of them is possible.
-    private var extraMenu: some View {
-        Menu {
-            Picker("Under Each Line", selection: Binding(get: { app.settings.lyricsExtra }, set: { app.settings.lyricsExtra = $0 })) {
-                ForEach(extraChoices) { choice in
-                    Label(choice.title, systemImage: choice.systemImage).tag(choice)
-                }
-            }
-        } label: {
-            Image(systemName: "translate")
-                .font(.scaled(.footnote).weight(.semibold))
-                .frame(width: 34, height: 34)
-        }
-        .menuIndicator(.hidden)
-        .buttonStyle(.glass)
-        .buttonBorderShape(.circle)
-        .padding(.vertical, 8)
-        .padding(.horizontal, Self.bleed + 8)
-        .accessibilityLabel("Translation and Pronunciation")
-    }
-
-    /// The language and the pronunciations are worked out once per lyrics, off the main thread.
-    private func readLanguage() async {
-        translations = [:]
-        translating = nil
-        translatable = nil
-        let ids = lines.map(\.id)
-        let texts = lines.map(\.text)
-        let (found, said) = await Task.detached(priority: .userInitiated) { () -> (String?, [Int: String]) in
-            let language = LyricsRomanizer.language(of: texts)
-            guard LyricsRomanizer.needsRomanization(texts) else { return (language, [:]) }
-            var said: [Int: String] = [:]
-            for (id, text) in zip(ids, texts) {
-                if let latin = LyricsRomanizer.romanize(text, language: language) { said[id] = latin }
-            }
-            return (language, said)
-        }.value
-        guard !Task.isCancelled else { return }
-        var supported = false
-        if let found {
-            let status = await LanguageAvailability().status(from: Locale.Language(identifier: found), to: Self.listenerLanguage)
-            supported = status != .unsupported
-        }
-        guard !Task.isCancelled else { return }
-        language = found
-        translatable = supported
-        pronunciations = said
-        updateTranslation()
-    }
-
-    /// The session is the system's and isn't sendable, so the translating is done outside the
-    /// main actor, in a closure made here, and only the results come back to it.
-    nonisolated private static func translator(_ lines: [LyricLine], into store: Binding<[Int: String]>) -> @concurrent (TranslationSession) async -> Void {
-        { @concurrent session in
-            let requests = lines.filter { !$0.text.trimmingCharacters(in: .whitespaces).isEmpty }
-                .map { TranslationSession.Request(sourceText: $0.text, clientIdentifier: String($0.id)) }
-            var found: [Int: String] = [:]
-            do {
-                for response in try await session.translations(from: requests) {
-                    if let id = response.clientIdentifier.flatMap(Int.init) { found[id] = response.targetText }
-                }
-            } catch {
-                // One line the model can't take fails the whole batch, so go line by line.
-                TranslationLog.logger.error("Lyrics batch failed: \(String(describing: error), privacy: .public)")
-                for request in requests {
-                    guard let response = try? await session.translate(request.sourceText),
-                          let id = request.clientIdentifier.flatMap(Int.init) else { continue }
-                    found[id] = response.targetText
-                }
-                if found.isEmpty { TranslationLog.logger.error("No lyrics line translated") }
-            }
-            let translated = found
-            await MainActor.run { withAnimation(.smooth) { store.wrappedValue = translated } }
-        }
-    }
-
-    private func updateTranslation() {
-        guard app.settings.lyricsExtra == .translation, canTranslate, let language else {
-            translating = nil
-            return
-        }
-        // Off clears it, so picking Translation again after a failure (a download declined) asks once more.
-        if translating == nil, translations.isEmpty {
-            translating = TranslationSession.Configuration(source: Locale.Language(identifier: language), target: Self.listenerLanguage)
-        }
-    }
-}
-
-private nonisolated enum TranslationLog {
-    static let logger = Logger(subsystem: "Koda", category: "Translation")
 }
 
 /// A gap in the singing long enough to show the dots: before the first line, or after `after`.

@@ -136,3 +136,68 @@ import Testing
         #expect(LyricsRomanizer.language(of: lines) == "ja")
     }
 }
+
+@Suite struct LyricsTimingFallbackTests {
+    @Test func zeroStampedProviderRowsArePlainAndNeverFollowTheLastRow() throws {
+        // The reported YouLyPlus response has type None and 69 zero-stamped rows, without words.
+        let rows = (0..<69).map { ["time": 0, "duration": 0, "text": "Fixture line \($0)", "syllabus": []] as [String: Any] }
+        let data = try JSONSerialization.data(withJSONObject: ["type": "None", "lyrics": rows])
+        let lines = try #require(Lyrics.parseYouLyPlus(try JSON(data: data)))
+        guard case .plain(let text) = Lyrics.synced(lines).normalized else {
+            Issue.record("Untimed provider rows must use the plain reader")
+            return
+        }
+        #expect(text.components(separatedBy: "\n").count == 69)
+        #expect(text.hasPrefix("Fixture line 0\n"))
+        #expect(text.hasSuffix("Fixture line 68"))
+        #expect(Lyrics.index(of: 0, in: lines) == nil)
+        #expect(Lyrics.index(of: 90, in: lines) == nil)
+        #expect(Lyrics.synced(lines).quality == 0)
+    }
+
+    @Test func timestampWrappersCannotUpgradePlainTextToSyncedQuality() throws {
+        let lrc = "[00:00.00]First fixture line\n[00:00.00]Second fixture line"
+        #expect(Lyrics.parseAny(lrc) == .plain("First fixture line\nSecond fixture line"))
+        let body = try JSONSerialization.data(withJSONObject: ["syncedLyrics": lrc])
+        #expect(LyricsClient.lrclibLyrics(from: try JSON(data: body))?.quality == 0)
+        let wrapped = try JSONSerialization.data(withJSONObject: ["ttml": "<tt><body><p begin='0'>First fixture line</p><p begin='0'>Second fixture line</p></body></tt>"])
+        #expect(LyricsClient.decodeWrapped(wrapped)?.quality == 0)
+    }
+
+    @Test func brokenWordsFallBackToLineTimingWithoutLosingText() throws {
+        let lines = Lyrics.parseLRC("[00:10.00]<00:00.00>First <00:00.00>fixture\n[00:20.00]Next fixture")
+        let normalized = Lyrics.synced(lines).normalized
+        guard case .synced(let usable) = normalized else {
+            Issue.record("Valid line timing must survive broken word timing")
+            return
+        }
+        #expect(normalized.quality == 1)
+        #expect(usable[0].text == "First fixture")
+        #expect(usable[0].words.isEmpty)
+        #expect(Lyrics.index(of: 15, in: usable) == 0)
+        #expect(Lyrics.index(of: 20, in: usable) == 1)
+    }
+
+    @Test func invalidAndUnorderedTimesKeepTextButDisableFollowing() {
+        for times in [[0.0, .nan], [-1.0, 10], [20.0, 10], [5.0, 5]] {
+            let lines = zip(times.indices, times).map { LyricLine(id: $0, time: $1, text: "Fixture \($0)") }
+            #expect(Lyrics.synced(lines).normalized == .plain("Fixture 0\nFixture 1"))
+            #expect(Lyrics.index(of: 100, in: lines) == nil)
+        }
+    }
+
+    @Test func realLineWordAndSimultaneousDuetTimingRemainUsable() {
+        let lines = Lyrics.parseLRC("[00:10.00]Lead\n[00:10.00]Duet\n[00:20.00]<00:20.00>Word <00:20.50>timing")
+        guard case .synced(let usable) = Lyrics.synced(lines).normalized else {
+            Issue.record("Usable timings must remain synced")
+            return
+        }
+        #expect(usable[2].isWordTimed)
+        #expect(Lyrics.index(of: 5, in: usable) == nil)
+        #expect(Lyrics.index(of: 10, in: usable) == 1)
+        #expect(Lyrics.index(of: 21, in: usable) == 2)
+        #expect(Lyrics.index(of: .nan, in: usable) == nil)
+        let single = [LyricLine(id: 0, time: 0, text: "Fixture", words: [LyricWord(text: "Fixture", start: 0, end: 1)])]
+        #expect(Lyrics.index(of: 0, in: single) == 0)
+    }
+}

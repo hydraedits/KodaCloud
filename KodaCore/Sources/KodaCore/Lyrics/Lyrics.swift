@@ -60,9 +60,42 @@ public enum Lyrics: Sendable, Equatable {
     case synced([LyricLine])
     case plain(String)
 
+    /// Providers sometimes wrap plain lyrics in timestamped rows with every time set to zero.
+    /// Keep their text, but never seek or follow those placeholders as if the last row is sung.
+    public var normalized: Lyrics {
+        guard case .synced(let lines) = self else { return self }
+        guard Self.hasUsableTiming(lines) else {
+            return .plain(lines.map(\.text).joined(separator: "\n"))
+        }
+        return .synced(lines.map { line in
+            var line = line
+            // A usable line start still works when individual word timing is missing or broken.
+            if !Self.hasUsableWords(line.words, from: line.time) { line.words = [] }
+            if !Self.hasUsableWords(line.background, from: line.time) { line.background = [] }
+            return line
+        })
+    }
+
+    public static func hasUsableTiming(_ lines: [LyricLine]) -> Bool {
+        guard let first = lines.first,
+              lines.allSatisfy({ $0.time.isFinite && $0.time >= 0 }),
+              zip(lines, lines.dropFirst()).allSatisfy({ $0.time <= $1.time }) else { return false }
+        if lines.count == 1 {
+            return first.time > 0 || first.end.map { $0.isFinite && $0 > first.time } == true
+                || hasUsableWords(first.words, from: first.time)
+        }
+        return lines.last!.time > first.time
+    }
+
+    private static func hasUsableWords(_ words: [LyricWord], from start: TimeInterval) -> Bool {
+        !words.isEmpty && words.allSatisfy { $0.start.isFinite && $0.end.isFinite && $0.start >= start && $0.end > $0.start }
+            && zip(words, words.dropFirst()).allSatisfy { $0.start <= $1.start }
+            && (words.count == 1 || words.last!.start > words[0].start)
+    }
+
     /// Word timing beats line timing beats none.
     var quality: Int {
-        switch self {
+        switch normalized {
         case .plain: 0
         case .synced(let lines): lines.contains(where: \.isWordTimed) ? 2 : 1
         }
@@ -70,6 +103,7 @@ public enum Lyrics: Sendable, Equatable {
 
     /// The line playing at `time`: the last one that has started.
     public static func index(of time: TimeInterval, in lines: [LyricLine]) -> Int? {
+        guard time.isFinite, hasUsableTiming(lines) else { return nil }
         var low = 0, high = lines.count - 1, found: Int?
         while low <= high {
             let mid = (low + high) / 2
