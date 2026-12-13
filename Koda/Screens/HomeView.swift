@@ -63,6 +63,8 @@ final class HomeModel {
     /// Songs played often, but not for a month.
     private(set) var forgotten: [Song] = []
     private(set) var spotlight: Spotlight?
+    /// The next artists for the card, should the listener Suggest Less of the one on it.
+    private var spotlightAlternatives: [Spotlight] = []
     /// When Home last loaded, so a window coming back to it after a long while can refresh it.
     private(set) var loadedAt: Date?
     /// What's shown came from the last launch's snapshot and hasn't been refreshed yet.
@@ -236,16 +238,27 @@ final class HomeModel {
             similar = likes
         }
         if let motion {
-            let found = await Self.spotlight(from: Array(ordered.prefix(4)), photos: artistPhotos, motion: motion)
-            if found != spotlight { withAnimation(.smooth) { spotlight = found } }
+            // Artists the listener asked to hear less of are never featured.
+            let featurable = ordered.filter { !hidden.hides(ArtistRef(id: $0.artist.id, name: $0.artist.name)) }
+            let found = await Self.spotlights(from: Array(featurable.prefix(4)), photos: artistPhotos, motion: motion)
+            spotlightAlternatives = Array(found.dropFirst())
+            if found.first != spotlight { withAnimation(.smooth) { spotlight = found.first } }
         } else {
             spotlight = nil
         }
     }
 
-    /// The first of the top artists whose Apple artist has a wide moving portrait. Their pages,
+    /// Suggest Less on the Because You Play card: the artist joins Suggest Less (undone in
+    /// Settings), and the next of the top artists with a moving portrait takes the card.
+    func suggestLess(_ artist: ArtistSummary, library: Library) {
+        library.hide(artist: ArtistRef(id: artist.id, name: artist.name))
+        spotlightAlternatives.removeAll { $0.artist.id == artist.id }
+        withAnimation(.smooth) { spotlight = spotlightAlternatives.isEmpty ? nil : spotlightAlternatives.removeFirst() }
+    }
+
+    /// The top artists whose Apple artist has a wide moving portrait, in order. Their pages,
     /// already read, tell their Apple artist from others of the same name.
-    private static func spotlight(from pages: [ArtistPage], photos: [String: Artwork], motion: MotionArtwork) async -> Spotlight? {
+    private static func spotlights(from pages: [ArtistPage], photos: [String: Artwork], motion: MotionArtwork) async -> [Spotlight] {
         let found = await withTaskGroup(of: (Int, AppleArtist?).self) { group in
             for (index, page) in pages.enumerated() {
                 let id = page.artist.id, name = page.artist.name
@@ -256,12 +269,11 @@ final class HomeModel {
             for await (index, artist) in group { if let artist { byIndex[index] = artist } }
             return byIndex
         }
-        for (index, page) in pages.enumerated() {
-            guard let apple = found[index], apple.motion?.masters[.wide] != nil else { continue }
+        return pages.enumerated().compactMap { index, page in
+            guard let apple = found[index], apple.motion?.masters[.wide] != nil else { return nil }
             let artist = ArtistSummary(id: page.artist.id, name: page.artist.name, artwork: photos[page.artist.id] ?? page.artist.artwork)
             return Spotlight(artist: artist, apple: apple)
         }
-        return nil
     }
 
     static func latestShelf(_ releases: [AlbumSummary]) -> Shelf {
@@ -318,13 +330,6 @@ struct HomeView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 0) {
-                TabPageHeader {
-                    HStack(spacing: 12) {
-                        if app.settings.videoModeEnabled { ModeToggle() }
-                        Spacer()
-                        ProfileToolbarButton { app.isProfilePresented = true }
-                    }
-                }
                 Group {
                     switch model.state {
                     case .loading:
@@ -358,7 +363,22 @@ struct HomeView: View {
             .animation(.smooth, value: model.state.value == nil)
             }
         }
-        .scrollingTabRoot()
+        // A native title and toolbar, as on Library: every tab's title sits at the same height,
+        // and coming back from a page slides the bar across instead of blurring the title.
+        #if os(iOS)
+        // Music or videos, large, where the other tabs have their titles. (A title menu
+        // would shrink the title to the small centred kind.)
+        .tabRootTitle(app.settings.videoModeEnabled ? app.settings.mode.title : "Home") {
+            if app.settings.videoModeEnabled { ModeToggle() }
+        }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                ProfileToolbarButton { app.isProfilePresented = true }
+            }
+            .sharedBackgroundVisibility(.hidden)
+        }
+        #endif
+        .background(.background)
         .refreshable {
             await app.music.clearPageCache()
             await load()
@@ -404,7 +424,8 @@ struct HomeView: View {
                 }
             }
         }
-        if let spotlight = model.spotlight {
+        if let spotlight = model.spotlight,
+           !library.isHidden(artist: ArtistRef(id: spotlight.artist.id, name: spotlight.artist.name)) {
             ArtistSpotlight(spotlight: spotlight)
                 .padding(.horizontal, 20)
                 .transition(.opacity)
@@ -475,6 +496,8 @@ struct HomeView: View {
 /// page, zooming out of the card.
 struct ArtistSpotlight: View {
     let spotlight: HomeModel.Spotlight
+    @Environment(AppModel.self) private var app
+    @Environment(Library.self) private var library
     @State private var onScreen = false
 
     var body: some View {
@@ -514,7 +537,11 @@ struct ArtistSpotlight: View {
         }
         .buttonStyle(.plain)
         .onScrollVisibilityChange(threshold: 0.5) { onScreen = $0 }
-        .contextMenu { CollectionMenuItems(item: .artist(artist)) } preview: { CollectionPreview(item: .artist(artist)) }
+        .contextMenu {
+            CollectionMenuItems(item: .artist(artist))
+            Divider()
+            Button("Suggest Less", systemImage: "hand.thumbsdown") { app.home.suggestLess(artist, library: library) }
+        } preview: { CollectionPreview(item: .artist(artist)) }
         .accessibilityLabel("\(artist.name), because you play them")
     }
 

@@ -134,6 +134,8 @@ struct SearchView: View {
             }
         }
         .listStyle(.plain)
+        // Results open on a tap, as Music's do, without a disclosure arrow on each row.
+        .navigationLinkIndicatorVisibility(.hidden)
         .environment(\.defaultMinListRowHeight, 0)
         .contentMargins(.top, headerHeight, for: .scrollContent)
         .scrollContentBackground(.hidden)
@@ -393,7 +395,7 @@ struct SearchResultsView: View {
         case .songs: songList(found.songs + found.videos)
         case .albums: grid(found.albums.map(MusicItem.album))
         case .artists: artistList(found.artists)
-        case .playlists: grid(found.playlists.map(MusicItem.playlist))
+        case .playlists: playlistList(found.playlists)
         }
     }
 
@@ -466,13 +468,39 @@ struct SearchResultsView: View {
         .padding(.horizontal, 20)
     }
 
+    /// Two columns, centred, with the same margin on each side; the cards open without a
+    /// disclosure arrow beside them.
     private func grid(_ items: [MusicItem]) -> some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 200), spacing: 16, alignment: .top)], spacing: 20) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16, alignment: .top), count: 2), spacing: 20) {
             ForEach(items) { item in
                 ItemCard(item: item, width: 160) { player.startRadio(from: $0) }
             }
         }
         .padding(.horizontal, 20)
+        .listRowInsets(EdgeInsets())
+        .listRowSeparator(.hidden)
+    }
+
+    /// Playlists as Music lists them in search: a row each, the cover, its name, and what it is.
+    private func playlistList(_ playlists: [PlaylistSummary]) -> some View {
+        ForEach(playlists) { playlist in
+            NavigationLink(value: Route.playlist(playlist)) {
+                HStack(spacing: 12) {
+                    ArtworkView(artwork: playlist.artwork, size: 56, cornerRadius: 6)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(playlist.title).font(.scaled(.body)).foregroundStyle(.primary).lineLimit(1)
+                        Text((["Playlist"] + [playlist.subtitle].compactMap { $0 }.filter { !$0.isEmpty }).joined(separator: " · "))
+                            .font(.scaled(.subheadline)).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .contextMenu { CollectionMenuItems(item: .playlist(playlist)) } preview: { CollectionPreview(item: .playlist(playlist)) }
+            .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
+            .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] + 68 }
+        }
     }
 }
 

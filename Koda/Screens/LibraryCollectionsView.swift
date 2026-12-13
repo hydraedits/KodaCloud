@@ -48,36 +48,30 @@ struct LibraryCollectionsView: View {
                         .contextMenu { CollectionMenuItems(item: .artist(artist)) }
                 }
             case .playlists:
-                Button("New Playlist", systemImage: "plus") { playlistName = ""; namingPlaylist = true }
-                if app.roster.active.isSignedIn {
-                    NavigationLink { YouTubeAccountPlaylistsView() } label: { Label("YouTube Playlists", systemImage: "play.rectangle") }
+                // As Music lists them: one list, a larger cover and the name, no sections. New
+                // Playlist is the + beside the sort button.
+                if app.roster.active.isSignedIn, matches == nil {
+                    NavigationLink { YouTubeAccountPlaylistsView() } label: {
+                        playlistRow(title: "YouTube Playlists") {
+                            RoundedRectangle(cornerRadius: 6).fill(.quaternary)
+                                .overlay { Image(systemName: "play.rectangle.fill").font(.title2).foregroundStyle(.tint) }
+                        }
+                    }
                 }
                 let local = ordered(matches?.userPlaylists ?? library.userPlaylists, title: { $0.name }, artist: { $0.name })
                 let saved = ordered(matches?.playlists ?? library.playlists, title: { $0.title }, artist: { $0.subtitle ?? "" })
                 if local.isEmpty && saved.isEmpty { empty(symbol: "music.note.list") }
-                if !local.isEmpty {
-                    Section("Your Playlists") {
-                        ForEach(local) { playlist in
-                            NavigationLink(value: Route.userPlaylist(playlist.id)) {
-                                HStack(spacing: 12) {
-                                    PlaylistCover(playlist: playlist, size: 52, cornerRadius: 6)
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(playlist.name)
-                                        Text(playlist.songs.count == 1 ? "1 song" : "\(playlist.songs.count) songs").font(.subheadline).foregroundStyle(.secondary)
-                                    }
-                                }
-                            }
-                            .contextMenu { PinMenuItem(pin: .userPlaylist(playlist.id)) }
-                        }
+                ForEach(local) { playlist in
+                    NavigationLink(value: Route.userPlaylist(playlist.id)) {
+                        playlistRow(title: playlist.name) { PlaylistCover(playlist: playlist, size: Self.coverSize, cornerRadius: 6) }
                     }
+                    .contextMenu { PinMenuItem(pin: .userPlaylist(playlist.id)) }
                 }
-                if !saved.isEmpty {
-                    Section("Saved Playlists") {
-                        ForEach(saved) { playlist in
-                            NavigationLink(value: Route.playlist(playlist)) { collectionRow(title: playlist.title, subtitle: playlist.subtitle, artwork: playlist.artwork) }
-                                .contextMenu { CollectionMenuItems(item: .playlist(playlist)) }
-                        }
+                ForEach(saved) { playlist in
+                    NavigationLink(value: Route.playlist(playlist)) {
+                        playlistRow(title: playlist.title) { ArtworkView(artwork: playlist.artwork, size: Self.coverSize, cornerRadius: 6) }
                     }
+                    .contextMenu { CollectionMenuItems(item: .playlist(playlist)) }
                 }
             }
         }
@@ -100,6 +94,9 @@ struct LibraryCollectionsView: View {
         .searchable(text: $query, prompt: "Find in \(title)")
         #endif
         .toolbar {
+            if kind == .playlists {
+                Button("New Playlist", systemImage: "plus") { playlistName = ""; namingPlaylist = true }
+            }
             Menu("View Options", systemImage: "line.3.horizontal.decrease") {
                 Picker("Sort By", selection: $sort) {
                     ForEach(kind == .albums ? LibrarySort.allCases : [.recent, .title]) { option in
@@ -110,10 +107,25 @@ struct LibraryCollectionsView: View {
         }
     }
 
-    @ViewBuilder private func empty(symbol: String) -> some View {
-        if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            ContentUnavailableView("No \(title)", systemImage: symbol)
-        } else { ContentUnavailableView.search(text: query) }
+    /// Nothing here: the message centred on the page, without list lines above and below it.
+    private func empty(symbol: String) -> some View {
+        Group {
+            if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                ContentUnavailableView("No \(title)", systemImage: symbol)
+            } else { ContentUnavailableView.search(text: query) }
+        }
+        .emptyListMessage()
+    }
+
+    private static let coverSize: CGFloat = 56
+
+    private func playlistRow<Cover: View>(title: String, @ViewBuilder cover: () -> Cover) -> some View {
+        HStack(spacing: 14) {
+            cover().frame(width: Self.coverSize, height: Self.coverSize)
+            Text(title).lineLimit(1)
+        }
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .combine)
     }
 
     private func collectionRow(title: String, subtitle: String?, artwork: Artwork?, round: Bool = false) -> some View {
@@ -155,7 +167,10 @@ struct LibraryGenresView: View {
         List {
             if groups.isEmpty {
                 if loading { ProgressView() }
-                else { ContentUnavailableView("No Genres Available", systemImage: "guitars", description: Text("Your saved music has no known genre information.")) }
+                else {
+                    ContentUnavailableView("No Genres Available", systemImage: "guitars", description: Text("Your saved music has no known genre information."))
+                        .emptyListMessage()
+                }
             }
             ForEach(groups) { genre in
                 NavigationLink(value: Route.songList(title: genre.name, subtitle: "Your Library", songs: genre.songs)) {
@@ -181,5 +196,16 @@ struct LibraryGenresView: View {
             artistGenres = found
             loading = false
         }
+    }
+}
+
+extension View {
+    /// A list's only row, saying it's empty: centred across the page and well down it, with no
+    /// separators, as Music shows an empty list.
+    func emptyListMessage() -> some View {
+        frame(maxWidth: .infinity, minHeight: 360)
+            .listRowInsets(EdgeInsets())
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
     }
 }

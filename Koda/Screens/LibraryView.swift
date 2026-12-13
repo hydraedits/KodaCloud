@@ -68,10 +68,7 @@ struct LibraryView: View {
             }
         }
         #if os(iOS)
-        .navigationTitle("Library")
-        // Large type in the top row beside Edit, level with the other tabs' titles.
-        .toolbarTitleDisplayMode(.inlineLarge)
-        .toolbar(.visible, for: .navigationBar)
+        .tabRootTitle("Library")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button(editing ? "Done" : "Edit", systemImage: editing ? "checkmark" : "checklist") {
