@@ -309,7 +309,7 @@ struct SavedSongsView: View {
         }
         .listStyle(.plain)
         #if os(iOS)
-        .searchable(text: $query, isPresented: $searchPresented, placement: .navigationBarDrawer(displayMode: .always), prompt: "Find in \(title)")
+        .searchable(text: $query, isPresented: $searchPresented, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Find in \(title)")
         .searchScopes($sourceFilter, activation: .onSearchPresentation) {
             if source == .liked {
                 ForEach(SongSourceFilter.allCases) { filter in Text(filter.title).tag(filter) }

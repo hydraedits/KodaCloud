@@ -75,13 +75,22 @@ struct LibraryCollectionsView: View {
         }
         .listStyle(.plain)
         .navigationTitle(title)
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.large)
+        .toolbar(.visible, for: .navigationBar)
+        #endif
+        .background(.background)
         .alert("New Playlist", isPresented: $namingPlaylist) {
             TextField("Name", text: $playlistName)
             Button("Cancel", role: .cancel) {}
             Button("Create") { app.open(.userPlaylist(library.createPlaylist(named: playlistName).id)) }
         }
 
+        #if os(iOS)
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Find in \(title)")
+        #else
         .searchable(text: $query, prompt: "Find in \(title)")
+        #endif
         .toolbar {
             Menu("View Options", systemImage: "line.3.horizontal.decrease") {
                 Picker("Sort By", selection: $sort) {
@@ -148,6 +157,11 @@ struct LibraryGenresView: View {
         }
         .listStyle(.plain)
         .navigationTitle("Genres")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.large)
+        .toolbar(.visible, for: .navigationBar)
+        #endif
+        .background(.background)
         .task(id: artistIDs) {
             loading = true
             var found: [String: String] = [:]
