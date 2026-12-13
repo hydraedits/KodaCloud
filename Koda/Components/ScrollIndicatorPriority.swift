@@ -12,13 +12,15 @@ private struct ScrollEdgeScrubber: UIViewRepresentable {
     static func dismantleUIView(_ uiView: EdgeScrollHandle, coordinator: ()) { uiView.detach() }
 }
 
-/// A persistent thumb and a wider drag target, ahead of card presses and context menus.
+/// A fading scroll thumb; holding the trailing edge engages fast scrolling.
 private final class EdgeScrollHandle: UIView {
     private let thumb = UIView()
     private weak var scrollView: UIScrollView?
     private var observations: [NSKeyValueObservation] = []
     private var originalIndicatorVisibility = true
     private var isPressed = false
+    private var hideTask: DispatchWorkItem?
+    private let feedback = UIImpactFeedbackGenerator(style: .light)
     private var navigationRevision: Int?
     private var startY: CGFloat = 0
     private var startOffset: CGFloat = 0
@@ -32,12 +34,16 @@ private final class EdgeScrollHandle: UIView {
         thumb.layer.cornerRadius = 1.5
         thumb.isUserInteractionEnabled = false
         thumb.isHidden = true
+        thumb.alpha = 0
         addSubview(thumb)
         let drag = UILongPressGestureRecognizer(target: self, action: #selector(scrub(_:)))
-        drag.minimumPressDuration = 0
-        drag.allowableMovement = .greatestFiniteMagnitude
+        drag.minimumPressDuration = 0.4
+        drag.allowableMovement = 10
         drag.cancelsTouchesInView = true
         addGestureRecognizer(drag)
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(panNormally(_:)))
+        pan.require(toFail: drag)
+        addGestureRecognizer(pan)
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
@@ -52,17 +58,20 @@ private final class EdgeScrollHandle: UIView {
     }
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         guard bounds.contains(point), let scroll = candidate(at: point) else { return false }
+        guard thumb.alpha > 0.05, !thumb.isHidden else { return false }
         return scroll.contentSize.height + scroll.adjustedContentInset.top + scroll.adjustedContentInset.bottom > scroll.bounds.height + 1
     }
 
     func detach() {
+        hideTask?.cancel()
+        hideTask = nil
         observations.forEach { $0.invalidate() }
         observations = []
         scrollView?.showsVerticalScrollIndicator = originalIndicatorVisibility
         scrollView = nil
         isPressed = false
         thumb.transform = .identity
-        thumb.alpha = 0.7
+        thumb.alpha = 0
         thumb.isHidden = true
     }
 
@@ -92,15 +101,18 @@ private final class EdgeScrollHandle: UIView {
     }
 
     private static func observers(for scroll: UIScrollView, handle: EdgeScrollHandle) -> [NSKeyValueObservation] {
-        [observe(scroll, keyPath: \.contentOffset, handle: handle),
+        [observe(scroll, keyPath: \.contentOffset, handle: handle, scrolling: true),
          observe(scroll, keyPath: \.contentSize, handle: handle),
          observe(scroll, keyPath: \.bounds, handle: handle)]
     }
 
     // Form UIKit key paths on its actor; callbacks themselves must not inherit that isolation.
-    nonisolated private static func observe<Value>(_ scroll: UIScrollView, keyPath: KeyPath<UIScrollView, Value>, handle: EdgeScrollHandle) -> NSKeyValueObservation {
+    nonisolated private static func observe<Value>(_ scroll: UIScrollView, keyPath: KeyPath<UIScrollView, Value>, handle: EdgeScrollHandle, scrolling: Bool = false) -> NSKeyValueObservation {
         scroll.observe(keyPath, options: .new) { [weak handle] _, _ in
-            Task { @MainActor in handle?.updateThumb() }
+            Task { @MainActor in
+                handle?.updateThumb()
+                if scrolling { handle?.showThumb() }
+            }
         }
     }
 
@@ -122,16 +134,54 @@ private final class EdgeScrollHandle: UIView {
         thumb.isHidden = false
     }
 
+    private func showThumb() {
+        guard !thumb.isHidden else { return }
+        hideTask?.cancel()
+        thumb.layer.removeAnimation(forKey: "opacity")
+        thumb.alpha = 1
+        guard !isPressed else { return }
+        let task = DispatchWorkItem { [weak self] in
+            guard let self, !self.isPressed else { return }
+            UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : 0.25) { self.thumb.alpha = 0 }
+        }
+        hideTask = task
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: task)
+    }
+
     private func setPressed(_ pressed: Bool) {
         isPressed = pressed
+        showThumb()
+        if pressed {
+            feedback.impactOccurred(intensity: 0.7)
+            feedback.prepare()
+        }
         let changes = {
-            self.thumb.transform = pressed ? CGAffineTransform(scaleX: 2.5, y: 1.08) : .identity
-            self.thumb.alpha = pressed ? 1 : 0.7
+            self.thumb.transform = pressed ? CGAffineTransform(scaleX: 2.5, y: 1.04) : .identity
         }
         if UIAccessibility.isReduceMotionEnabled { changes() }
         else {
-            UIView.animate(withDuration: 0.22, delay: 0, usingSpringWithDamping: 0.86,
+            UIView.animate(withDuration: 0.22, delay: 0, usingSpringWithDamping: 0.9,
                            initialSpringVelocity: 0, options: [.beginFromCurrentState, .allowUserInteraction], animations: changes)
+        }
+    }
+
+    /// A quick swipe at the edge still moves the page normally; it never opens a card.
+    @objc private func panNormally(_ gesture: UIPanGestureRecognizer) {
+        switch gesture.state {
+        case .began:
+            refreshBinding()
+            guard let scroll = scrollView else { return }
+            scroll.setContentOffset(scroll.contentOffset, animated: false)
+            startOffset = scroll.contentOffset.y
+            showThumb()
+        case .changed:
+            guard let scroll = scrollView else { return }
+            let lower = -scroll.adjustedContentInset.top
+            let upper = max(lower, scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom)
+            let offset = min(upper, max(lower, startOffset - gesture.translation(in: self).y))
+            scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: offset), animated: false)
+        default:
+            showThumb()
         }
     }
 
