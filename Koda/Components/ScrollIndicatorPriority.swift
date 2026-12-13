@@ -70,7 +70,6 @@ private final class EdgeScrollHandle: UIView {
         scrollView?.showsVerticalScrollIndicator = originalIndicatorVisibility
         scrollView = nil
         isPressed = false
-        thumb.transform = .identity
         thumb.alpha = 0
         thumb.isHidden = true
     }
@@ -129,8 +128,11 @@ private final class EdgeScrollHandle: UIView {
         let track = max(1, trackBottom - trackTop)
         let length = min(track, max(28, track * visible / max(visible, scroll.contentSize.height)))
         let progress = min(1, max(0, (scroll.contentOffset.y + insets.top) / range))
-        thumb.bounds = CGRect(x: 0, y: 0, width: 3, height: length)
-        thumb.center = CGPoint(x: bounds.maxX - 5, y: trackTop + length / 2 + progress * (track - length))
+        // Holding widens the thumb leftwards from the same right edge; its length never changes.
+        let width: CGFloat = isPressed ? 8 : 3
+        thumb.bounds = CGRect(x: 0, y: 0, width: width, height: length)
+        thumb.center = CGPoint(x: bounds.maxX - 3.5 - width / 2, y: trackTop + length / 2 + progress * (track - length))
+        thumb.layer.cornerRadius = width / 2
         thumb.isHidden = false
     }
 
@@ -155,9 +157,7 @@ private final class EdgeScrollHandle: UIView {
             feedback.impactOccurred(intensity: 0.7)
             feedback.prepare()
         }
-        let changes = {
-            self.thumb.transform = pressed ? CGAffineTransform(scaleX: 2.5, y: 1.04) : .identity
-        }
+        let changes = { self.updateThumb() }
         if UIAccessibility.isReduceMotionEnabled { changes() }
         else {
             UIView.animate(withDuration: 0.22, delay: 0, usingSpringWithDamping: 0.9,
