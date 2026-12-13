@@ -15,7 +15,8 @@ struct TabPageHeader<Controls: View>: View {
         }
         .frame(minHeight: 44)
         .padding(.horizontal, 20)
-        .padding(.top, 6)
+        // Level with the toolbar large titles on Home, Radio and Library (`tabRootTitle`).
+        .padding(.top, 4)
         .padding(.bottom, 8)
     }
 }
@@ -46,3 +47,28 @@ extension View {
         #endif
     }
 }
+
+#if os(iOS)
+extension View {
+    /// A tab's own page title, as Music has it: large, in the top row beside the toolbar
+    /// buttons, scrolling away with the page instead of shrinking into the middle of the bar.
+    /// The bar stays shown, so going back to the tab slides rather than blurring the title.
+    /// `title` still names the page for the back button and VoiceOver.
+    func tabRootTitle<Title: View>(_ title: String, @ViewBuilder content: () -> Title) -> some View {
+        navigationTitle(title)
+            .toolbarTitleDisplayMode(.inlineLarge)
+            .toolbar(.visible, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .largeTitle) {
+                    content().frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+    }
+
+    func tabRootTitle(_ title: String) -> some View {
+        tabRootTitle(title) {
+            Text(title).font(.scaled(.largeTitle).bold()).accessibilityAddTraits(.isHeader)
+        }
+    }
+}
+#endif

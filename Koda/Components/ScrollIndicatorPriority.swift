@@ -37,7 +37,7 @@ private final class EdgeScrollHandle: UIView {
         thumb.alpha = 0
         addSubview(thumb)
         let drag = UILongPressGestureRecognizer(target: self, action: #selector(scrub(_:)))
-        drag.minimumPressDuration = 0.4
+        drag.minimumPressDuration = 0.3
         drag.allowableMovement = 10
         drag.cancelsTouchesInView = true
         addGestureRecognizer(drag)
