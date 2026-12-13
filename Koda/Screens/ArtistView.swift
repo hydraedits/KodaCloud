@@ -186,15 +186,19 @@ struct ArtistView: View {
     }
 
     private var phoneBody: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 30) {
-                stage
+        List {
+            Group {
+                stage.listRowInsets(EdgeInsets())
                 AsyncContent(state: state, retry: load, placeholder: .placeholder(summary)) { page in
                     content(page)
                 }
+                .listRowInsets(EdgeInsets(top: 15, leading: 0, bottom: 15, trailing: 0))
             }
-            .padding(.bottom, 32)
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
         }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
         .onScrollGeometryChange(for: CGFloat.self) { geometry in
             max(0, -(geometry.contentOffset.y + geometry.contentInsets.top))
         } action: { _, overscroll in
@@ -308,7 +312,6 @@ struct ArtistView: View {
         }
         if let listening {
             ArtistListeningCard(name: page.artist.name, listening: listening)
-                .padding(.horizontal, 20)
         }
         if !page.albums.isEmpty {
             ShelfView(title: "Albums") {
@@ -422,6 +425,29 @@ private struct ArtistListeningCard: View {
     @Environment(Player.self) private var player
 
     var body: some View {
+        if Platform.isMac { macBody }
+        else {
+            Section {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(listening.plays == 1 ? "1 play" : "\(listening.plays) plays")
+                        .font(.scaled(.title).bold()).monospacedDigit()
+                    Text(detail).font(.scaled(.subheadline)).foregroundStyle(.secondary)
+                }
+                .listRowInsets(EdgeInsets(top: 12, leading: 20, bottom: 12, trailing: 20))
+                let songs = listening.top.map(\.song)
+                ForEach(Array(listening.top.enumerated()), id: \.element.song.id) { index, stats in
+                    SongRow(song: stats.song, subtitle: stats.plays == 1 ? "1 play" : "\(stats.plays) plays") {
+                        player.play(songs, startAt: index)
+                    }
+                    .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 12))
+                }
+            } header: {
+                Text("You & \(name)")
+            }
+        }
+    }
+
+    private var macBody: some View {
         VStack(alignment: .leading, spacing: 10) {
             if Platform.isMac {
                 MacSectionTitle(title: "You & \(name)", subtitle: "Your listening")

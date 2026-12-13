@@ -49,19 +49,11 @@ struct HistoryView: View {
                 Section(Self.title(for: day.day)) {
                     let songs = day.plays.map(\.song)
                     ForEach(Array(day.plays.enumerated()), id: \.element.id) { index, event in
-                        SongRow(song: event.song, subtitle: Self.subtitle(event)) {
+                        SongRow(song: event.song, subtitle: Self.subtitle(event), swipeRemoval: .history(event)) {
                             player.play(songs, startAt: index)
                         }
                         .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 12))
-                        .swipeActions(edge: .leading) {
-                            Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { player.playNext([event.song]) }
-                                .tint(.indigo)
-                        }
-                        .swipeActions(edge: .trailing) {
-                            Button("Remove", systemImage: "trash", role: .destructive) {
-                                withAnimation { library.removeFromHistory(event) }
-                            }
-                        }
+
                     }
                 }
             }

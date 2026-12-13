@@ -314,45 +314,38 @@ struct SearchResultsView: View {
     @Environment(Player.self) private var player
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                if model.scope != .soundcloud {
-                    FilterChips(selection: $model.filter)
-                        .onChange(of: model.filter) { Task { await model.run(music: app.music) } }
-                }
-                if let uploads = model.soundCloudResults {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            SectionHeader(title: "SoundCloud")
-                            Spacer()
-                            if model.scope == .catalog {
-                                Button("Show All") { model.scope = .soundcloud }
-                                    .font(.scaled(.subheadline))
-                            }
-                        }
-                        AsyncContent(state: uploads, retry: { await model.run(music: app.music) }) { songs in
-                            if songs.isEmpty { Text("No SoundCloud tracks found.").foregroundStyle(.secondary) }
-                            ForEach(Array(songs.prefix(model.scope == .soundcloud ? 40 : 5))) { song in
-                                SongRow(song: song) { player.play([song]) }
-                            }
+        List {
+            if model.scope != .soundcloud {
+                FilterChips(selection: $model.filter)
+                    .listRowInsets(EdgeInsets())
+                    .listRowSeparator(.hidden)
+                    .onChange(of: model.filter) { Task { await model.run(music: app.music) } }
+            }
+            if let uploads = model.soundCloudResults {
+                Section {
+                    AsyncContent(state: uploads, retry: { await model.run(music: app.music) }) { songs in
+                        if songs.isEmpty { Text("No SoundCloud tracks found.").foregroundStyle(.secondary) }
+                        ForEach(Array(songs.prefix(model.scope == .soundcloud ? 40 : 5))) { song in
+                            SongRow(song: song) { player.play([song]) }
                         }
                     }
-                    .padding(.horizontal, 20)
-                }
-                if let results = model.results {
-                    if model.scope == .catalog { SectionHeader(title: "YouTube Music").padding(.horizontal, 20) }
-                    AsyncContent(state: results, retry: { await model.run(music: app.music) }) { found in
-                        if found.isEmpty {
-                            ContentUnavailableView.search(text: model.submitted ?? "")
-                        } else {
-                            content(found)
-                        }
+                } header: {
+                    HStack {
+                        Text("SoundCloud")
+                        Spacer()
+                        if model.scope == .catalog { Button("Show All") { model.scope = .soundcloud } }
                     }
                 }
             }
-            .padding(.vertical, 8)
-            .padding(.bottom, 24)
+            if let results = model.results {
+                if model.scope == .catalog { SectionHeader(title: "YouTube Music").listRowSeparator(.hidden) }
+                AsyncContent(state: results, retry: { await model.run(music: app.music) }) { found in
+                    if found.isEmpty { ContentUnavailableView.search(text: model.submitted ?? "") }
+                    else { content(found) }
+                }
+            }
         }
+        .listStyle(.plain)
         .scrollDismissesKeyboard(.immediately)
     }
 
@@ -369,58 +362,43 @@ struct SearchResultsView: View {
 
     @ViewBuilder
     private func allResults(_ found: SearchResults) -> some View {
-        if let top = found.top {
-            TopResultCard(item: top, songs: found.topSongs)
-                .padding(.horizontal, 20)
-        }
+        if let top = found.top { TopResultCard(item: top, songs: found.topSongs) }
         if !found.songs.isEmpty {
-            VStack(alignment: .leading, spacing: 4) {
-                SectionHeader(title: "Songs")
-                ForEach(Array(found.songs.prefix(5).enumerated()), id: \.element.id) { _, song in
+            Section("Songs") {
+                ForEach(found.songs.prefix(5)) { song in
                     SongRow(song: song) { player.startRadio(from: song) }
                 }
             }
-            .padding(.horizontal, 20)
         }
         if !found.albums.isEmpty {
             ShelfView(title: "Albums") {
-                ForEach(found.albums) { album in
-                    ItemCard(item: .album(album), width: 140) { _ in }
-                }
+                ForEach(found.albums) { album in ItemCard(item: .album(album), width: 140) { _ in } }
             }
+            .listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
         }
         if !found.artists.isEmpty {
             ShelfView(title: "Artists") {
-                ForEach(found.artists) { artist in
-                    ItemCard(item: .artist(artist), width: 125) { _ in }
-                }
+                ForEach(found.artists) { artist in ItemCard(item: .artist(artist), width: 125) { _ in } }
             }
+            .listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
         }
         if !found.playlists.isEmpty {
             ShelfView(title: "Playlists") {
-                ForEach(found.playlists) { playlist in
-                    ItemCard(item: .playlist(playlist), width: 140) { _ in }
-                }
+                ForEach(found.playlists) { playlist in ItemCard(item: .playlist(playlist), width: 140) { _ in } }
             }
+            .listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
         }
         if !found.videos.isEmpty {
-            VStack(alignment: .leading, spacing: 4) {
-                SectionHeader(title: "Videos")
+            Section("Videos") {
                 ForEach(found.videos.prefix(4)) { song in
                     SongRow(song: song) { player.startRadio(from: song) }
                 }
             }
-            .padding(.horizontal, 20)
         }
     }
 
     private func songList(_ songs: [Song]) -> some View {
-        LazyVStack(spacing: 0) {
-            ForEach(Array(songs.enumerated()), id: \.offset) { _, song in
-                SongRow(song: song) { player.startRadio(from: song) }
-            }
-        }
-        .padding(.horizontal, 20)
+        ForEach(Array(songs.enumerated()), id: \.offset) { _, song in SongRow(song: song) { player.startRadio(from: song) } }
     }
 
     private func artistList(_ artists: [ArtistSummary]) -> some View {
@@ -501,7 +479,7 @@ private struct TopResultCard: View {
     @State private var apple: AppleArtist?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        Group {
             SectionHeader(title: "Top result")
             if let route = Route(item) {
                 NavigationLink(value: route) { header }

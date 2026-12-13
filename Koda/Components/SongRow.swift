@@ -7,6 +7,8 @@ struct SongRow: View {
     var number: Int?
     var showsArtwork = true
     var subtitle: String?
+    var swipeRemoval: SongSwipeActions.Removal?
+    var swipesEnabled = true
     let action: () -> Void
 
     @Environment(Player.self) private var player
@@ -48,6 +50,7 @@ struct SongRow: View {
         } preview: {
             SongPreview(song: song)
         }
+        .songSwipeActions(song, removal: swipeRemoval, enabled: swipesEnabled)
     }
 
     @ViewBuilder

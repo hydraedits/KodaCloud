@@ -24,202 +24,303 @@ enum LibrarySort: String, CaseIterable, Identifiable {
     }
 }
 
-/// What the listener saved on this phone.
+/// Music's Library: the title beside its buttons, editable categories, then recently added
+/// collections. Edit animates as Music's does: checks slide in, chevrons give way to handles,
+/// hidden categories fade in where they belong and the rest of the page fades out.
 struct LibraryView: View {
     @Environment(AppModel.self) private var app
     @Environment(Library.self) private var library
-    @Environment(Downloads.self) private var downloads
-    @AppStorage("koda.library.sort") private var sort: LibrarySort = .recent
     @State private var showsProfile = false
+    @State private var editing = false
+    @State private var draftOrder: [LibrarySection] = []
+    @State private var draftShown = Set<LibrarySection>()
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .title3) private var rowHeight: CGFloat = 50
+    @ScaledMetric(relativeTo: .title2) private var checkWidth: CGFloat = 26
+    /// The category being dragged by its handle, and how far it sits from its slot.
+    @State private var dragging: LibrarySection?
+    @State private var dragOffset: CGFloat = 0
+    @State private var dragStart = 0
 
-    private var isEmpty: Bool {
-        library.liked.isEmpty && library.albums.isEmpty && library.playlists.isEmpty && library.artists.isEmpty
-            && library.recent.isEmpty && library.userPlaylists.isEmpty
+    /// Every category, in order. All stay on screen, the hidden ones closed to nothing, so Edit
+    /// opens them in place, with the same slide as the rest, rather than adding them at once.
+    private var rows: [LibrarySection] {
+        editing ? draftOrder : library.librarySectionOrder
+    }
+
+    /// Shown outside Edit: chosen, and not Pinned, which is a grid below rather than a row.
+    private func isOpen(_ section: LibrarySection) -> Bool {
+        editing || (section != .pinned && library.librarySections.contains(section))
     }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
-                if !library.pins.isEmpty {
-                    PinnedGrid()
-                }
-                VStack(spacing: 0) {
-                    if app.roster.active.isSignedIn {
-                        NavigationLink { YouTubeAccountPlaylistsView() } label: {
-                            HStack(spacing: 14) {
-                                Image(systemName: "music.note.list").foregroundStyle(.red).frame(width: 24)
-                                Text("YouTube Playlists").foregroundStyle(.primary)
-                                Spacer()
-                                Text("\(app.youtubePlaylists.count)").foregroundStyle(.secondary)
-                                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
-                            }.padding(.vertical, 10)
-                        }
-                        Divider().padding(.leading, 56)
+                categories
+                if !editing {
+                    if library.librarySections.contains(.pinned), !library.pins.isEmpty {
+                        PinnedGrid().transition(.opacity)
                     }
-                    LibraryLink(title: "Liked Songs", systemImage: "heart.fill", tint: .pink, count: library.liked.count,
-                                route: .songs(title: "Liked Songs", source: .liked))
-                        .contextMenu { PinMenuItem(pin: .liked) }
-                    Divider().padding(.leading, 56)
-                    LibraryLink(title: "Downloads", systemImage: "arrow.down.circle.fill", tint: .blue, count: downloads.songs.count,
-                                route: .songs(title: "Downloads", source: .downloaded))
-                    Divider().padding(.leading, 56)
-                    LibraryLink(title: "Ready Offline", systemImage: "airplane", tint: .green, count: 0,
-                                route: .songs(title: "Ready Offline", source: .offline))
-                    Divider().padding(.leading, 56)
-                    LibraryLink(title: "Recently Played", systemImage: "clock.fill", tint: .orange, count: library.recent.count,
-                                route: .songs(title: "Recently Played", source: .recent))
-                    Divider().padding(.leading, 56)
-                    LibraryLink(title: "History", systemImage: "clock.arrow.circlepath", tint: .orange, count: 0, route: .history)
-                    Divider().padding(.leading, 56)
-                    LibraryLink(title: "Listening Stats", systemImage: "chart.bar.fill", tint: .teal, count: 0, route: .stats)
-                }
-                .padding(.horizontal, 20)
-
-                yourPlaylists
-
-                if sort == .recent {
-                    // As Music's Library: what was saved last first, albums and playlists together.
-                    let recentlyAdded = library.recentlyAdded
-                    if !recentlyAdded.isEmpty {
-                        grid("Recently Added", items: recentlyAdded)
-                    }
-                } else {
-                    if !library.playlists.isEmpty {
-                        grid("Saved Playlists", items: sorted(library.playlists).map(MusicItem.playlist))
-                    }
-                    if !library.albums.isEmpty {
-                        grid("Albums", items: sorted(library.albums).map(MusicItem.album))
-                    }
-                }
-                if !library.artists.isEmpty {
-                    ShelfView(title: "Artists") {
-                        ForEach(sortedArtists) { artist in
-                            NavigationLink(value: Route.artist(artist)) { ArtistCard(artist: artist, width: 100) }
-                                .buttonStyle(.plain)
-                                .contextMenu { PinMenuItem(pin: .artist(artist)) }
-                        }
-                    }
-                }
-                if isEmpty {
-                    ContentUnavailableView("Your Library Is Empty", systemImage: "square.stack",
-                                           description: Text("Like songs, make playlists, and add albums, playlists and artists with the + button on their pages."))
-                        .padding(.top, 20)
+                    recentlyAdded.transition(.opacity)
                 }
             }
-            .padding(.vertical, 12)
+            .padding(.bottom, 12)
         }
         .navigationTitle("Library")
+        #if os(iOS)
+        .toolbarTitleDisplayMode(.inlineLarge)
+        #endif
         .task { app.soundCloud.syncIfDue() }
-        // A signed-in profile's pull brings in what changed on the account elsewhere.
         .refreshable {
             if app.roster.active.isSignedIn { await app.refreshAccount() }
-            await app.soundCloud.sync()
+            if app.soundCloud.connected || !app.soundCloud.publicURL.isEmpty { await app.soundCloud.sync() }
         }
         #if os(iOS)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu("Sort", systemImage: "arrow.up.arrow.down") {
-                    Picker("Sort By", selection: $sort) {
-                        ForEach(LibrarySort.allCases) { option in
-                            Label(option.title, systemImage: option.systemImage).tag(option)
-                        }
-                    }
+            if editing {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done", systemImage: "checkmark") { finishEditing() }
                 }
-            }
-            ToolbarSpacer(.fixed, placement: .topBarTrailing)
-            ToolbarItem(placement: .topBarTrailing) {
-                ProfileToolbarButton { showsProfile = true }
+            } else {
+                // New Playlist lives in Playlists, so Edit is Library's only button.
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Edit", systemImage: "checklist") { startEditing() }
+                }
+                ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                ToolbarItem(placement: .topBarTrailing) { ProfileToolbarButton { showsProfile = true } }
             }
         }
         #endif
         .sheet(isPresented: $showsProfile) { ProfileView().appEnvironment(app) }
+        .onChange(of: app.roster.activeID) { _, _ in
+            editing = false
+        }
     }
 
-    // MARK: Your playlists
-
-    private var yourPlaylists: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            SectionHeader(title: "Your Playlists")
-                .padding(.horizontal, 20)
-            ScrollView(.horizontal) {
-                LazyHStack(alignment: .top, spacing: 14) {
-                    NewPlaylistTile()
-                    ForEach(sortedUserPlaylists) { playlist in
-                        NavigationLink(value: Route.userPlaylist(playlist.id)) {
-                            VStack(alignment: .leading, spacing: 6) {
-                                PlaylistCover(playlist: playlist, size: 140, cornerRadius: 10)
-                                    .zoomSource(.userPlaylist(playlist.id))
-                                Text(playlist.name).font(.scaled(.subheadline).weight(.medium)).lineLimit(1)
-                                Text(playlist.songs.count == 1 ? "1 song" : "\(playlist.songs.count) songs")
-                                    .font(.scaled(.footnote)).foregroundStyle(.secondary)
-                            }
-                            .frame(width: 140, alignment: .leading)
-                            .contentShape(.rect)
-                        }
-                        .buttonStyle(.plain)
-                        .contextMenu { PinMenuItem(pin: .userPlaylist(playlist.id)) }
+    /// The categories, drawn here rather than by a system list so that everything Edit changes
+    /// animates as Music's does: checks slide in from the left, handles from the right, hidden
+    /// categories fade in where they belong. A handle drags its row to a new place.
+    private var categories: some View {
+        let lastOpen = rows.last(where: isOpen)
+        return VStack(spacing: 0) {
+            ForEach(rows) { section in
+                let lifted = dragging == section
+                let open = isOpen(section)
+                categoryRow(section, last: section == lastOpen)
+                    .frame(height: rowHeight)
+                    .padding(.horizontal, 20)
+                    .frame(height: open ? rowHeight : 0, alignment: .top)
+                    .clipped()
+                    .opacity(open ? 1 : 0)
+                    .allowsHitTesting(open)
+                    .accessibilityHidden(!open)
+                    .background {
+                        if lifted { Rectangle().fill(.background.secondary).shadow(color: .black.opacity(0.3), radius: 10, y: 4) }
                     }
+                    .offset(y: lifted ? dragOffset : 0)
+                    .zIndex(lifted ? 1 : 0)
+            }
+        }
+        .coordinateSpace(.named("categories"))
+        .sensoryFeedback(.selection, trigger: draftOrder)
+    }
+
+    /// The handle: follows the finger, and the row trades places with each neighbour it passes.
+    private func handle(_ section: LibrarySection) -> some View {
+        Image(systemName: "line.3.horizontal")
+            .font(.scaled(.title3))
+            .foregroundStyle(.secondary)
+            .frame(width: 44, height: rowHeight)
+            .contentShape(.rect)
+            .gesture(
+                DragGesture(minimumDistance: 0, coordinateSpace: .named("categories"))
+                    .onChanged { value in
+                        guard editing, let index = draftOrder.firstIndex(of: section) else { return }
+                        if dragging != section {
+                            dragging = section
+                            dragStart = index
+                        }
+                        let target = min(max(dragStart + Int((value.translation.height / rowHeight).rounded()), 0), draftOrder.count - 1)
+                        if target != index {
+                            withAnimation(.snappy(duration: 0.25)) {
+                                draftOrder.move(fromOffsets: [index], toOffset: target > index ? target + 1 : target)
+                            }
+                        }
+                        let slot = draftOrder.firstIndex(of: section) ?? index
+                        dragOffset = value.translation.height - CGFloat(slot - dragStart) * rowHeight
+                    }
+                    .onEnded { _ in
+                        withAnimation(.snappy(duration: 0.25)) {
+                            dragging = nil
+                            dragOffset = 0
+                        }
+                    }
+            )
+            .accessibilityHidden(true)
+    }
+
+    private func startEditing() {
+        draftOrder = library.librarySectionOrder
+        draftShown = Set(library.librarySections)
+        withAnimation(.snappy) {
+            editing = true
+        }
+    }
+
+    /// Nothing changes until Done.
+    private func finishEditing() {
+        withAnimation(.snappy) {
+            library.setLibrarySections(draftShown, order: draftOrder)
+            editing = false
+        }
+    }
+
+    /// The same row in both modes, so Edit moves its parts rather than swapping it: a tap opens
+    /// the category, or while editing shows or hides it. The check and the handle are always
+    /// here, sized to nothing outside Edit, so they slide in and out with the row's content.
+    private func categoryRow(_ section: LibrarySection, last: Bool) -> some View {
+        let shown = draftShown.contains(section)
+        return HStack(spacing: 0) {
+            Button {
+                if editing {
+                    withAnimation(.snappy(duration: 0.2)) {
+                        if shown { draftShown.remove(section) } else { draftShown.insert(section) }
+                    }
+                } else if let route = route(section) {
+                    app.open(route)
+                }
+            } label: {
+                HStack(spacing: 0) {
+                    Image(systemName: shown ? "checkmark.circle.fill" : "circle")
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(shown ? AnyShapeStyle(.background) : AnyShapeStyle(.secondary), .primary)
+                        .font(.scaled(.title2))
+                        .frame(width: checkWidth)
+                        .offset(x: editing ? 0 : -checkWidth)
+                        .opacity(editing ? 1 : 0)
+                        .frame(width: editing ? checkWidth + 16 : 0, alignment: .leading)
+                        .clipped()
+                    Image(systemName: section.symbol).font(.scaled(.title2)).frame(width: 26)
+                        .padding(.trailing, 16)
+                    Text(section.title).font(.scaled(.title3))
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.right")
+                        .font(.scaled(.footnote).weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                        .opacity(editing ? 0 : 1)
+                }
+                .foregroundStyle(.primary)
+                .frame(maxHeight: .infinity)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .contextMenu {
+                if !editing, section == .liked { PinMenuItem(pin: .liked) }
+            }
+
+            handle(section)
+                .offset(x: editing ? 0 : 44)
+                .opacity(editing ? 1 : 0)
+                .frame(width: editing ? 44 : 0, alignment: .leading)
+                .clipped()
+                .padding(.trailing, editing ? -10 : 0)
+        }
+        .overlay(alignment: .bottom) {
+            if !last {
+                Divider().padding(.leading, (editing ? checkWidth + 16 : 0) + 42)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(editing && shown ? .isSelected : [])
+        .accessibilityActions {
+            if editing, let index = draftOrder.firstIndex(of: section) {
+                if index > 0 {
+                    Button("Move Up") { withAnimation(.snappy) { draftOrder.move(fromOffsets: [index], toOffset: index - 1) } }
+                }
+                if index < draftOrder.count - 1 {
+                    Button("Move Down") { withAnimation(.snappy) { draftOrder.move(fromOffsets: [index], toOffset: index + 2) } }
                 }
             }
-            .scrollIndicators(.hidden)
-            .contentMargins(.horizontal, 20, for: .scrollContent)
         }
     }
 
-    // MARK: Sorting
-
-    private var sortedUserPlaylists: [UserPlaylist] {
-        switch sort {
-        case .recent: library.userPlaylists
-        case .title, .artist: library.userPlaylists.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    private func route(_ section: LibrarySection) -> Route? {
+        switch section {
+        case .liked: .songs(title: "Liked Songs", source: .liked)
+        case .artists: .libraryCollection(.artists)
+        case .albums: .libraryCollection(.albums)
+        case .genres: .libraryGenres
+        case .playlists: .libraryCollection(.playlists)
+        case .downloads: .songs(title: section.title, source: .downloaded)
+        case .offline: .songs(title: section.title, source: .offline)
+        case .recent: .songs(title: section.title, source: .recent)
+        case .history: .history
+        case .stats: .stats
+        case .pinned: nil
         }
     }
 
-    private func sorted(_ albums: [AlbumSummary]) -> [AlbumSummary] {
-        switch sort {
-        case .recent: albums
-        case .title: albums.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
-        case .artist: albums.sorted { localizedLess(($0.artistLine, $0.title), ($1.artistLine, $1.title)) }
-        }
-    }
-
-    private func sorted(_ playlists: [PlaylistSummary]) -> [PlaylistSummary] {
-        switch sort {
-        case .recent: playlists
-        case .title: playlists.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
-        case .artist: playlists.sorted { localizedLess(($0.subtitle ?? "", $0.title), ($1.subtitle ?? "", $1.title)) }
-        }
-    }
-
-    private var sortedArtists: [ArtistSummary] {
-        sort == .recent ? library.artists : library.artists.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-    }
-
-    private func grid(_ title: String, items: [MusicItem]) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            SectionHeader(title: title)
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 16, alignment: .top), GridItem(.flexible(), spacing: 16, alignment: .top)], spacing: 20) {
-                ForEach(items) { item in
-                    if let route = Route(item) {
-                        NavigationLink(value: route) {
-                            GeometryReader { geometry in
-                                CoverCard(artwork: item.artwork, title: item.title, subtitle: subtitle(item), width: geometry.size.width, zoom: route)
-                            }
-                            .aspectRatio(0.78, contentMode: .fit)
-                        }
-                        .buttonStyle(.plain)
-                        .contextMenu { CollectionMenuItems(item: item) } preview: { CollectionPreview(item: item) }
+    private var recentlyAdded: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            SectionHeader(title: "Recently Added")
+            if library.recentAdditions.isEmpty {
+                ContentUnavailableView("No Recently Added Music", systemImage: "square.stack",
+                    description: Text("Albums and playlists you add appear here."))
+                    .frame(maxWidth: .infinity)
+            } else {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16, alignment: .top),
+                                         count: typeSize.isAccessibilitySize ? 1 : 2), spacing: 22) {
+                    ForEach(library.recentAdditions) { addition in
+                        LibraryAdditionTile(addition: addition)
                     }
                 }
             }
         }
         .padding(.horizontal, 20)
     }
+}
+
+struct LibraryAdditionTile: View {
+    let addition: LibraryAddition
+
+    @ViewBuilder var body: some View {
+        switch addition {
+        case .album(let album): collection(.album(album))
+        case .playlist(let playlist): collection(.playlist(playlist))
+        case .userPlaylist(let playlist):
+            NavigationLink(value: Route.userPlaylist(playlist.id)) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Color.clear.aspectRatio(1, contentMode: .fit)
+                        .overlay { GeometryReader { PlaylistCover(playlist: playlist, size: $0.size.width, cornerRadius: 8) } }
+                        .zoomSource(.userPlaylist(playlist.id))
+                    Text(playlist.name).font(.scaled(.subheadline)).lineLimit(1)
+                    Text("Playlist").font(.scaled(.footnote)).foregroundStyle(.secondary)
+                }
+                .contentShape(.rect)
+                .accessibilityElement(children: .combine)
+            }
+            .buttonStyle(.plain)
+            .contextMenu { PinMenuItem(pin: .userPlaylist(playlist.id)) }
+        }
+    }
+
+    @ViewBuilder private func collection(_ item: MusicItem) -> some View {
+        if let route = Route(item) {
+            NavigationLink(value: route) {
+                GeometryReader { geometry in
+                    CoverCard(artwork: item.artwork, title: item.title, subtitle: subtitle(item), width: geometry.size.width, zoom: route)
+                }
+                .aspectRatio(0.78, contentMode: .fit)
+            }
+            .buttonStyle(.plain)
+            .contextMenu { CollectionMenuItems(item: item) } preview: { CollectionPreview(item: item) }
+        }
+    }
 
     private func subtitle(_ item: MusicItem) -> String? {
         switch item {
-        case .album(let a): a.cardSubtitle
-        case .playlist(let p): p.subtitle
+        case .album(let album): album.artistLine
+        case .playlist(let playlist): playlist.subtitle ?? "Playlist"
         default: nil
         }
     }
@@ -300,88 +401,5 @@ private struct PinnedGrid: View {
         }
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
-    }
-}
-
-/// Orders by the first string, then the second, as Finder would.
-private func localizedLess(_ a: (String, String), _ b: (String, String)) -> Bool {
-    switch a.0.localizedStandardCompare(b.0) {
-    case .orderedAscending: true
-    case .orderedDescending: false
-    case .orderedSame: a.1.localizedStandardCompare(b.1) == .orderedAscending
-    }
-}
-
-/// The first tile among the listener's playlists: makes a new one.
-private struct NewPlaylistTile: View {
-    @Environment(AppModel.self) private var app
-    @Environment(Library.self) private var library
-    @State private var naming = false
-    @State private var draftName = ""
-    @State private var created = 0
-
-    var body: some View {
-        Button {
-            draftName = ""
-            naming = true
-        } label: {
-            VStack(alignment: .leading, spacing: 6) {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(.quaternary)
-                    .frame(width: 140, height: 140)
-                    .overlay {
-                        Image(systemName: "plus")
-                            .font(.scaledSystem(size: 34, weight: .medium))
-                            .foregroundStyle(Color.accentColor)
-                    }
-                Text("New Playlist").font(.scaled(.subheadline).weight(.medium))
-                Text(" ").font(.scaled(.footnote))
-            }
-            .frame(width: 140, alignment: .leading)
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .sensoryFeedback(.success, trigger: created)
-        .alert("New Playlist", isPresented: $naming) {
-            TextField("Name", text: $draftName)
-            Button("Cancel", role: .cancel) {}
-            Button("Create") {
-                created += 1
-                app.open(.userPlaylist(library.createPlaylist(named: draftName).id))
-            }
-        } message: {
-            Text("Add songs to it from any song's menu.")
-        }
-    }
-}
-
-private struct LibraryLink: View {
-    let title: String
-    let systemImage: String
-    let tint: Color
-    let count: Int
-    let route: Route
-
-    var body: some View {
-        NavigationLink(value: route) {
-            HStack(spacing: 16) {
-                Image(systemName: systemImage)
-                    .font(.scaled(.body).weight(.semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 36, height: 36)
-                    .background(tint.gradient, in: .rect(cornerRadius: 9, style: .continuous))
-                Text(title).font(.scaled(.body))
-                Spacer()
-                if count > 0 {
-                    Text("\(count)").font(.scaled(.subheadline)).foregroundStyle(.secondary)
-                }
-                Image(systemName: "chevron.right")
-                    .font(.scaled(.footnote).weight(.semibold))
-                    .foregroundStyle(.tertiary)
-            }
-            .padding(.vertical, 10)
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
     }
 }

@@ -76,35 +76,33 @@ struct PlaylistView: View {
     }
 
     private var phoneBody: some View {
-        ScrollView {
-            VStack(spacing: 24) {
-                CollectionHeader(
-                    artwork: state.value?.playlist.artwork ?? summary.artwork,
-                    title: state.value?.playlist.title ?? summary.title,
-                    byline: state.value?.author ?? summary.subtitle,
-                    detail: state.value?.detailLine,
-                    description: state.value?.description,
-                    accent: palette.palette.accent,
-                    play: { play(shuffled: false) },
-                    shuffle: { play(shuffled: true) })
+        List {
+            CollectionHeader(
+                artwork: state.value?.playlist.artwork ?? summary.artwork,
+                title: state.value?.playlist.title ?? summary.title,
+                byline: state.value?.author ?? summary.subtitle,
+                detail: state.value?.detailLine,
+                description: state.value?.description,
+                accent: palette.palette.accent,
+                play: { play(shuffled: false) },
+                shuffle: { play(shuffled: true) })
+                .listRowInsets(EdgeInsets())
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
 
-                AsyncContent(state: state, retry: load, placeholder: .placeholder(summary)) { page in
-                    // `songs` grows past the first page as the list scrolls; while loading it is empty.
-                    let rows = state.value == nil ? page.songs : songs
-                    LazyVStack(spacing: 0) {
-                        ForEach(Array(rows.enumerated()), id: \.offset) { index, song in
-                            SongRow(song: song) { player.play(songs, startAt: index) }
-                                .onAppear { if index >= songs.count - 10 { Task { await loadMore() } } }
-                        }
-                        if loadingMore {
-                            ProgressView().padding()
-                        }
-                    }
-                    .padding(.horizontal, 20)
+            AsyncContent(state: state, retry: load, placeholder: .placeholder(summary)) { page in
+                let rows = state.value == nil ? page.songs : songs
+                ForEach(Array(rows.enumerated()), id: \.offset) { index, song in
+                    SongRow(song: song) { player.play(songs, startAt: index) }
+                        .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 12))
+                        .listRowBackground(Color.clear)
+                        .onAppear { if index >= songs.count - 10 { Task { await loadMore() } } }
                 }
+                if loadingMore { ProgressView().frame(maxWidth: .infinity).listRowSeparator(.hidden) }
             }
-            .padding(.bottom, 32)
         }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
         .background { ArtworkGlow(palette: palette.palette) }
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)

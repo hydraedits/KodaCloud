@@ -80,29 +80,33 @@ struct ProfileView: View {
     var body: some View {
         let summary = ListeningSummary(library: library, days: 7)
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 28) {
-                    header(summary)
-                    VStack(alignment: .leading, spacing: 12) {
-                        SectionHeader(title: "Profiles")
-                        ProfilesGrid()
+            Group {
+                if Platform.isMac {
+                    ScrollView {
+                        VStack(spacing: 28) {
+                            header(summary)
+                            VStack(alignment: .leading, spacing: 12) {
+                                SectionHeader(title: "Profiles")
+                                ProfilesGrid()
+                            }
+                            .padding(.horizontal, 20)
+                            tiles(summary)
+                            WeekChart(days: summary.days)
+                                .padding(.horizontal, 20)
+                            topSongs(summary)
+                            topArtists(summary)
+                            NavigationLink(value: Route.stats) {
+                                Label("All Listening Stats", systemImage: "chart.bar.xaxis")
+                                    .font(.scaled(.body).weight(.semibold))
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.glass)
+                            .controlSize(.large)
+                            .padding(.horizontal, 20)
+                        }
+                        .padding(.vertical, 12)
                     }
-                    .padding(.horizontal, 20)
-                    tiles(summary)
-                    WeekChart(days: summary.days)
-                        .padding(.horizontal, 20)
-                    topSongs(summary)
-                    topArtists(summary)
-                    NavigationLink(value: Route.stats) {
-                        Label("All Listening Stats", systemImage: "chart.bar.xaxis")
-                            .font(.scaled(.body).weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.glass)
-                    .controlSize(.large)
-                    .padding(.horizontal, 20)
-                }
-                .padding(.vertical, 12)
+                } else { phoneContent(summary) }
             }
             .background { ProfileGlow() }
             .routeDestinations()
@@ -122,6 +126,41 @@ struct ProfileView: View {
             .sheet(isPresented: $showsSettings) { SettingsView().appEnvironment(app) }
             .sheet(isPresented: $editing) { ProfileEditorView(profileID: app.roster.activeID).appEnvironment(app) }
         }
+    }
+
+    /// Song rows are direct List children, so native swipe actions also work in the profile.
+    private func phoneContent(_ summary: ListeningSummary) -> some View {
+        List {
+            Group {
+                header(summary)
+                VStack(alignment: .leading, spacing: 12) {
+                    SectionHeader(title: "Profiles")
+                    ProfilesGrid()
+                }
+                tiles(summary).padding(.horizontal, -20)
+                WeekChart(days: summary.days)
+            }
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets(top: 12, leading: 20, bottom: 12, trailing: 20))
+            if !summary.topSongs.isEmpty {
+                Section {
+                    TopSongRows(stats: Array(summary.topSongs.prefix(5)))
+                } header: {
+                    Text("Your top songs")
+                }
+            }
+            topArtists(summary)
+                .listRowInsets(EdgeInsets())
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+            NavigationLink(value: Route.stats) {
+                Label("All Listening Stats", systemImage: "chart.bar.xaxis")
+            }
+            .listRowBackground(Color.clear)
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
     }
 
     // MARK: Header
@@ -300,21 +339,31 @@ struct TopSongsList: View {
     @Environment(Player.self) private var player
 
     var body: some View {
-        LazyVStack(spacing: 0) {
-            ForEach(Array(stats.enumerated()), id: \.element.song.id) { index, stat in
-                SongRow(song: stat.song, subtitle: "\(stat.song.artistLine) · \(stat.plays == 1 ? "1 play" : "\(stat.plays) plays")") {
-                    player.play(stats.map(\.song), startAt: index)
-                }
-                .overlay(alignment: .leading) {
-                    Text("\(index + 1)")
-                        .font(.scaled(.caption2).weight(.bold).monospacedDigit())
-                        .foregroundStyle(.white)
-                        .frame(minWidth: 18, minHeight: 18)
-                        .background(.black.opacity(0.55), in: .capsule)
-                        .offset(x: -4, y: -16)
-                        .allowsHitTesting(false)
-                }
+        LazyVStack(spacing: 0) { TopSongRows(stats: stats) }
+    }
+}
+
+/// Direct List rows on iPhone; the Mac can wrap the same rows in a stack.
+private struct TopSongRows: View {
+    let stats: [SongStats]
+    @Environment(Player.self) private var player
+
+    var body: some View {
+        ForEach(Array(stats.enumerated()), id: \.element.song.id) { index, stat in
+            SongRow(song: stat.song, subtitle: "\(stat.song.artistLine) · \(stat.plays == 1 ? "1 play" : "\(stat.plays) plays")") {
+                player.play(stats.map(\.song), startAt: index)
             }
+            .overlay(alignment: .leading) {
+                Text("\(index + 1)")
+                    .font(.scaled(.caption2).weight(.bold).monospacedDigit())
+                    .foregroundStyle(.white)
+                    .frame(minWidth: 18, minHeight: 18)
+                    .background(.black.opacity(0.55), in: .capsule)
+                    .offset(x: -4, y: -16)
+                    .allowsHitTesting(false)
+            }
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 12))
         }
     }
 }
@@ -468,8 +517,8 @@ struct StatsView: View {
 
     private var phoneBody: some View {
         let summary = ListeningSummary(library: library, days: range.days)
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
+        return List {
+            Group {
                 Picker("Range", selection: $range) {
                     ForEach(Span.allCases) { Text($0.rawValue).tag($0) }
                 }
@@ -488,11 +537,9 @@ struct StatsView: View {
                 }
 
                 if !summary.topSongs.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        SectionHeader(title: "Top songs · all time")
-                        TopSongsList(stats: Array(summary.topSongs.prefix(25)))
+                    Section("Top songs · all time") {
+                        TopSongRows(stats: Array(summary.topSongs.prefix(25)))
                     }
-                    .padding(.horizontal, 20)
                 }
                 if !summary.topArtists.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
@@ -521,9 +568,13 @@ struct StatsView: View {
                                            description: Text("Your stats fill in as you play music."))
                 }
             }
-            .padding(.vertical, 12)
-            .animation(.easeInOut(duration: 0.25), value: range)
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: 12, leading: 0, bottom: 12, trailing: 0))
         }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .animation(.easeInOut(duration: 0.25), value: range)
         .navigationTitle("Listening Stats")
         .toolbar {
             if !library.songStats.isEmpty {
