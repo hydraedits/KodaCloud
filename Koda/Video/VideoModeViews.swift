@@ -36,13 +36,12 @@ struct ModeToggle: View {
                     HStack(spacing: 6) {
                         Image(systemName: app.settings.mode.systemImage)
                             .contentTransition(.symbolEffect(.replace))
-                        Text(app.settings.mode.title)
+                        Text(app.settings.mode.title).font(.scaled(.largeTitle).bold())
                         Image(systemName: "chevron.down")
                             .font(.scaled(.caption2).weight(.bold))
                             .foregroundStyle(.secondary)
                     }
-                    .font(.scaled(.subheadline).weight(.semibold))
-                    .padding(.horizontal, 4)
+                    .font(.scaled(.title2).weight(.semibold))
                 }
                 .buttonStyle(.plain)
                 .menuIndicator(.hidden)

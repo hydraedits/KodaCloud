@@ -113,60 +113,55 @@ struct SearchView: View {
     @State private var model = SearchModel()
     @State private var searchActive = false
     @FocusState private var fieldFocused: Bool
-    @State private var controlsHeight: CGFloat = 58
-    @State private var titleHeight: CGFloat = 58
+    @State private var headerHeight: CGFloat = 112
     @State private var scrollOffset: CGFloat = 0
+    @State private var titleHeight: CGFloat = 58
+    @State private var returnScope: SearchScope?
+    @State private var returnFilter: SearchFilter = .all
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         @Bindable var model = model
-        ScrollViewReader { proxy in
-            List {
-                TabPageHeader(title: "Search") { EmptyView() }
-                    .frame(height: searchActive ? 0 : nil, alignment: .top)
-                    .clipped().accessibilityHidden(searchActive)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { titleHeight = $0 }
-                    .listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
-                    .id("search-top")
-                Color.clear.frame(height: controlsHeight)
-                    .listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
-                if model.scope == .library, !model.query.isEmpty {
-                    LibrarySearchResults(query: model.query)
-                } else if model.submitted != nil, model.query == model.submitted {
-                    SearchResultsView(model: model)
-                } else if !model.query.isEmpty {
-                    suggestionsRows
-                } else {
-                    SearchLanding(model: model, active: searchActive, submit: submit)
-                }
-            }
-            .listStyle(.plain)
-            .environment(\.defaultMinListRowHeight, 0)
-            .contentMargins(.top, 0, for: .scrollContent)
-            .scrollContentBackground(.hidden)
-            .scrollDismissesKeyboard(.interactively)
-            .onScrollGeometryChange(for: CGFloat.self) { geometry in
-                max(0, geometry.contentOffset.y + geometry.contentInsets.top)
-            } action: { _, offset in scrollOffset = offset }
-            .overlay(alignment: .top) {
-                searchControls.padding(.vertical, 4)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { controlsHeight = $0 }
-                    .offset(y: max(0, titleHeight - scrollOffset))
-                .frame(maxHeight: .infinity, alignment: .top)
-                .clipped()
-            }
-            .onChange(of: searchActive) { _, _ in
-                proxy.scrollTo("search-top", anchor: .top)
+        List {
+            if model.scope == .library, !model.query.isEmpty {
+                LibrarySearchResults(query: model.query)
+            } else if model.submitted != nil, model.query == model.submitted {
+                SearchResultsView(model: model, showSoundCloud: showSoundCloud)
+            } else if !model.query.isEmpty {
+                suggestionsRows
+            } else {
+                SearchLanding(model: model, active: searchActive, submit: submit)
             }
         }
+        .listStyle(.plain)
+        .environment(\.defaultMinListRowHeight, 0)
+        .contentMargins(.top, headerHeight, for: .scrollContent)
+        .scrollContentBackground(.hidden)
+        .scrollDismissesKeyboard(.interactively)
+        .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, value in scrollOffset = value }
+        .overlay(alignment: .top) {
+            VStack(spacing: 0) {
+                TabPageHeader(title: "Search") { EmptyView() }
+                    .frame(height: searchActive ? 0 : nil, alignment: .top)
+                    .clipped().opacity(searchActive ? 0 : 1)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(searchActive)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { titleHeight = $0 }
+                searchControls.padding(.top, searchActive ? 6 : 0).padding(.bottom, 8)
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
+            .offset(y: -min(max(0, scrollOffset), titleHeight))
+            .frame(maxHeight: .infinity, alignment: .top).clipped()
+        }
+        .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: searchActive)
         .scrollingTabRoot()
         .onChange(of: fieldFocused) { _, focused in
-            if focused { withAnimation(.smooth(duration: 0.25)) { searchActive = true } }
+            if focused { searchActive = true }
         }
         .onChange(of: [model.scope.rawValue, model.filter.rawValue]) {
             Task { await model.run(music: app.music) }
         }
+        .onChange(of: model.scope) { _, scope in if scope != .soundcloud { returnScope = nil } }
         .onChange(of: model.query) { _, text in if text.isEmpty { model.clear() } }
         .task(id: [model.query, model.scope.rawValue]) { await model.suggest(music: app.music) }
         .task { await model.loadMoods(music: app.music) }
@@ -196,24 +191,46 @@ struct SearchView: View {
                         .buttonStyle(.plain).accessibilityLabel("Clear Search")
                     }
                 }
-                .padding(.horizontal, 12).padding(.vertical, 10)
+                .padding(.horizontal, 12).frame(height: 44)
                 .glassEffect(.regular.interactive(), in: .capsule)
                 if searchActive {
                     RoundHeaderButton(title: "Cancel Search", systemImage: "xmark") {
                         fieldFocused = false
-                        withAnimation(.smooth(duration: 0.25)) {
-                            model.query = ""; model.clear(); searchActive = false
-                        }
+                        model.query = ""; model.clear(); searchActive = false; returnScope = nil
                     }
                 }
             }
             .padding(.horizontal, 20)
+            if returnScope != nil, hasResults, !fieldFocused {
+                Button(action: restoreResults) {
+                    Label("All Results", systemImage: "chevron.left")
+                        .font(.scaled(.subheadline).weight(.medium))
+                        .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain).padding(.horizontal, 20)
+            }
             if fieldFocused || (searchActive && !hasResults) {
-                SearchSourcePicker(selection: $model.scope)
-            } else if hasResults {
-                SearchCategoryPicker(selection: $model.filter, filters: model.scope.filters)
+                SearchSourcePicker(selection: $model.scope).transition(.opacity)
+            } else if hasResults, model.scope.filters.count > 1 {
+                SearchCategoryPicker(selection: $model.filter, filters: model.scope.filters).transition(.opacity)
             }
         }
+        .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: fieldFocused)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: hasResults)
+    }
+
+    private func restoreResults() {
+        guard let scope = returnScope else { return }
+        returnScope = nil
+        model.scope = scope
+        model.filter = returnFilter
+    }
+
+    private func showSoundCloud() {
+        returnScope = model.scope
+        returnFilter = model.filter
+        model.scope = .soundcloud
     }
 
     private func submit(_ text: String) {
@@ -314,7 +331,7 @@ struct MoodTile: View {
                 ZStack {
                     color
                     if let artist = BrowseCategories.portraitArtist(for: title), let art = portraits.artwork[artist] {
-                        ArtworkView(artwork: art, size: 240, cornerRadius: 0, fillsFrame: true)
+                        CategoryPortraitImage(artwork: art)
                             .colorMultiply(color.mix(with: .white, by: 0.65))
                     }
                     LinearGradient(colors: [.clear, .black.opacity(0.35)], startPoint: .center, endPoint: .bottom)
@@ -327,13 +344,14 @@ struct MoodTile: View {
 
 struct SearchResultsView: View {
     @Bindable var model: SearchModel
+    var showSoundCloud: (() -> Void)? = nil
     @Environment(AppModel.self) private var app
     @Environment(Player.self) private var player
 
     var body: some View {
         Group {
             if let results = model.results {
-                if model.scope == .catalog { SectionHeader(title: "YouTube Music").listRowSeparator(.hidden) }
+                if model.scope == .catalog { SectionHeader(title: "YouTube Music").padding(.bottom, 6).listRowSeparator(.hidden) }
                 AsyncContent(state: results, retry: { await model.run(music: app.music) }) { found in
                     if found.isEmpty { ContentUnavailableView.search(text: model.submitted ?? "") }
                     else { content(found) }
@@ -341,9 +359,14 @@ struct SearchResultsView: View {
             }
             if let uploads = model.soundCloudResults {
                 if model.scope == .catalog {
-                    Button { model.scope = .soundcloud } label: {
-                        HStack { Text("SoundCloud"); Spacer(); Image(systemName: "chevron.right") }
+                    Button { if let showSoundCloud { showSoundCloud() } else { model.scope = .soundcloud } } label: {
+                        HStack(spacing: 6) {
+                            Text("SoundCloud").font(.scaled(.title3).bold())
+                            Image(systemName: "chevron.right").font(.scaled(.subheadline).weight(.bold)).foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 20).padding(.bottom, 6)
                     }
+                    .buttonStyle(.plain)
                     .foregroundStyle(.primary).accessibilityLabel("Show all SoundCloud results")
                     .listRowSeparator(.hidden)
                 }
@@ -370,10 +393,10 @@ struct SearchResultsView: View {
 
     @ViewBuilder
     private func allResults(_ found: SearchResults) -> some View {
-        if let top = found.top { TopResultCard(item: top, songs: found.topSongs) }
+        if let top = found.top { TopResultCard(item: top, songs: found.topSongs, showsHeading: model.scope != .catalog) }
         if !found.songs.isEmpty {
             Group {
-                SectionHeader(title: "Songs").listRowSeparator(.hidden)
+                SectionHeader(title: "Songs").padding(.top, 20).padding(.bottom, 6).listRowSeparator(.hidden)
                 ForEach(found.songs.prefix(5)) { song in
                     SongRow(song: song) { player.startRadio(from: song) }
                 }
@@ -383,23 +406,26 @@ struct SearchResultsView: View {
             ShelfView(title: "Albums") {
                 ForEach(found.albums) { album in ItemCard(item: .album(album), width: 140) { _ in } }
             }
+            .padding(.top, 20).padding(.bottom, 8)
             .listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
         }
         if !found.artists.isEmpty {
             ShelfView(title: "Artists") {
                 ForEach(found.artists) { artist in ItemCard(item: .artist(artist), width: 125) { _ in } }
             }
+            .padding(.top, 20).padding(.bottom, 8)
             .listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
         }
         if !found.playlists.isEmpty {
             ShelfView(title: "Playlists") {
                 ForEach(found.playlists) { playlist in ItemCard(item: .playlist(playlist), width: 140) { _ in } }
             }
+            .padding(.top, 20).padding(.bottom, 8)
             .listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
         }
         if !found.videos.isEmpty {
             Group {
-                SectionHeader(title: "Videos").listRowSeparator(.hidden)
+                SectionHeader(title: "Videos").padding(.top, 20).padding(.bottom, 6).listRowSeparator(.hidden)
                 ForEach(found.videos.prefix(4)) { song in
                     SongRow(song: song) { player.startRadio(from: song) }
                 }
@@ -463,31 +489,18 @@ private struct SearchPills<Item: Identifiable & Hashable>: View {
     let items: [Item]
     @Binding var selection: Item
     let title: (Item) -> String
-    @Namespace private var selectionSpace
-
     var body: some View {
-        GlassEffectContainer(spacing: 4) {
-            ScrollView(.horizontal) {
-                HStack(spacing: 8) {
-                    ForEach(items) { item in
-                        Button {
-                            withAnimation(.smooth(duration: 0.28)) { selection = item }
-                        } label: {
-                            Text(title(item)).font(.scaled(.subheadline).weight(.medium))
-                                .padding(.horizontal, 14).padding(.vertical, 8).fixedSize()
-                        }
-                        .buttonStyle(.plain)
-                        .glassEffect(.regular.tint(selection == item ? Color.accentColor : .clear).interactive(), in: .capsule)
-                        .glassEffectID(selection == item ? "selection" : "item:\(item.id)", in: selectionSpace)
-                        .glassEffectTransition(.matchedGeometry)
-                        .accessibilityAddTraits(selection == item ? .isSelected : [])
-                    }
-                }
-            }
-            .scrollIndicators(.hidden)
-            .contentMargins(.horizontal, 20, for: .scrollContent)
-        }
-        .sensoryFeedback(.selection, trigger: selection)
+        #if os(iOS)
+        NativeSearchSegments(titles: items.map(title), selection: Binding(
+            get: { items.firstIndex(of: selection) ?? 0 },
+            set: { if items.indices.contains($0) { selection = items[$0] } }
+        ))
+        .padding(.horizontal, 20)
+        #else
+        Picker("Search", selection: $selection) {
+            ForEach(items) { item in Text(title(item)).tag(item) }
+        }.pickerStyle(.segmented)
+        #endif
     }
 }
 
@@ -518,6 +531,7 @@ extension SearchFilter {
 private struct TopResultCard: View {
     let item: MusicItem
     let songs: [Song]
+    var showsHeading = true
     @Environment(AppModel.self) private var app
     @Environment(Player.self) private var player
     /// An artist's Apple Music portrait, moving in their circle when Apple has one.
@@ -525,7 +539,7 @@ private struct TopResultCard: View {
 
     var body: some View {
         Group {
-            SectionHeader(title: "Top result")
+            if showsHeading { SectionHeader(title: "Top result") }
             if let route = Route(item) {
                 NavigationLink(value: route) { header }
                     .buttonStyle(.plain)

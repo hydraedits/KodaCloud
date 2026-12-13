@@ -42,9 +42,7 @@ struct RadioView: View {
         } else {
             ScrollView {
                 VStack(spacing: 0) {
-                    TabPageHeader(title: "Radio") {
-                        ProfileToolbarButton { app.isProfilePresented = true }
-                    }
+                    TabPageHeader(title: "Radio") { EmptyView() }
                     content.padding(.horizontal, 20).padding(.bottom, 28)
                 }
             }

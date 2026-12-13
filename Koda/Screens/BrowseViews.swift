@@ -143,6 +143,10 @@ struct SavedSongsView: View {
                 collection
             }
         }
+        #if os(iOS)
+        .toolbar(.visible, for: .navigationBar)
+        #endif
+        .scrollIndicatorPriority()
         .onChange(of: sourceFilter) { _, _ in selection = [] }
         .onChange(of: app.roster.activeID) { _, _ in sourceFilter = initialFilter; selection = [] }
         .task { if source == .liked { app.soundCloud.syncIfDue() } }

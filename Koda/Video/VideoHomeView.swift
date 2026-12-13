@@ -31,7 +31,7 @@ struct VideoHomeView: View {
                     HStack(spacing: 12) {
                         if feed.kind == .home, app.settings.videoModeEnabled { ModeToggle() }
                         Spacer()
-                        ProfileToolbarButton { app.isProfilePresented = true }
+                        if feed.kind == .home { ProfileToolbarButton { app.isProfilePresented = true } }
                     }
                 }
                 if feed.kind == .home, !continueWatching.isEmpty {

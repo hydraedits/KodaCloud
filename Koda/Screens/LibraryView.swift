@@ -30,7 +30,6 @@ enum LibrarySort: String, CaseIterable, Identifiable {
 struct LibraryView: View {
     @Environment(AppModel.self) private var app
     @Environment(Library.self) private var library
-    @State private var showsProfile = false
     @State private var editing = false
     @State private var draftOrder: [LibrarySection] = []
     @State private var draftShown = Set<LibrarySection>()
@@ -61,7 +60,6 @@ struct LibraryView: View {
                         RoundHeaderButton(title: "Done", systemImage: "checkmark", action: finishEditing)
                     } else {
                         RoundHeaderButton(title: "Edit", systemImage: "checklist", action: startEditing)
-                        ProfileToolbarButton { showsProfile = true }
                     }
                 }
                 VStack(alignment: .leading, spacing: 28) {
@@ -82,7 +80,6 @@ struct LibraryView: View {
             if app.roster.active.isSignedIn { await app.refreshAccount() }
             if app.soundCloud.connected || !app.soundCloud.publicURL.isEmpty { await app.soundCloud.sync() }
         }
-        .sheet(isPresented: $showsProfile) { ProfileView().appEnvironment(app) }
         .onChange(of: app.roster.activeID) { _, _ in
             editing = false
         }
