@@ -41,46 +41,46 @@ struct RootView: View {
                     NavigationStack(path: $homePath) {
                         // A fresh Home for each profile: its own mix, picks and snapshot.
                         HomeView().id(model.roster.activeID).routeDestinations()
-                    }.scrollIndicatorPriority()
+                    }.scrollIndicatorPriority(revision: homePath.hashValue)
                 }
                 Tab("Radio", systemImage: "dot.radiowaves.left.and.right", value: AppTab.radio) {
                     NavigationStack(path: $radioPath) {
                         RadioView().routeDestinations()
-                    }.scrollIndicatorPriority()
+                    }.scrollIndicatorPriority(revision: radioPath.hashValue)
                 }
                 Tab("Library", systemImage: "square.stack.fill", value: AppTab.library) {
                     NavigationStack(path: $libraryPath) {
                         LibraryView().routeDestinations()
-                    }.scrollIndicatorPriority()
+                    }.scrollIndicatorPriority(revision: libraryPath.hashValue)
                 }
                 Tab(value: AppTab.search, role: .search) {
                     NavigationStack(path: $searchPath) {
                         SearchView().routeDestinations()
-                    }.scrollIndicatorPriority()
+                    }.scrollIndicatorPriority(revision: searchPath.hashValue)
                 }
             } else {
                 Tab("Home", systemImage: "play.rectangle.fill", value: AppTab.videos) {
                     NavigationStack(path: $videosPath) {
                         // Each profile's own feed and watched list.
                         VideoHomeView(feed: model.videoFeed(.home)).id(model.roster.activeID).routeDestinations()
-                    }.scrollIndicatorPriority()
+                    }.scrollIndicatorPriority(revision: videosPath.hashValue)
                 }
                 if model.roster.active.isSignedIn {
                     Tab("Subscriptions", systemImage: "person.2.crop.square.stack.fill", value: AppTab.subscriptions) {
                         NavigationStack(path: $subscriptionsPath) {
                             VideoHomeView(feed: model.videoFeed(.subscriptions)).id(model.roster.activeID).routeDestinations()
-                        }.scrollIndicatorPriority()
+                        }.scrollIndicatorPriority(revision: subscriptionsPath.hashValue)
                     }
                 }
                 Tab("Library", systemImage: "rectangle.stack.fill", value: AppTab.watched) {
                     NavigationStack(path: $watchedPath) {
                         VideoLibraryView().routeDestinations()
-                    }.scrollIndicatorPriority()
+                    }.scrollIndicatorPriority(revision: watchedPath.hashValue)
                 }
                 Tab(value: AppTab.videoSearch, role: .search) {
                     NavigationStack(path: $videoSearchPath) {
                         VideoSearchView().routeDestinations()
-                    }.scrollIndicatorPriority()
+                    }.scrollIndicatorPriority(revision: videoSearchPath.hashValue)
                 }
             }
         }

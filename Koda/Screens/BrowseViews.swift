@@ -101,6 +101,7 @@ struct SavedSongsView: View {
     @State private var selection = Set<String>()
     #if os(iOS)
     @State private var editMode: EditMode = .inactive
+    @State private var searchPresented = false
     #endif
 
     init(title: String, source: Route.SongSource, filter: SongSourceFilter = .all) {
@@ -183,7 +184,7 @@ struct SavedSongsView: View {
             MacCollectionHeader(
                 kind: "Library",
                 title: title,
-                detail: source == .liked || !songs.isEmpty ? songListDetail(songs) : nil,
+                detail: source != .liked && !songs.isEmpty ? songListDetail(songs) : nil,
                 canPlay: !songs.isEmpty,
                 play: { player.play(songs) },
                 shuffle: { player.play(songs, startAt: Int.random(in: 0..<max(songs.count, 1)), shuffled: true) }
@@ -279,14 +280,6 @@ struct SavedSongsView: View {
         // Finding plays the matches, as Music does from a filtered list.
         let shown = LibrarySearch.songs(songs, matching: query)
         return List(selection: $selection) {
-            if source == .liked, !selecting {
-                VStack(alignment: .leading, spacing: 10) {
-                    sourcePicker
-                    Text(songListDetail(shown)).font(.footnote).foregroundStyle(.secondary)
-                }
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
-            }
             if !shown.isEmpty, !selecting {
                 PlayShuffleButtons(play: { player.play(shown) }, shuffle: {
                     player.play(shown, startAt: Int.random(in: 0..<shown.count), shuffled: true)
@@ -316,7 +309,16 @@ struct SavedSongsView: View {
         }
         .listStyle(.plain)
         #if os(iOS)
-        .searchable(text: $query, placement: .navigationBarDrawer, prompt: "Find in \(title)")
+        .searchable(text: $query, isPresented: $searchPresented, placement: .navigationBarDrawer(displayMode: .always), prompt: "Find in \(title)")
+        .searchScopes($sourceFilter, activation: .onSearchPresentation) {
+            if source == .liked {
+                ForEach(SongSourceFilter.allCases) { filter in Text(filter.title).tag(filter) }
+            }
+        }
+        .navigationBarTitleDisplayMode(source == .liked ? .large : .automatic)
+        .onChange(of: searchPresented) { _, presented in
+            if !presented { sourceFilter = initialFilter }
+        }
         #endif
         .overlay {
             if source != .liked {
@@ -377,7 +379,7 @@ private extension SongSourceFilter {
     var title: String {
         switch self {
         case .all: "All"
-        case .youtubeMusic: "YouTube Music"
+        case .youtubeMusic: "YouTube"
         case .soundCloud: "SoundCloud"
         }
     }
