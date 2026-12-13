@@ -93,6 +93,24 @@ public enum Lyrics: Sendable, Equatable {
             && (words.count == 1 || words.last!.start > words[0].start)
     }
 
+    /// Mixed-language songs often include lines already in the target language. Avoid
+    /// repeating unchanged text beneath those lines, including cosmetic punctuation/spacing.
+    public static func translationExtras(_ translated: [Int: String], for lines: [LyricLine]) -> [Int: String] {
+        func comparable(_ text: String) -> String {
+            text.precomposedStringWithCanonicalMapping
+                .folding(options: [.caseInsensitive, .widthInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+                .filter { $0.isLetter || $0.isNumber }
+        }
+        let originals = Dictionary(lines.map { ($0.id, $0.text) }, uniquingKeysWith: { first, _ in first })
+        return translated.reduce(into: [:]) { result, entry in
+            guard let source = originals[entry.key] else { return }
+            let text = entry.value.trimmingCharacters(in: .whitespacesAndNewlines)
+            let original = comparable(source), extra = comparable(text)
+            guard !original.isEmpty, !extra.isEmpty, extra != original else { return }
+            result[entry.key] = text
+        }
+    }
+
     /// Word timing beats line timing beats none.
     var quality: Int {
         switch normalized {

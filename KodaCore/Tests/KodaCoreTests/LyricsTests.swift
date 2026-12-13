@@ -220,3 +220,28 @@ import Testing
         #expect(hinted.map { Locale.Language(identifier: $0).languageCode?.identifier } == "ja")
     }
 }
+
+@Suite struct LyricsTranslationDisplayTests {
+    @Test func unchangedEnglishLinesAreNotRepeatedBesideActualTranslations() {
+        let lines = [LyricLine(id: 0, time: 0, text: "A fixture line"),
+                     LyricLine(id: 1, time: 10, text: "テスト"),
+                     LyricLine(id: 2, time: 20, text: "Another fixture")]
+        let extras = Lyrics.translationExtras([0: "A fixture line", 1: "Test", 2: "ANOTHER fixture!"], for: lines)
+        #expect(extras == [1: "Test"])
+    }
+
+    @Test func cosmeticChangesDoNotCreateDuplicateSubtitles() {
+        let lines = [LyricLine(id: 0, time: 0, text: "We’re testing"),
+                     LyricLine(id: 1, time: 10, text: "Ｆｉｘｔｕｒｅ １２"),
+                     LyricLine(id: 2, time: 20, text: "Café")]
+        let extras = Lyrics.translationExtras([0: "  We're testing.\n", 1: "fixture12", 2: "Cafe"], for: lines)
+        // Accents can change a word's meaning; don't hide a different translation by stripping them.
+        #expect(extras == [2: "Cafe"])
+    }
+
+    @Test func emptyAndUnmatchedTranslationsAreDiscarded() {
+        let lines = [LyricLine(id: 7, time: 0, text: "テスト"), LyricLine(id: 8, time: 1, text: "♪")]
+        #expect(Lyrics.translationExtras([7: "  ", 8: "Music", 99: "Unknown line"], for: lines).isEmpty)
+        #expect(Lyrics.translationExtras([7: "  Test  "], for: lines) == [7: "Test"])
+    }
+}

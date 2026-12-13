@@ -8,6 +8,7 @@ struct PlainLyrics: View {
     let text: String
     var languageHint: String? = nil
     @Environment(AppModel.self) private var app
+    @State private var readingLine: Int?
 
     private var lines: [LyricLine] {
         text.components(separatedBy: .newlines).enumerated().map {
@@ -31,9 +32,11 @@ struct PlainLyrics: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
+                .scrollTargetLayout()
                 .padding(.vertical, 12)
             }
             .defaultScrollAnchor(.top)
+            .scrollPosition(id: $readingLine, anchor: .top)
             .scrollIndicators(.hidden)
         }
     }
@@ -149,7 +152,7 @@ struct LyricsExtras<Content: View>: View {
             translating = nil
             return
         }
-        translations = [:]
+        // Keep this document's existing result while an explicit retry runs.
         if translating != nil {
             translating?.invalidate()
         } else {
@@ -201,9 +204,10 @@ private nonisolated enum LyricTranslation {
             try Task.checkCancellation()
             let responses = try await session.translations(from: requests)
             try Task.checkCancellation()
-            return responses.reduce(into: [:]) { found, response in
+            let found = responses.reduce(into: [Int: String]()) { found, response in
                 if let id = response.clientIdentifier.flatMap(Int.init) { found[id] = response.targetText }
             }
+            return Lyrics.translationExtras(found, for: lines)
         } catch {
             TranslationLog.logger.debug("Lyrics translation stopped: \(error.localizedDescription, privacy: .private)")
             return [:]

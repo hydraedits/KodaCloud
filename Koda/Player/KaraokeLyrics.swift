@@ -15,6 +15,7 @@ struct SyncedLyrics: View {
     @Environment(Player.self) private var player
     @Environment(Library.self) private var library
     @State private var userScrolled = false
+    @State private var readingLine: Int?
     /// How far the lines have scrolled up, up to `topFadeHeight`: the top fade grows with it.
     @State private var topFade: CGFloat = 0
     static let topFadeHeight: CGFloat = 56
@@ -75,6 +76,7 @@ struct SyncedLyrics: View {
                         }
                         // The first line starts right under the song; the room below lets the
                         // last lines still reach the reading position a third of the way down.
+                        .scrollTargetLayout()
                         .padding(.top, 12)
                         .padding(.bottom, 380)
                         .padding(.horizontal, SyncedLyrics.bleed)
@@ -82,11 +84,12 @@ struct SyncedLyrics: View {
                         .animation(.spring(response: 0.45, dampingFraction: 0.8), value: interlude?.after)
                     }
                     .scrollIndicators(.hidden)
+                    .scrollPosition(id: $readingLine, anchor: UnitPoint(x: 0, y: 0.32))
                     .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, scrolled in
                         topFade = min(max(scrolled, 0), Self.topFadeHeight)
                     }
                     .onScrollPhaseChange { _, phase in
-                        if phase == .interacting { userScrolled = true }
+                        if phase == .interacting || phase == .decelerating { userScrolled = true }
                     }
                     .onChange(of: current) { _, index in
                         guard let index, !userScrolled else { return }
