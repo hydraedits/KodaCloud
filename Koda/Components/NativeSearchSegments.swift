@@ -2,34 +2,63 @@ import SwiftUI
 #if os(iOS)
 import UIKit
 
-/// Let SwiftUI own the system picker's layout, hit testing and glass transition.
+/// Drawn to match the system search scope bar (as on Liked Songs): one Liquid Glass capsule,
+/// with a darker pill sliding under the selected title. Plain buttons keep every tap reliable.
 struct NativeSearchSegments: View {
     let titles: [String]
     @Binding var selection: Int
     @ScaledMetric(relativeTo: .subheadline) private var fontSize: CGFloat = 15
-    @ScaledMetric(relativeTo: .subheadline) private var height: CGFloat = 34
+    @ScaledMetric(relativeTo: .subheadline) private var height: CGFloat = 36
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var thumb
+
+    /// Each segment is at least as wide as its title, as in the system scope bar; spare width is shared.
+    private func titleWidth(_ index: Int) -> CGFloat {
+        ceil((titles[index] as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: fontSize)]).width) + 24
+    }
 
     private var minimumWidth: CGFloat {
-        let font = UIFont.systemFont(ofSize: fontSize, weight: .medium)
-        return titles.reduce(0) { $0 + ceil(($1 as NSString).size(withAttributes: [.font: font]).width) + 24 }
+        titles.indices.reduce(6) { $0 + titleWidth($1) }
     }
 
     var body: some View {
         GeometryReader { geometry in
             ScrollView(.horizontal) {
-                Picker("Search", selection: $selection) {
+                HStack(spacing: 0) {
                     ForEach(titles.indices, id: \.self) { index in
-                        Text(titles[index]).tag(index)
+                        segment(index)
                     }
                 }
-                .pickerStyle(.segmented)
-                .tint(Color.accentColor)
+                .padding(3)
                 .frame(width: max(geometry.size.width, minimumWidth), height: height)
             }
             .scrollDisabled(minimumWidth <= geometry.size.width)
             .scrollIndicators(.hidden)
         }
         .frame(height: height)
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: selection)
+    }
+
+    private func segment(_ index: Int) -> some View {
+        Button { selection = index } label: {
+            Text(titles[index])
+                .font(.system(size: fontSize))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .fixedSize()
+                .frame(minWidth: titleWidth(index), maxWidth: .infinity, maxHeight: .infinity)
+                .background {
+                    if index == selection {
+                        // Black in dark mode and white in light mode, like the system scope thumb.
+                        Capsule().fill(Color(uiColor: .systemBackground).opacity(0.55))
+                            .matchedGeometryEffect(id: "thumb", in: thumb)
+                    }
+                }
+                .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(index == selection ? .isSelected : [])
     }
 }
 #endif
