@@ -172,16 +172,19 @@ struct VolumeSlider: View {
     static let pressedGrow: CGFloat = 5
     /// Its speakers move further out than the bar's ends: 8 points, measured from Music.
     static let iconShift: CGFloat = 8
+    // Volume settles more gently than the seek bar; endpoint symbol motion has its own timing.
+    static let press = Animation.smooth(duration: 0.4)
+    static let release = Animation.smooth(duration: 0.35)
 
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: "speaker.fill")
-                .font(.scaledSystem(size: 13))
-                .symbolEffect(.bounce.byLayer, options: .speed(2), value: quietFeedback)
+                .font(.scaledSystem(size: 15))
+                .symbolEffect(.bounce.byLayer, options: .speed(1), value: quietFeedback)
                 .symbolEffectsRemoved(reduceMotion)
                 .modifier(PressedIcon(pressed: dragging))
                 .offset(x: (dragging ? -VolumeSlider.iconShift : 0) + min(0, Scrubber.rubberBand(overshoot)))
-                .animation(dragging ? Scrubber.press : Scrubber.release, value: dragging)
+                .animation(dragging ? Self.press : Self.release, value: dragging)
                 .accessibilityHidden(true)
             GeometryReader { geometry in
                 let width = geometry.size.width
@@ -230,17 +233,18 @@ struct VolumeSlider: View {
             .onChange(of: touching) { _, touching in
                 if !touching, dragging { finishDrag(speed: 0) }
             }
-            // The progress bar's spring, so the two thicken and settle alike under the finger.
-            .animation(dragging ? Scrubber.press : Scrubber.release, value: dragging)
+            // The bar and speakers share the slower volume press/release transition.
+            .animation(dragging ? Self.press : Self.release, value: dragging)
             Image(systemName: "speaker.wave.3.fill")
-                .font(.scaledSystem(size: 13))
-                .symbolEffect(.bounce.byLayer, options: .speed(2), value: loudFeedback)
+                .font(.scaledSystem(size: 15))
+                .symbolEffect(.bounce.byLayer, options: .speed(1), value: loudFeedback)
                 .symbolEffectsRemoved(reduceMotion)
                 .modifier(PressedIcon(pressed: dragging))
                 .offset(x: (dragging ? VolumeSlider.iconShift : 0) + max(0, Scrubber.rubberBand(overshoot)))
-                .animation(dragging ? Scrubber.press : Scrubber.release, value: dragging)
+                .animation(dragging ? Self.press : Self.release, value: dragging)
                 .accessibilityHidden(true)
         }
+        .padding(.horizontal, 8)
         .foregroundStyle(.white.opacity(0.6))
         .onChange(of: iconState) { old, new in
             // Answer only at the reached end, including a fresh push at the same limit.
@@ -285,7 +289,7 @@ struct VolumeSlider: View {
     /// finger's own speed and slows quickly, as Music's does; a finger that stopped leaves it
     /// where it is. Running into an end, it stops there.
     private func finishDrag(speed: Float) {
-        withAnimation(Scrubber.release) {
+        withAnimation(Self.release) {
             dragging = false
             overshoot = 0
         }
@@ -381,7 +385,7 @@ private struct PressedIcon: ViewModifier {
         content
             .scaleEffect(pressed ? 1.08 : 1)
             .foregroundStyle(.white.opacity(pressed ? 1 : 0.6))
-            .animation(pressed ? Scrubber.press : Scrubber.release, value: pressed)
+            .animation(pressed ? VolumeSlider.press : VolumeSlider.release, value: pressed)
     }
 }
 
