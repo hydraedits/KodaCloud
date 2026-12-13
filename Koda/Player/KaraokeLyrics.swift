@@ -36,7 +36,7 @@ struct SyncedLyrics: View {
     static let bleed: CGFloat = 24
 
     var body: some View {
-        LyricsExtras(lines: lines, horizontalInset: Self.bleed + 8, languageHint: languageHint) { extras in
+        LyricsExtras(lines: lines, languageHint: languageHint) { extras in
             TimelineView(.periodic(from: .now, by: 0.1)) { context in
                 let time = player.position(at: context.date) + Self.lead - offset
                 let current = Lyrics.index(of: time, in: lines)

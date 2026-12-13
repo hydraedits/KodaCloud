@@ -19,7 +19,7 @@ struct PlainLyrics: View {
     var body: some View {
         let lines = lines
         let style = LyricsStyle(app.settings)
-        LyricsExtras(lines: lines, horizontalInset: 8, languageHint: languageHint) { extras in
+        LyricsExtras(lines: lines, languageHint: languageHint) { extras in
             ScrollView {
                 VStack(alignment: .leading, spacing: 26) {
                     ForEach(lines) { line in
@@ -46,7 +46,6 @@ struct PlainLyrics: View {
 /// only choosing Translation here can create a session allowed to ask for a download.
 struct LyricsExtras<Content: View>: View {
     let lines: [LyricLine]
-    let horizontalInset: CGFloat
     var languageHint: String? = nil
     @ViewBuilder var content: ([Int: String]) -> Content
     @Environment(AppModel.self) private var app
@@ -141,7 +140,6 @@ struct LyricsExtras<Content: View>: View {
         .buttonStyle(.glass)
         .buttonBorderShape(.circle)
         .padding(.vertical, 8)
-        .padding(.horizontal, horizontalInset)
         .accessibilityLabel("Translation and Pronunciation")
     }
 
