@@ -41,19 +41,14 @@ struct RadioView: View {
             .navigationTitle("Radio")
         } else {
             ScrollView {
-                content
-                    .padding(.horizontal, 20)
-                    .padding(.top, 4)
-                    .padding(.bottom, 28)
-            }
-            .tabPageTitle("Radio")
-            #if os(iOS)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    ProfileToolbarButton { app.isProfilePresented = true }
+                VStack(spacing: 0) {
+                    TabPageHeader(title: "Radio") {
+                        ProfileToolbarButton { app.isProfilePresented = true }
+                    }
+                    content.padding(.horizontal, 20).padding(.bottom, 28)
                 }
             }
-            #endif
+            .scrollingTabRoot()
         }
     }
 

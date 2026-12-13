@@ -1,50 +1,61 @@
 import KodaCore
 import SwiftUI
 
-/// A mood or genre's page of shelves.
+/// A music category can contain shelves, child categories, or an explicit empty state.
 struct MoodView: View {
     let mood: Mood
     @Environment(AppModel.self) private var app
     @Environment(Player.self) private var player
-    @State private var state: LoadState<[Shelf]> = .loading
+    @State private var state: LoadState<ShelfPage> = .loading
 
     var body: some View {
-        if Platform.isMac {
-            MacPage {
-                MacPageTitle(title: mood.title, subtitle: "Browse")
-                AsyncContent(state: state, retry: load) { shelves in
-                    ForEach(shelves) { MacItemShelf(shelf: $0) }
+        Group {
+            if Platform.isMac {
+                MacPage {
+                    MacPageTitle(title: mood.title, subtitle: "Browse")
+                    pageContent
                 }
-            }
-            .navigationTitle(mood.title)
-            .task { if state.value == nil { await load() } }
-        } else {
-            phoneBody
-        }
-    }
-
-    private var phoneBody: some View {
-        ScrollView {
-            AsyncContent(state: state, retry: load) { shelves in
-                LazyVStack(alignment: .leading, spacing: 28) {
-                    ForEach(shelves) { shelf in
-                        ItemShelf(shelf: shelf) { player.startRadio(from: $0) }
-                    }
-                }
-                .padding(.vertical, 12)
+            } else {
+                ScrollView { pageContent }
             }
         }
         .navigationTitle(mood.title)
+        #if os(iOS)
+        .toolbar(.visible, for: .navigationBar)
+        #endif
         .task { if state.value == nil { await load() } }
+    }
+
+    private var pageContent: some View {
+        AsyncContent(state: state, retry: load) { page in
+            let children = BrowseCategories.visible(page.moods, excluding: mood.id)
+            VStack(alignment: .leading, spacing: 24) {
+                if !children.isEmpty {
+                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+                        ForEach(children) { child in
+                            NavigationLink(value: Route.mood(child)) { MoodTile(mood: child) }.buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                }
+                ForEach(page.shelves) { shelf in
+                    if Platform.isMac { MacItemShelf(shelf: shelf) }
+                    else { ItemShelf(shelf: shelf) { player.startRadio(from: $0) } }
+                }
+                if children.isEmpty, page.shelves.isEmpty {
+                    ContentUnavailableView("No Music Here Yet", systemImage: "music.note",
+                                           description: Text("This category currently has no available music."))
+                        .frame(maxWidth: .infinity, minHeight: 260)
+                }
+            }
+            .padding(.vertical, 12)
+        }
     }
 
     private func load() async {
         state = .loading
-        do {
-            state = .loaded(try await app.music.mood(mood).shelves)
-        } catch {
-            state = .failed(error.friendlyMessage)
-        }
+        do { state = .loaded(try await app.music.mood(mood)) }
+        catch { state = .failed(error.friendlyMessage) }
     }
 }
 

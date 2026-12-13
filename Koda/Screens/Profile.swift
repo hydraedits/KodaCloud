@@ -165,11 +165,15 @@ struct ProfileToolbarButton: View {
         } label: {
             AvatarView(size: 32)
                 .clipShape(.circle)
+                .frame(width: 44, height: 44)
         } primaryAction: {
             open()
         }
         .menuIndicator(.hidden)
-        .buttonBorderShape(.circle)
+        .buttonStyle(.plain)
+        .frame(width: 44, height: 44)
+        .glassEffect(.regular.interactive(), in: .circle)
+        .contentShape(.circle)
         .sensoryFeedback(.selection, trigger: switches)
         .accessibilityLabel("Profile and Settings, \(app.roster.active.displayName)")
         .accessibilityHint("Touch and hold to switch profile")

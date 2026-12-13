@@ -1,28 +1,48 @@
 import SwiftUI
 
-/// Root tabs show one leading title at the top and no compact replacement after scrolling.
-private struct TabPageTitle: ViewModifier {
-    let title: String
-    @State private var atTop = true
+/// A page header is part of its scroll content, including its controls.
+struct TabPageHeader<Controls: View>: View {
+    var title = ""
+    @ViewBuilder var controls: () -> Controls
 
-    func body(content: Content) -> some View {
-        #if os(iOS)
-        content
-            .navigationTitle(atTop ? title : "")
-            .toolbarTitleDisplayMode(title.isEmpty ? .inline : .inlineLarge)
-            .onScrollGeometryChange(for: Bool.self) {
-                $0.contentOffset.y + $0.contentInsets.top < 16
-            } action: { _, value in
-                atTop = value
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            if !title.isEmpty {
+                Text(title).font(.scaled(.largeTitle).bold()).accessibilityAddTraits(.isHeader)
             }
-        #else
-        content.navigationTitle(title)
-        #endif
+            Spacer(minLength: 0)
+            controls()
+        }
+        .frame(minHeight: 44)
+        .padding(.horizontal, 20)
+        .padding(.top, 6)
+        .padding(.bottom, 8)
+    }
+}
+
+struct RoundHeaderButton: View {
+    let title: String
+    let systemImage: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemImage).font(.scaled(.title3)).frame(width: 44, height: 44)
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .circle)
+        .contentShape(.circle)
+        .accessibilityLabel(title)
     }
 }
 
 extension View {
-    func tabPageTitle(_ title: String) -> some View {
-        modifier(TabPageTitle(title: title))
+    func scrollingTabRoot() -> some View {
+        #if os(iOS)
+        navigationTitle("").toolbar(.hidden, for: .navigationBar)
+            .scrollEdgeEffectStyle(.soft, for: .top)
+        #else
+        self
+        #endif
     }
 }

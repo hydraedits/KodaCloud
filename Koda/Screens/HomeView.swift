@@ -317,49 +317,48 @@ struct HomeView: View {
 
     var body: some View {
         ScrollView {
-            Group {
-                switch model.state {
-                case .loading:
-                    // Home's own sections from stand-in content, so loading has the page's shape.
-                    LazyVStack(alignment: .leading, spacing: 30) {
-                        sections(.placeholder)
+            VStack(spacing: 0) {
+                TabPageHeader {
+                    HStack(spacing: 12) {
+                        if app.settings.videoModeEnabled { ModeToggle() }
+                        Spacer()
+                        ProfileToolbarButton { app.isProfilePresented = true }
                     }
-                    .padding(.top, 8)
-                    .padding(.bottom, 28)
-                    .loadingPlaceholder()
-                case .failed(let message):
-                    ContentUnavailableView {
-                        Label("Couldn't Load", systemImage: "wifi.exclamationmark")
-                    } description: {
-                        Text(message)
-                    } actions: {
-                        Button("Try Again") { Task { await load() } }
-                            .buttonStyle(.glass)
-                    }
-                    .frame(minHeight: 400)
-                case .loaded(let content):
-                    // Moods and genres live on Search, as tiles; Home leads with what is yours.
-                    LazyVStack(alignment: .leading, spacing: 30) {
-                        sections(content)
-                    }
-                    .padding(.top, 8)
-                    .padding(.bottom, 28)
-                    .transition(.opacity)
                 }
-            }
+                Group {
+                    switch model.state {
+                    case .loading:
+                        // Home's own sections from stand-in content, so loading has the page's shape.
+                        LazyVStack(alignment: .leading, spacing: 30) {
+                            sections(.placeholder)
+                        }
+                        .padding(.top, 8)
+                        .padding(.bottom, 28)
+                        .loadingPlaceholder()
+                    case .failed(let message):
+                        ContentUnavailableView {
+                            Label("Couldn't Load", systemImage: "wifi.exclamationmark")
+                        } description: {
+                            Text(message)
+                        } actions: {
+                            Button("Try Again") { Task { await load() } }
+                                .buttonStyle(.glass)
+                        }
+                        .frame(minHeight: 400)
+                    case .loaded(let content):
+                        // Moods and genres live on Search, as tiles; Home leads with what is yours.
+                        LazyVStack(alignment: .leading, spacing: 30) {
+                            sections(content)
+                        }
+                        .padding(.top, 8)
+                        .padding(.bottom, 28)
+                        .transition(.opacity)
+                    }
+                }
             .animation(.smooth, value: model.state.value == nil)
-        }
-        .tabPageTitle("")
-        #if os(iOS)
-        .toolbar {
-            if app.settings.videoModeEnabled {
-                ToolbarItem(placement: .topBarLeading) { ModeToggle() }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                ProfileToolbarButton { app.isProfilePresented = true }
             }
         }
-        #endif
+        .scrollingTabRoot()
         .refreshable {
             await app.music.clearPageCache()
             await load()

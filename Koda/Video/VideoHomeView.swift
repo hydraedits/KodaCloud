@@ -27,6 +27,13 @@ struct VideoHomeView: View {
     private var phoneBody: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 26) {
+                TabPageHeader(title: feed.kind == .subscriptions ? "Subscriptions" : "") {
+                    HStack(spacing: 12) {
+                        if feed.kind == .home, app.settings.videoModeEnabled { ModeToggle() }
+                        Spacer()
+                        ProfileToolbarButton { app.isProfilePresented = true }
+                    }
+                }
                 if feed.kind == .home, !continueWatching.isEmpty {
                     ContinueWatchingShelf(videos: continueWatching)
                 }
@@ -34,19 +41,10 @@ struct VideoHomeView: View {
             }
             .padding(.vertical, 8)
         }
-        .tabPageTitle(feed.kind == .subscriptions ? "Subscriptions" : "")
+        .scrollingTabRoot()
         .refreshable { await load(feed) }
         .task { if feed.needsLoad { await load(feed) } }
-        #if os(iOS)
-        .toolbar {
-            if feed.kind == .home, app.settings.videoModeEnabled {
-                ToolbarItem(placement: .topBarLeading) { ModeToggle() }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                ProfileToolbarButton { app.isProfilePresented = true }
-            }
-        }
-        #endif
+
     }
 
     @ViewBuilder

@@ -42,8 +42,12 @@ struct ModeToggle: View {
                             .foregroundStyle(.secondary)
                     }
                     .font(.scaled(.subheadline).weight(.semibold))
-                    .padding(.horizontal, 4)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 10)
                 }
+                .buttonStyle(.glass)
+                .buttonBorderShape(.capsule)
+                .menuIndicator(.hidden)
                 .accessibilityLabel("Mode")
                 .accessibilityValue(app.settings.mode.title)
                 .accessibilityHint("Switches between music and videos")
@@ -58,25 +62,38 @@ struct VideoSearchView: View {
     @Environment(AppModel.self) private var app
     @Environment(Library.self) private var library
     @State private var search = VideoSearchModel()
+    @FocusState private var fieldFocused: Bool
 
     var body: some View {
         @Bindable var search = search
         ScrollView {
-            if search.submitted != nil {
-                VideoSearchResultsView(model: search)
-            } else {
-                VStack(alignment: .leading, spacing: 26) {
-                    ExploreGrid()
-                    if !library.watched.isEmpty {
-                        RecentlyWatchedShelf(videos: Array(library.watched.prefix(12)))
+            LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+                TabPageHeader(title: "Search") { EmptyView() }
+                Section {
+                    if search.submitted != nil { VideoSearchResultsView(model: search) }
+                    else {
+                        VStack(alignment: .leading, spacing: 26) {
+                            ExploreGrid()
+                            if !library.watched.isEmpty { RecentlyWatchedShelf(videos: Array(library.watched.prefix(12))) }
+                        }
+                        .padding(.vertical, 8)
                     }
+                } header: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                        TextField("Videos and channels", text: $search.query)
+                            .focused($fieldFocused).submitLabel(.search)
+                            .onSubmit {
+                                fieldFocused = false
+                                Task { await search.search(search.query, music: app.music) }
+                            }
+                    }
+                    .padding(12).background(.quaternary, in: .capsule)
+                    .padding(.horizontal, 20).padding(.vertical, 4).background(.background)
                 }
-                .padding(.vertical, 8)
             }
         }
-        .tabPageTitle("Search")
-        .searchable(text: $search.query, prompt: "Videos and channels")
-        .onSubmit(of: .search) { Task { await search.search(search.query, music: app.music) } }
+        .scrollingTabRoot()
         .onChange(of: search.query) { _, text in if text.isEmpty { search.clear() } }
     }
 }
@@ -107,6 +124,12 @@ struct VideoLibraryView: View {
                 }
             } else {
                 List {
+                    TabPageHeader(title: "Library") {
+                        if !library.watched.isEmpty {
+                            RoundHeaderButton(title: "Clear", systemImage: "trash") { confirmsClear = true }
+                        }
+                    }
+                    .listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
                     if signedIn {
                         Section {
                             NavigationLink(value: Route.videoPlaylist(id: "WL", title: "Watch Later")) {
@@ -136,14 +159,10 @@ struct VideoLibraryView: View {
                 }
                 .listStyle(.plain)
                 .overlay { if library.watched.isEmpty, !signedIn { empty } }
-                .toolbar {
-                    if !library.watched.isEmpty {
-                        Button("Clear", role: .destructive) { confirmsClear = true }
-                    }
-                }
+
             }
         }
-        .tabPageTitle(Platform.isMac ? "Watched" : "Library")
+        .scrollingTabRoot()
         .confirmationDialog("Clear what you've watched?", isPresented: $confirmsClear, titleVisibility: .visible) {
             Button("Clear Watched", role: .destructive) {
                 for video in library.watched { library.removeWatched(video.id) }

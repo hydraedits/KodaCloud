@@ -29,41 +29,14 @@ final class SearchModel {
     private(set) var soundCloudResults: LoadState<[Song]>?
     private let guestSoundCloud = SoundCloudClient()
     /// Last launch's moods first, so the tiles are there at once; refreshed once per model.
-    private(set) var moods: [Mood] = SearchModel.launchMoods
+    private(set) var moods: [Mood] = BrowseCategories.visible(SearchModel.launchMoods)
     private var moodsFresh = false
 
     private static let launchMoods = Snapshot.load([Mood].self, "moods") ?? []
 
-    /// Two covers from each mood's own page, for its tile, as Music's category tiles carry art;
-    /// asked for as tiles come into view, one page at a time, and kept between launches.
-    private(set) var moodCovers: [String: [Artwork]] = SearchModel.launchCovers
-    private var coversAsked: Set<String> = []
-    private var coverQueue: Task<Void, Never>?
-    private static let launchCovers = Snapshot.load([String: [Artwork]].self, "mood-covers") ?? [:]
-
-    func loadCovers(for mood: Mood, music: YouTubeMusic) async {
-        guard moodCovers[mood.id] == nil, coversAsked.insert(mood.id).inserted else { return }
-        let previous = coverQueue
-        let task = Task { [weak self] in
-            await previous?.value
-            let page = try? await music.mood(mood)
-            var covers = Array((page?.shelves.flatMap(\.items) ?? []).compactMap(\.artwork).prefix(2))
-            // Some category pages contain navigation only. Their playlist search still gives
-            // relevant cover art instead of leaving the whole category grid blank.
-            if covers.isEmpty, let results = try? await music.search(mood.title, filter: .playlists) {
-                covers = Array(results.playlists.compactMap(\.artwork).prefix(2))
-            }
-            guard let self, !covers.isEmpty else { return }
-            withAnimation(.smooth) { self.moodCovers[mood.id] = covers }
-            Snapshot.save(self.moodCovers, "mood-covers")
-        }
-        coverQueue = task
-        await task.value
-    }
-
     func loadMoods(music: YouTubeMusic) async {
         guard !moodsFresh, let explore = try? await music.explore() else { return }
-        let fresh = explore.moods.filter { $0.browseId != "FEmusic_home" }
+        let fresh = BrowseCategories.visible(explore.moods)
         moodsFresh = true
         guard !fresh.isEmpty else { return }
         if fresh != moods { moods = fresh }
@@ -138,204 +111,212 @@ struct SearchView: View {
     @Environment(AppModel.self) private var app
     @Environment(Library.self) private var library
     @State private var model = SearchModel()
-    /// Searching keeps the sources and results up but puts the keyboard away, as Music does.
+    @State private var searchActive = false
     @FocusState private var fieldFocused: Bool
 
     var body: some View {
         @Bindable var model = model
-        Group {
-            if model.scope == .library, !model.query.trimmingCharacters(in: .whitespaces).isEmpty {
-                LibrarySearchResults(query: model.query)
-            } else if model.submitted != nil, model.query == model.submitted {
-                SearchResultsView(model: model)
-            } else if !model.query.isEmpty {
-                suggestionsList
-            } else {
-                SearchLanding(model: model, submit: submit)
+        ScrollViewReader { proxy in
+            List {
+                TabPageHeader(title: "Search") { EmptyView() }
+                    .frame(height: searchActive ? 0 : nil, alignment: .top)
+                    .clipped().accessibilityHidden(searchActive)
+                    .listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
+                    .id("search-top")
+                Section {
+                    if model.scope == .library, !model.query.isEmpty {
+                        LibrarySearchResults(query: model.query)
+                    } else if model.submitted != nil, model.query == model.submitted {
+                        SearchResultsView(model: model)
+                    } else if !model.query.isEmpty {
+                        suggestionsRows
+                    } else {
+                        SearchLanding(model: model, active: searchActive, submit: submit)
+                    }
+                } header: {
+                    searchControls
+                        .textCase(nil)
+                        .padding(.vertical, 4)
+                        .listRowInsets(EdgeInsets())
+                        .background(.background)
+                        .id("search-controls")
+                }
+            }
+            .listStyle(.plain)
+            .environment(\.defaultMinListRowHeight, 0)
+            .listSectionSpacing(0)
+            .contentMargins(.top, 0, for: .scrollContent)
+            .scrollDismissesKeyboard(.interactively)
+            .onChange(of: model.submitted) {
+                proxy.scrollTo("search-controls", anchor: .top)
+            }
+            .onChange(of: searchActive) { _, active in
+                if !active { proxy.scrollTo("search-top", anchor: .top) }
             }
         }
-        .tabPageTitle("Search")
-        #if os(iOS)
-        .searchable(text: $model.query, placement: .navigationBarDrawer(displayMode: .always),
-                    prompt: model.scope == .library ? "Your Library" : "Songs, artists, albums or a link")
-        #else
-        .searchable(text: $model.query, prompt: model.scope == .library ? "Your Library" : "Songs, artists, albums or a link")
-        #endif
-        .searchFocused($fieldFocused)
-        .safeAreaInset(edge: .top, spacing: 0) {
-            let hasResults = model.submitted != nil && model.query == model.submitted && model.scope != .library
-            if fieldFocused || (!model.query.isEmpty && !hasResults) {
-                SearchSourcePicker(selection: $model.scope)
-                    .padding(.vertical, 6)
-                    .background(.bar)
-            } else if hasResults {
-                SearchCategoryPicker(selection: $model.filter, filters: model.scope.filters)
-                    .padding(.vertical, 6)
-                    .background(.bar)
-            }
+        .scrollingTabRoot()
+        .onChange(of: fieldFocused) { _, focused in
+            if focused { withAnimation(.smooth(duration: 0.25)) { searchActive = true } }
         }
         .onChange(of: [model.scope.rawValue, model.filter.rawValue]) {
             Task { await model.run(music: app.music) }
         }
-        .onSubmit(of: .search) { submit(model.query) }
-        .onChange(of: model.query) { _, text in
-            if text.isEmpty { model.clear() }
-        }
+        .onChange(of: model.query) { _, text in if text.isEmpty { model.clear() } }
         .task(id: [model.query, model.scope.rawValue]) { await model.suggest(music: app.music) }
         .task { await model.loadMoods(music: app.music) }
     }
 
-    private func submit(_ text: String) {
-        // A pasted YouTube link opens what it points at instead of searching for the URL.
-        if let link = YouTubeLink(text: text) {
-            model.query = ""
-            app.openLink(link)
-            return
+    private var searchControls: some View {
+        @Bindable var model = model
+        let hasResults = model.submitted != nil && model.query == model.submitted && model.scope != .library
+        return VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField(model.scope == .library ? "Your Library" : "Songs, artists, albums or a link", text: $model.query)
+                        .font(.scaled(.body))
+                        .focused($fieldFocused)
+                        .autocorrectionDisabled()
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        #endif
+                        .submitLabel(.search)
+                        .onSubmit { submit(model.query) }
+                        .accessibilityLabel("Search")
+                    if !model.query.isEmpty {
+                        Button { model.query = ""; fieldFocused = true } label: {
+                            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain).accessibilityLabel("Clear Search")
+                    }
+                }
+                .padding(.horizontal, 12).padding(.vertical, 10)
+                .background(.quaternary, in: .capsule)
+                if searchActive {
+                    RoundHeaderButton(title: "Cancel Search", systemImage: "xmark") {
+                        fieldFocused = false
+                        withAnimation(.smooth(duration: 0.25)) {
+                            model.query = ""; model.clear(); searchActive = false
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 20)
+            if fieldFocused || (searchActive && !hasResults) {
+                SearchSourcePicker(selection: $model.scope)
+            } else if hasResults {
+                SearchCategoryPicker(selection: $model.filter, filters: model.scope.filters)
+            }
         }
-        // The library's matches are already showing as you type.
-        guard model.scope != .library else { return }
+    }
+
+    private func submit(_ text: String) {
+        if let link = YouTubeLink(text: text) { model.query = ""; app.openLink(link); return }
+        guard model.scope != .library else { fieldFocused = false; return }
         fieldFocused = false
+        searchActive = true
         if app.settings.savesSearchHistory { library.recordSearch(text) }
         Task { await model.search(text, music: app.music) }
     }
 
-    private var suggestionsList: some View {
-        List {
-            if model.scope == .soundcloud {
-                Button { submit(model.query) } label: { Label("Search SoundCloud for “\(model.query)”", systemImage: "magnifyingglass") }
+    private var suggestionsRows: some View {
+        Group {
+            Button { submit(model.query) } label: {
+                Label("Search for “\(model.query)”", systemImage: "magnifyingglass")
             }
             if let link = YouTubeLink(text: model.query) {
-                Button { submit(model.query) } label: {
-                    Label(link.openTitle, systemImage: "link")
-                        .font(.scaled(.body).weight(.semibold))
-                        .foregroundStyle(Color.accentColor)
-                }
+                Button { submit(model.query) } label: { Label(link.openTitle, systemImage: "link") }
             }
             ForEach(model.suggestions, id: \.self) { suggestion in
                 Button { submit(suggestion) } label: {
-                    Label(suggestion, systemImage: "magnifyingglass")
-                        .foregroundStyle(.primary)
+                    Label(suggestion, systemImage: "magnifyingglass").foregroundStyle(.primary)
                 }
             }
         }
-        .listStyle(.plain)
     }
 }
 
-/// Before anything is typed: Moods & genres while Search is at rest, and the recent searches
-/// only once the field is tapped, as Music's "Recently Searched".
+/// Direct List rows keep one scrolling page and native swipe actions beneath the search field.
 private struct SearchLanding: View {
     let model: SearchModel
+    let active: Bool
     let submit: (String) -> Void
-    @Environment(AppModel.self) private var app
     @Environment(Library.self) private var library
-    @Environment(\.isSearching) private var isSearching
+    @Environment(AppModel.self) private var app
 
     var body: some View {
-        ZStack {
-            if isSearching {
-                recent.transition(.opacity)
-            } else {
-                moods.transition(.opacity)
-            }
-        }
-        .animation(.smooth(duration: 0.25), value: isSearching)
-    }
-
-    private var recent: some View {
-        List {
+        if active {
             if !library.searches.isEmpty {
-                Section {
+                Group {
+                    HStack {
+                        Text("Recently Searched").font(.scaled(.headline))
+                        Spacer()
+                        Button("Clear") { library.clearSearches() }.buttonStyle(.plain).foregroundStyle(.red)
+                    }
+                    .listRowSeparator(.hidden)
                     ForEach(library.searches.prefix(12), id: \.self) { query in
                         Button { submit(query) } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: "clock.arrow.circlepath").foregroundStyle(.secondary)
-                                Text(query).foregroundStyle(.primary)
-                                Spacer()
-                            }
-                            .contentShape(.rect)
+                            Label(query, systemImage: "clock.arrow.circlepath").foregroundStyle(.primary)
                         }
-                        .buttonStyle(.plain)
                         .swipeActions {
                             Button("Remove", systemImage: "trash", role: .destructive) { library.removeSearch(query) }
                         }
                     }
-                } header: {
-                    HStack {
-                        Text("Recently Searched")
-                            .font(.scaled(.title3).bold())
-                            .foregroundStyle(.primary)
-                        Spacer()
-                        Button("Clear") { library.clearSearches() }
-                            .font(.scaled(.subheadline))
-                            .foregroundStyle(.red)
-                    }
-                    .textCase(nil)
                 }
             }
+        } else {
+            ForEach(Array(stride(from: 0, to: model.moods.count, by: 2)), id: \.self) { index in
+                HStack(spacing: 12) {
+                    category(model.moods[index])
+                    if index + 1 < model.moods.count { category(model.moods[index + 1]) }
+                    else { Color.clear.frame(maxWidth: .infinity) }
+                }
+                .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
+                .listRowSeparator(.hidden)
+            }
         }
-        .listStyle(.plain)
-        .scrollDismissesKeyboard(.immediately)
     }
 
-    private var moods: some View {
-        ScrollView {
-            if !model.moods.isEmpty {
-                VStack(alignment: .leading, spacing: 12) {
-                    SectionHeader(title: "Moods & genres")
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                        ForEach(model.moods) { mood in
-                            NavigationLink(value: Route.mood(mood)) { MoodTile(mood: mood, covers: model.moodCovers[mood.id] ?? []) }
-                                .buttonStyle(.plain)
-                                .task { await model.loadCovers(for: mood, music: app.music) }
-                        }
-                    }
-                }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 12)
-            }
-        }
+    private func category(_ mood: Mood) -> some View {
+        Button { app.open(.mood(mood)) } label: { MoodTile(mood: mood) }
+            .buttonStyle(.plain).accessibilityLabel(mood.title)
     }
 }
 
-/// A full-cover mood tile with a readable label over the artwork.
+/// Text-free artist portraits fit inside their cards; labels belong to the interface.
 struct MoodTile: View {
     let title: String
-    var covers: [Artwork] = []
+    @State private var portraits = CategoryPortraits.shared
+    @Environment(AppModel.self) private var app
 
-    init(mood: Mood, covers: [Artwork] = []) {
-        title = mood.title
-        self.covers = covers
-    }
-
+    init(mood: Mood) { title = mood.title }
     init(title: String) { self.title = title }
 
-    private var hue: Double {
+    private var color: Color {
         let hash = title.unicodeScalars.reduce(UInt32(5381)) { ($0 &<< 5) &+ $1.value }
-        return Double(hash % 360) / 360
+        return Color(hue: Double(hash % 360) / 360, saturation: 0.65, brightness: 0.7)
     }
 
     var body: some View {
         Text(title)
-            .font(.scaled(.headline).bold())
-            .foregroundStyle(.white)
-            .multilineTextAlignment(.leading)
-            .lineLimit(3)
-            .padding(14)
-            .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
+            .font(.scaled(.headline).bold()).foregroundStyle(.white)
+            .shadow(color: .black.opacity(0.5), radius: 3, y: 1)
+            .lineLimit(2).multilineTextAlignment(.leading)
+            .padding(12)
+            .frame(maxWidth: .infinity, minHeight: 112, alignment: .bottomLeading)
             .background {
                 ZStack {
-                    LinearGradient(colors: [Color(hue: hue, saturation: 0.6, brightness: 0.75),
-                                            Color(hue: hue + 0.06, saturation: 0.75, brightness: 0.5)],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing)
-                    if let cover = covers.first {
-                        ArtworkView(artwork: cover, size: 240, cornerRadius: 0, fillsFrame: true)
+                    color
+                    if let artist = BrowseCategories.portraitArtist(for: title), let art = portraits.artwork[artist] {
+                        ArtworkView(artwork: art, size: 240, cornerRadius: 0, fillsFrame: true,
+                                    imageFit: true, backgroundColor: color)
+                            .colorMultiply(color.mix(with: .white, by: 0.65))
                     }
-                    LinearGradient(colors: [.black.opacity(0.6), .black.opacity(0.12)],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing)
+                    LinearGradient(colors: [.clear, .black.opacity(0.35)], startPoint: .center, endPoint: .bottom)
                 }
             }
-            .clipShape(.rect(cornerRadius: 14, style: .continuous))
+            .clipShape(.rect(cornerRadius: 12))
+            .task(id: title) { await portraits.load(title, music: app.music) }
     }
 }
 
@@ -345,7 +326,7 @@ struct SearchResultsView: View {
     @Environment(Player.self) private var player
 
     var body: some View {
-        List {
+        Group {
             if let results = model.results {
                 if model.scope == .catalog { SectionHeader(title: "YouTube Music").listRowSeparator(.hidden) }
                 AsyncContent(state: results, retry: { await model.run(music: app.music) }) { found in
@@ -354,31 +335,21 @@ struct SearchResultsView: View {
                 }
             }
             if let uploads = model.soundCloudResults {
-                Section {
-                    AsyncContent(state: uploads, retry: { await model.run(music: app.music) }) { songs in
-                        if songs.isEmpty { Text("No SoundCloud tracks found.").foregroundStyle(.secondary) }
-                        ForEach(Array(songs.prefix(model.scope == .soundcloud ? 40 : 5))) { song in
-                            SongRow(song: song) { player.play([song]) }
-                        }
+                if model.scope == .catalog {
+                    Button { model.scope = .soundcloud } label: {
+                        HStack { Text("SoundCloud"); Spacer(); Image(systemName: "chevron.right") }
                     }
-                } header: {
-                    if model.scope == .catalog {
-                        Button { model.scope = .soundcloud } label: {
-                            HStack {
-                                Text("SoundCloud")
-                                Spacer()
-                                Image(systemName: "chevron.right")
-                            }
-                        }
-                        .foregroundStyle(.primary)
-                        .accessibilityLabel("Show all SoundCloud results")
+                    .foregroundStyle(.primary).accessibilityLabel("Show all SoundCloud results")
+                    .listRowSeparator(.hidden)
+                }
+                AsyncContent(state: uploads, retry: { await model.run(music: app.music) }) { songs in
+                    if songs.isEmpty { Text("No SoundCloud tracks found.").foregroundStyle(.secondary) }
+                    ForEach(Array(songs.prefix(model.scope == .soundcloud ? 40 : 5))) { song in
+                        SongRow(song: song) { player.play([song]) }
                     }
                 }
             }
-
         }
-        .listStyle(.plain)
-        .scrollDismissesKeyboard(.immediately)
     }
 
     @ViewBuilder
@@ -396,7 +367,8 @@ struct SearchResultsView: View {
     private func allResults(_ found: SearchResults) -> some View {
         if let top = found.top { TopResultCard(item: top, songs: found.topSongs) }
         if !found.songs.isEmpty {
-            Section("Songs") {
+            Group {
+                SectionHeader(title: "Songs").listRowSeparator(.hidden)
                 ForEach(found.songs.prefix(5)) { song in
                     SongRow(song: song) { player.startRadio(from: song) }
                 }
@@ -421,7 +393,8 @@ struct SearchResultsView: View {
             .listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
         }
         if !found.videos.isEmpty {
-            Section("Videos") {
+            Group {
+                SectionHeader(title: "Videos").listRowSeparator(.hidden)
                 ForEach(found.videos.prefix(4)) { song in
                     SongRow(song: song) { player.startRadio(from: song) }
                 }
@@ -468,20 +441,16 @@ struct SearchResultsView: View {
 
 struct SearchSourcePicker: View {
     @Binding var selection: SearchScope
-
     var body: some View {
-        SearchPills(items: SearchScope.allCases, selection: $selection, title: { $0.title })
-            .accessibilityLabel("Search In")
+        SearchPills(items: SearchScope.allCases, selection: $selection, title: { $0.title }).accessibilityLabel("Search In")
     }
 }
 
 private struct SearchCategoryPicker: View {
     @Binding var selection: SearchFilter
     let filters: [SearchFilter]
-
     var body: some View {
-        SearchPills(items: filters, selection: $selection, title: { $0.title })
-            .accessibilityLabel("Result Type")
+        SearchPills(items: filters, selection: $selection, title: { $0.title }).accessibilityLabel("Result Type")
     }
 }
 
@@ -489,15 +458,24 @@ private struct SearchPills<Item: Identifiable & Hashable>: View {
     let items: [Item]
     @Binding var selection: Item
     let title: (Item) -> String
+    @Namespace private var selectionSpace
 
     var body: some View {
         GlassEffectContainer(spacing: 4) {
             ScrollView(.horizontal) {
                 HStack(spacing: 8) {
                     ForEach(items) { item in
-                        pill(item)
-                            .buttonBorderShape(.capsule)
-                            .accessibilityAddTraits(selection == item ? .isSelected : [])
+                        Button {
+                            withAnimation(.smooth(duration: 0.28)) { selection = item }
+                        } label: {
+                            Text(title(item)).font(.scaled(.subheadline).weight(.medium))
+                                .padding(.horizontal, 14).padding(.vertical, 8).fixedSize()
+                        }
+                        .buttonStyle(.plain)
+                        .glassEffect(.regular.tint(selection == item ? Color.accentColor : .clear).interactive(), in: .capsule)
+                        .glassEffectID(selection == item ? "selection" : "item:\(item.id)", in: selectionSpace)
+                        .glassEffectTransition(.matchedGeometry)
+                        .accessibilityAddTraits(selection == item ? .isSelected : [])
                     }
                 }
             }
@@ -506,22 +484,6 @@ private struct SearchPills<Item: Identifiable & Hashable>: View {
         }
         .sensoryFeedback(.selection, trigger: selection)
     }
-
-    @ViewBuilder
-    private func pill(_ item: Item) -> some View {
-        let button = Button { selection = item } label: {
-            Text(title(item))
-                .font(.scaled(.subheadline).weight(.medium))
-                .padding(.horizontal, 5)
-                .fixedSize()
-        }
-        if selection == item {
-            button.buttonStyle(.glassProminent).tint(.accentColor)
-        } else {
-            button.buttonStyle(.glass)
-        }
-    }
-
 }
 
 extension SearchScope {

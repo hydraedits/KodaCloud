@@ -55,39 +55,33 @@ struct LibraryView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 28) {
-                categories
-                if !editing {
-                    if library.librarySections.contains(.pinned), !library.pins.isEmpty {
-                        PinnedGrid().transition(.opacity)
+            VStack(alignment: .leading, spacing: 0) {
+                TabPageHeader(title: "Library") {
+                    if editing {
+                        RoundHeaderButton(title: "Done", systemImage: "checkmark", action: finishEditing)
+                    } else {
+                        RoundHeaderButton(title: "Edit", systemImage: "checklist", action: startEditing)
+                        ProfileToolbarButton { showsProfile = true }
                     }
-                    recentlyAdded.transition(.opacity)
                 }
+                VStack(alignment: .leading, spacing: 28) {
+                    categories
+                    if !editing {
+                        if library.librarySections.contains(.pinned), !library.pins.isEmpty {
+                            PinnedGrid().transition(.opacity)
+                        }
+                        recentlyAdded.transition(.opacity)
+                    }
+                }
+                .padding(.bottom, 12)
             }
-            .padding(.bottom, 12)
         }
-        .tabPageTitle("Library")
+        .scrollingTabRoot()
         .task { app.soundCloud.syncIfDue() }
         .refreshable {
             if app.roster.active.isSignedIn { await app.refreshAccount() }
             if app.soundCloud.connected || !app.soundCloud.publicURL.isEmpty { await app.soundCloud.sync() }
         }
-        #if os(iOS)
-        .toolbar {
-            if editing {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done", systemImage: "checkmark") { finishEditing() }
-                }
-            } else {
-                // New Playlist lives in Playlists, so Edit is Library's only button.
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Edit", systemImage: "checklist") { startEditing() }
-                }
-                ToolbarSpacer(.fixed, placement: .topBarTrailing)
-                ToolbarItem(placement: .topBarTrailing) { ProfileToolbarButton { showsProfile = true } }
-            }
-        }
-        #endif
         .sheet(isPresented: $showsProfile) { ProfileView().appEnvironment(app) }
         .onChange(of: app.roster.activeID) { _, _ in
             editing = false
