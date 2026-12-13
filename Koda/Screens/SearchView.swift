@@ -4,15 +4,26 @@ import SwiftUI
 @MainActor
 @Observable
 final class SearchModel {
-    /// YouTube Music's catalogue, or the listener's own library, as Music's two search scopes.
-    enum Scope: Hashable {
-        case catalog, youtube, soundcloud, library
-    }
+    typealias Scope = SearchScope
 
-    var query = ""
+    var query = "" {
+        didSet { if query != oldValue { generation = UUID() } }
+    }
     var submitted: String?
-    var filter: SearchFilter = .all
-    var scope: Scope = .catalog
+    var filter: SearchFilter = .all {
+        didSet { if filter != oldValue { generation = UUID() } }
+    }
+    var scope: Scope = .catalog {
+        didSet {
+            guard scope != oldValue else { return }
+            generation = UUID()
+            filter = scope.normalized(filter)
+            suggestions = []
+            results = nil
+            soundCloudResults = nil
+        }
+    }
+    private var generation = UUID()
     private(set) var suggestions: [String] = []
     private(set) var results: LoadState<SearchResults>?
     private(set) var soundCloudResults: LoadState<[Song]>?
@@ -62,19 +73,20 @@ final class SearchModel {
     }
 
     func suggest(music: YouTubeMusic) async {
-        let text = query.trimmingCharacters(in: .whitespaces)
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let scope = scope
         guard scope != .library, scope != .soundcloud, !text.isEmpty, submitted != text else {
             suggestions = []
             return
         }
         try? await Task.sleep(for: .milliseconds(250))
         guard !Task.isCancelled, let found = try? await music.suggestions(text) else { return }
-        guard query.trimmingCharacters(in: .whitespaces) == text else { return }
+        guard self.scope == scope, query.trimmingCharacters(in: .whitespacesAndNewlines) == text else { return }
         suggestions = Array(found.prefix(8))
     }
 
     func search(_ text: String, music: YouTubeMusic) async {
-        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         query = trimmed
         submitted = trimmed
@@ -82,38 +94,52 @@ final class SearchModel {
         await run(music: music)
     }
 
+    private enum ProviderResult: Sendable {
+        case youtube(SearchResults?)
+        case soundcloud([Song]?)
+    }
+
     func run(music: YouTubeMusic) async {
-        guard let submitted else { return }
-        let filter = filter, scope = scope
-        guard scope != .library else { return }
-        let searchesYouTube = scope != .soundcloud
-        let searchesSoundCloud = scope != .youtube && (scope == .soundcloud || filter == .all || filter == .songs)
-        results = searchesYouTube ? .loading : nil
-        soundCloudResults = searchesSoundCloud ? .loading : nil
-        async let youtube: SearchResults? = searchesYouTube ? (try? music.search(submitted, filter: filter)) : nil
-        async let soundcloud: [Song]? = searchesSoundCloud ? (try? guestSoundCloud.search(submitted)) : nil
-        let (found, uploads) = await (youtube, soundcloud)
-        guard self.submitted == submitted, self.filter == filter, self.scope == scope, !Task.isCancelled else { return }
-        if searchesYouTube { results = found.map { .loaded($0) } ?? .failed("YouTube Music could not be reached. Try again.") }
-        if searchesSoundCloud { soundCloudResults = uploads.map { .loaded($0) } ?? .failed("SoundCloud could not be reached. Try again.") }
+        guard let submitted, query.trimmingCharacters(in: .whitespacesAndNewlines) == submitted else { return }
+        let request = MusicSearchRequest(query: submitted, scope: scope, filter: filter)
+        let token = UUID()
+        generation = token
+        results = request.searchesYouTube ? .loading : nil
+        soundCloudResults = request.searchesSoundCloud ? .loading : nil
+        let soundCloud = guestSoundCloud
+        // Each provider can finish independently; a slow or failed one must not hold up the other.
+        await withTaskGroup(of: ProviderResult.self) { group in
+            if request.searchesYouTube {
+                group.addTask { .youtube(try? await music.search(request.query, filter: request.filter)) }
+            }
+            if request.searchesSoundCloud {
+                group.addTask { .soundcloud(try? await soundCloud.search(request.query)) }
+            }
+            for await response in group {
+                guard generation == token, !Task.isCancelled else { group.cancelAll(); return }
+                switch response {
+                case .youtube(let found):
+                    results = found.map { .loaded($0) } ?? .failed("YouTube could not be reached. Try again.")
+                case .soundcloud(let found):
+                    soundCloudResults = found.map { .loaded($0) } ?? .failed("SoundCloud could not be reached. Try again.")
+                }
+            }
+        }
     }
 
     func clear() {
+        generation = UUID()
         submitted = nil
         results = nil
         soundCloudResults = nil
-        filter = .all
+        filter = scope.normalized(.all)
     }
 }
 
 struct SearchView: View {
     @Environment(AppModel.self) private var app
     @Environment(Library.self) private var library
-    @Environment(Player.self) private var player
     @State private var model = SearchModel()
-    @State private var listening = false
-    /// Music playing when voice search began, to pick up again after it.
-    @State private var resumeAfterVoice = false
 
     var body: some View {
         @Bindable var model = model
@@ -129,42 +155,38 @@ struct SearchView: View {
             }
         }
         .navigationTitle("Search")
+        #if os(iOS)
+        .searchable(text: $model.query, placement: .navigationBarDrawer(displayMode: .always),
+                    prompt: model.scope == .library ? "Your Library" : "Songs, artists, albums or a link")
+        #else
         .searchable(text: $model.query, prompt: model.scope == .library ? "Your Library" : "Songs, artists, albums or a link")
-        .searchScopes($model.scope, activation: .onSearchPresentation) {
-            Text("All").tag(SearchModel.Scope.catalog)
-            Text("YouTube Music").tag(SearchModel.Scope.youtube)
-            Text("SoundCloud").tag(SearchModel.Scope.soundcloud)
-            Text("Your Library").tag(SearchModel.Scope.library)
+        #endif
+        .safeAreaInset(edge: .top, spacing: 0) {
+            VStack(spacing: 4) {
+                SearchSourcePicker(selection: $model.scope)
+                if model.submitted != nil, model.query == model.submitted, model.scope.filters.count > 1 {
+                    HStack {
+                        Spacer()
+                        Picker("Show", selection: $model.filter) {
+                            ForEach(model.scope.filters) { Text($0.title).tag($0) }
+                        }
+                        .pickerStyle(.menu)
+                        .font(.scaled(.subheadline))
+                    }
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 8)
+            .background(.bar)
         }
-        .onChange(of: model.scope) { _, scope in
-            if scope != .library, model.submitted != nil { Task { await model.run(music: app.music) } }
+        .onChange(of: [model.scope.rawValue, model.filter.rawValue]) {
+            Task { await model.run(music: app.music) }
         }
         .onSubmit(of: .search) { submit(model.query) }
         .onChange(of: model.query) { _, text in
             if text.isEmpty { model.clear() }
         }
-        #if os(iOS)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("Search by Voice", systemImage: "mic") {
-                    resumeAfterVoice = player.wantsToPlay
-                    if resumeAfterVoice { player.pause(from: "voice search") }
-                    listening = true
-                }
-            }
-        }
-        #endif
-        .sheet(isPresented: $listening, onDismiss: {
-            if resumeAfterVoice { player.resume() }
-            resumeAfterVoice = false
-        }) {
-            VoiceSearchSheet { text in
-                model.query = text
-                submit(text)
-            }
-            .appEnvironment(app)
-        }
-        .task(id: [model.query, model.scope == .library ? "library" : ""]) { await model.suggest(music: app.music) }
+        .task(id: [model.query, model.scope.rawValue]) { await model.suggest(music: app.music) }
         .task { await model.loadMoods(music: app.music) }
     }
 
@@ -315,12 +337,6 @@ struct SearchResultsView: View {
 
     var body: some View {
         List {
-            if model.scope != .soundcloud {
-                FilterChips(selection: $model.filter)
-                    .listRowInsets(EdgeInsets())
-                    .listRowSeparator(.hidden)
-                    .onChange(of: model.filter) { Task { await model.run(music: app.music) } }
-            }
             if let uploads = model.soundCloudResults {
                 Section {
                     AsyncContent(state: uploads, retry: { await model.run(music: app.music) }) { songs in
@@ -434,26 +450,25 @@ struct SearchResultsView: View {
     }
 }
 
-private struct FilterChips: View {
-    @Binding var selection: SearchFilter
+struct SearchSourcePicker: View {
+    @Binding var selection: SearchScope
 
     var body: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 8) {
-                ForEach(SearchFilter.allCases) { filter in
-                    let selected = filter == selection
-                    Button(filter.title) { selection = filter }
-                        .font(.scaled(.subheadline).weight(.medium))
-                        .buttonStyle(.bordered)
-                        .buttonBorderShape(.capsule)
-                        .tint(selected ? .accentColor : .secondary)
-                        .foregroundStyle(selected ? Color.accentColor : .primary)
-                }
-            }
+        Picker("Search In", selection: $selection) {
+            ForEach(SearchScope.allCases) { Text($0.title).tag($0) }
         }
-        .scrollIndicators(.hidden)
-        .contentMargins(.horizontal, 20, for: .scrollContent)
-        .sensoryFeedback(.selection, trigger: selection)
+        .pickerStyle(.segmented)
+    }
+}
+
+extension SearchScope {
+    var title: String {
+        switch self {
+        case .catalog: "All"
+        case .youtube: "YouTube"
+        case .soundcloud: "SoundCloud"
+        case .library: "Library"
+        }
     }
 }
 

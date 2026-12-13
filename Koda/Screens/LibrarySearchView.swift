@@ -72,7 +72,7 @@ struct LibrarySearchResults: View {
                 ContentUnavailableView {
                     Label("Not in Your Library", systemImage: "magnifyingglass")
                 } description: {
-                    Text("Nothing you've liked, saved, downloaded or played matches “\(query)”. Switch to YouTube Music to search everything.")
+                    Text("Nothing you've liked, saved, downloaded or played matches “\(query)”. Switch to All to search online.")
                 }
             }
         }

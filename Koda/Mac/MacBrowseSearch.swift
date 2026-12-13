@@ -125,18 +125,12 @@ struct MacSearchResultsView: View {
             MacPageTitle(title: model.submitted ?? "Search", subtitle: "Results for") {
                 // Where to look, as Music's search page offers Apple Music or the library.
                 HStack(spacing: 12) {
-                    Picker("Search In", selection: $model.scope) {
-                        Text("All").tag(SearchModel.Scope.catalog)
-                        Text("YouTube Music").tag(SearchModel.Scope.youtube)
-                        Text("SoundCloud").tag(SearchModel.Scope.soundcloud)
-                        Text("Your Library").tag(SearchModel.Scope.library)
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .fixedSize()
-                    if model.scope != .library && model.scope != .soundcloud {
+                    SearchSourcePicker(selection: $model.scope)
+                        .labelsHidden()
+                        .fixedSize()
+                    if model.scope.filters.count > 1 {
                         Picker("Show", selection: $model.filter) {
-                            ForEach(SearchFilter.allCases) { Text($0.title).tag($0) }
+                            ForEach(model.scope.filters) { Text($0.title).tag($0) }
                         }
                         .labelsHidden()
                         .fixedSize()
@@ -150,7 +144,11 @@ struct MacSearchResultsView: View {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("SoundCloud").font(.title2.bold())
                         AsyncContent(state: uploads, retry: { await model.run(music: app.music) }) { songs in
-                            MacTrackList(songs: songs) { player.play(songs, startAt: $0) }
+                            if songs.isEmpty {
+                                Text("No SoundCloud tracks found.").foregroundStyle(.secondary)
+                            } else {
+                                MacTrackList(songs: songs) { player.play(songs, startAt: $0) }
+                            }
                         }
                     }
                 }
@@ -168,8 +166,9 @@ struct MacSearchResultsView: View {
         }
         .navigationTitle("Search")
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-        .onChange(of: model.filter) { Task { await model.run(music: app.music) } }
-        .onChange(of: model.scope) { Task { await model.run(music: app.music) } }
+        .onChange(of: [model.scope.rawValue, model.filter.rawValue]) {
+            Task { await model.run(music: app.music) }
+        }
     }
 
     @ViewBuilder

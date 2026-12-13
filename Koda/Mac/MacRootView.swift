@@ -170,7 +170,7 @@ struct MacRootView: View {
                 }
             }
         }
-        .task(id: search.query) { await search.suggest(music: model.music) }
+        .task(id: [search.query, search.scope.rawValue]) { await search.suggest(music: model.music) }
     }
 
     private func routing<V: View>(_ content: V) -> some View {
