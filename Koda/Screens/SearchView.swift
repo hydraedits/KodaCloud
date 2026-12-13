@@ -113,6 +113,9 @@ struct SearchView: View {
     @State private var model = SearchModel()
     @State private var searchActive = false
     @FocusState private var fieldFocused: Bool
+    @State private var controlsHeight: CGFloat = 58
+    @State private var titleHeight: CGFloat = 58
+    @State private var scrollOffset: CGFloat = 0
 
     var body: some View {
         @Bindable var model = model
@@ -121,37 +124,40 @@ struct SearchView: View {
                 TabPageHeader(title: "Search") { EmptyView() }
                     .frame(height: searchActive ? 0 : nil, alignment: .top)
                     .clipped().accessibilityHidden(searchActive)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { titleHeight = $0 }
                     .listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
                     .id("search-top")
-                Section {
-                    if model.scope == .library, !model.query.isEmpty {
-                        LibrarySearchResults(query: model.query)
-                    } else if model.submitted != nil, model.query == model.submitted {
-                        SearchResultsView(model: model)
-                    } else if !model.query.isEmpty {
-                        suggestionsRows
-                    } else {
-                        SearchLanding(model: model, active: searchActive, submit: submit)
-                    }
-                } header: {
-                    searchControls
-                        .textCase(nil)
-                        .padding(.vertical, 4)
-                        .listRowInsets(EdgeInsets())
-                        .background(.background)
-                        .id("search-controls")
+                Color.clear.frame(height: controlsHeight)
+                    .listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+                if model.scope == .library, !model.query.isEmpty {
+                    LibrarySearchResults(query: model.query)
+                } else if model.submitted != nil, model.query == model.submitted {
+                    SearchResultsView(model: model)
+                } else if !model.query.isEmpty {
+                    suggestionsRows
+                } else {
+                    SearchLanding(model: model, active: searchActive, submit: submit)
                 }
             }
             .listStyle(.plain)
             .environment(\.defaultMinListRowHeight, 0)
-            .listSectionSpacing(0)
             .contentMargins(.top, 0, for: .scrollContent)
+            .scrollContentBackground(.hidden)
             .scrollDismissesKeyboard(.interactively)
-            .onChange(of: model.submitted) {
-                proxy.scrollTo("search-controls", anchor: .top)
+            .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                max(0, geometry.contentOffset.y + geometry.contentInsets.top)
+            } action: { _, offset in scrollOffset = offset }
+            .overlay(alignment: .top) {
+                searchControls.padding(.vertical, 4)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { controlsHeight = $0 }
+                    .offset(y: max(0, titleHeight - scrollOffset))
+                .frame(maxHeight: .infinity, alignment: .top)
+                .clipped()
             }
-            .onChange(of: searchActive) { _, active in
-                if !active { proxy.scrollTo("search-top", anchor: .top) }
+            .onChange(of: searchActive) { _, _ in
+                proxy.scrollTo("search-top", anchor: .top)
             }
         }
         .scrollingTabRoot()
@@ -191,7 +197,7 @@ struct SearchView: View {
                     }
                 }
                 .padding(.horizontal, 12).padding(.vertical, 10)
-                .background(.quaternary, in: .capsule)
+                .glassEffect(.regular.interactive(), in: .capsule)
                 if searchActive {
                     RoundHeaderButton(title: "Cancel Search", systemImage: "xmark") {
                         fieldFocused = false
@@ -283,7 +289,7 @@ private struct SearchLanding: View {
     }
 }
 
-/// Text-free artist portraits fit inside their cards; labels belong to the interface.
+/// Artist portraits fill each card edge to edge; labels belong to the interface.
 struct MoodTile: View {
     let title: String
     @State private var portraits = CategoryPortraits.shared
@@ -308,8 +314,7 @@ struct MoodTile: View {
                 ZStack {
                     color
                     if let artist = BrowseCategories.portraitArtist(for: title), let art = portraits.artwork[artist] {
-                        ArtworkView(artwork: art, size: 240, cornerRadius: 0, fillsFrame: true,
-                                    imageFit: true, backgroundColor: color)
+                        ArtworkView(artwork: art, size: 240, cornerRadius: 0, fillsFrame: true)
                             .colorMultiply(color.mix(with: .white, by: 0.65))
                     }
                     LinearGradient(colors: [.clear, .black.opacity(0.35)], startPoint: .center, endPoint: .bottom)

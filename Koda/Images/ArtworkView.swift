@@ -12,8 +12,6 @@ struct ArtworkView: View {
     var circle = false
     /// Fill whatever frame it is given instead of `size`, which then only sets the pixels loaded.
     var fillsFrame = false
-    var imageFit = false
-    var backgroundColor: Color? = nil
 
     @Environment(\.displayScale) private var scale
     @Environment(\.colorScheme) private var colorScheme
@@ -27,7 +25,7 @@ struct ArtworkView: View {
         // scaled-to-fill image laid out directly reports its own, wider size, which pushed a
         // video's 16:9 thumbnail out past the frame's leading edge.
         Rectangle()
-            .fill(backgroundColor.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.quaternary))
+            .fill(.quaternary)
             .overlay {
                 if image == nil {
                     Image(systemName: circle ? "music.mic" : "music.note")
@@ -39,7 +37,7 @@ struct ArtworkView: View {
                 if let image {
                     Image(platformImage: image)
                         .resizable()
-                        .aspectRatio(contentMode: imageFit ? .fit : .fill)
+                        .scaledToFill()
                         // A video's thumbnail is 4:3 with the 16:9 picture letterboxed inside: enlarged
                         // to the picture's height, the bars fall outside the square instead of edging it.
                         .scaleEffect(isLetterboxed(image) ? 4.0 / 3.0 : 1)

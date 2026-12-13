@@ -42,11 +42,9 @@ struct ModeToggle: View {
                             .foregroundStyle(.secondary)
                     }
                     .font(.scaled(.subheadline).weight(.semibold))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 10)
+                    .padding(.horizontal, 4)
                 }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.capsule)
+                .buttonStyle(.plain)
                 .menuIndicator(.hidden)
                 .accessibilityLabel("Mode")
                 .accessibilityValue(app.settings.mode.title)
@@ -88,8 +86,8 @@ struct VideoSearchView: View {
                                 Task { await search.search(search.query, music: app.music) }
                             }
                     }
-                    .padding(12).background(.quaternary, in: .capsule)
-                    .padding(.horizontal, 20).padding(.vertical, 4).background(.background)
+                    .padding(12).glassEffect(.regular.interactive(), in: .capsule)
+                    .padding(.horizontal, 20).padding(.vertical, 4)
                 }
             }
         }
