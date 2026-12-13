@@ -140,6 +140,8 @@ struct SearchView: View {
     @Environment(AppModel.self) private var app
     @Environment(Library.self) private var library
     @State private var model = SearchModel()
+    /// Searching keeps the sources and results up but puts the keyboard away, as Music does.
+    @FocusState private var fieldFocused: Bool
 
     var body: some View {
         @Bindable var model = model
@@ -151,7 +153,7 @@ struct SearchView: View {
             } else if !model.query.isEmpty {
                 suggestionsList
             } else {
-                landing
+                SearchLanding(model: model, submit: submit)
             }
         }
         .navigationTitle("Search")
@@ -161,23 +163,10 @@ struct SearchView: View {
         #else
         .searchable(text: $model.query, prompt: model.scope == .library ? "Your Library" : "Songs, artists, albums or a link")
         #endif
-        .safeAreaInset(edge: .top, spacing: 0) {
-            VStack(spacing: 4) {
-                SearchSourcePicker(selection: $model.scope)
-                if model.submitted != nil, model.query == model.submitted, model.scope.filters.count > 1 {
-                    HStack {
-                        Spacer()
-                        Picker("Show", selection: $model.filter) {
-                            ForEach(model.scope.filters) { Text($0.title).tag($0) }
-                        }
-                        .pickerStyle(.menu)
-                        .font(.scaled(.subheadline))
-                    }
-                }
-            }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 8)
-            .background(.bar)
+        .searchFocused($fieldFocused)
+        // As Music's: the sources slide in beneath the field, on glass, only once it is tapped.
+        .searchScopes($model.scope, activation: .onSearchPresentation) {
+            ForEach(SearchScope.allCases) { Text($0.title).tag($0) }
         }
         .onChange(of: [model.scope.rawValue, model.filter.rawValue]) {
             Task { await model.run(music: app.music) }
@@ -199,6 +188,7 @@ struct SearchView: View {
         }
         // The library's matches are already showing as you type.
         guard model.scope != .library else { return }
+        fieldFocused = false
         if app.settings.savesSearchHistory { library.recordSearch(text) }
         Task { await model.search(text, music: app.music) }
     }
@@ -224,50 +214,80 @@ struct SearchView: View {
         }
         .listStyle(.plain)
     }
+}
 
-    private var landing: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 28) {
-                if !library.searches.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            SectionHeader(title: "Recent")
-                            Spacer()
-                            Button("Clear") { library.clearSearches() }.font(.scaled(.subheadline))
+/// Before anything is typed: Moods & genres while Search is at rest, and the recent searches
+/// only once the field is tapped, as Music's "Recently Searched".
+private struct SearchLanding: View {
+    let model: SearchModel
+    let submit: (String) -> Void
+    @Environment(AppModel.self) private var app
+    @Environment(Library.self) private var library
+    @Environment(\.isSearching) private var isSearching
+
+    var body: some View {
+        ZStack {
+            if isSearching {
+                recent.transition(.opacity)
+            } else {
+                moods.transition(.opacity)
+            }
+        }
+        .animation(.smooth(duration: 0.25), value: isSearching)
+    }
+
+    private var recent: some View {
+        List {
+            if !library.searches.isEmpty {
+                Section {
+                    ForEach(library.searches.prefix(12), id: \.self) { query in
+                        Button { submit(query) } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "clock.arrow.circlepath").foregroundStyle(.secondary)
+                                Text(query).foregroundStyle(.primary)
+                                Spacer()
+                            }
+                            .contentShape(.rect)
                         }
-                        ForEach(library.searches.prefix(8), id: \.self) { query in
-                            Button { submit(query) } label: {
-                                HStack {
-                                    Image(systemName: "clock.arrow.circlepath").foregroundStyle(.secondary)
-                                    Text(query).foregroundStyle(.primary)
-                                    Spacer()
-                                }
-                                .padding(.vertical, 8)
-                                .contentShape(.rect)
-                            }
-                            .buttonStyle(.plain)
-                            .contextMenu {
-                                Button("Remove", systemImage: "trash", role: .destructive) { library.removeSearch(query) }
-                            }
+                        .buttonStyle(.plain)
+                        .swipeActions {
+                            Button("Remove", systemImage: "trash", role: .destructive) { library.removeSearch(query) }
                         }
                     }
-                    .padding(.horizontal, 20)
-                }
-                if !model.moods.isEmpty {
-                    VStack(alignment: .leading, spacing: 12) {
-                        SectionHeader(title: "Moods & genres")
-                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                            ForEach(model.moods) { mood in
-                                NavigationLink(value: Route.mood(mood)) { MoodTile(mood: mood, covers: model.moodCovers[mood.id] ?? []) }
-                                    .buttonStyle(.plain)
-                                    .task { await model.loadCovers(for: mood, music: app.music) }
-                            }
-                        }
+                } header: {
+                    HStack {
+                        Text("Recently Searched")
+                            .font(.scaled(.title3).bold())
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        Button("Clear") { library.clearSearches() }
+                            .font(.scaled(.subheadline))
+                            .foregroundStyle(.red)
                     }
-                    .padding(.horizontal, 20)
+                    .textCase(nil)
                 }
             }
-            .padding(.vertical, 12)
+        }
+        .listStyle(.plain)
+        .scrollDismissesKeyboard(.immediately)
+    }
+
+    private var moods: some View {
+        ScrollView {
+            if !model.moods.isEmpty {
+                VStack(alignment: .leading, spacing: 12) {
+                    SectionHeader(title: "Moods & genres")
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                        ForEach(model.moods) { mood in
+                            NavigationLink(value: Route.mood(mood)) { MoodTile(mood: mood, covers: model.moodCovers[mood.id] ?? []) }
+                                .buttonStyle(.plain)
+                                .task { await model.loadCovers(for: mood, music: app.music) }
+                        }
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
+            }
         }
     }
 }
@@ -337,6 +357,19 @@ struct SearchResultsView: View {
 
     var body: some View {
         List {
+            if model.scope.filters.count > 1 {
+                HStack {
+                    Spacer()
+                    Picker("Show", selection: $model.filter) {
+                        ForEach(model.scope.filters) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .font(.scaled(.subheadline))
+                }
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 8))
+            }
             if let uploads = model.soundCloudResults {
                 Section {
                     AsyncContent(state: uploads, retry: { await model.run(music: app.music) }) { songs in
