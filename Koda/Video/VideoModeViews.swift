@@ -26,12 +26,7 @@ struct ModeToggle: View {
                 .fixedSize()
             } else {
                 Menu {
-                    Picker("Mode", selection: mode) {
-                        ForEach(AppSettings.Mode.allCases) { mode in
-                            Label(mode.title, systemImage: mode.systemImage).tag(mode)
-                        }
-                    }
-                    .pickerStyle(.inline)
+                    ModeMenuItems()
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: app.settings.mode.systemImage)
@@ -51,6 +46,22 @@ struct ModeToggle: View {
             }
         }
         .sensoryFeedback(.selection, trigger: app.settings.mode)
+    }
+}
+
+/// Music or videos, as a menu's choices: the mode toggle's, and Home's title menu.
+struct ModeMenuItems: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        Picker("Mode", selection: Binding(get: { app.settings.mode }, set: { mode in
+            withAnimation(.smooth) { app.settings.mode = mode }
+        })) {
+            ForEach(AppSettings.Mode.allCases) { mode in
+                Label(mode.title, systemImage: mode.systemImage).tag(mode)
+            }
+        }
+        .pickerStyle(.inline)
     }
 }
 
