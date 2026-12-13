@@ -136,3 +136,112 @@ import Testing
         #expect(LyricsRomanizer.language(of: lines) == "ja")
     }
 }
+
+@Suite struct LyricsTimingFallbackTests {
+    @Test func zeroStampedProviderRowsArePlainAndNeverFollowTheLastRow() throws {
+        // The reported YouLyPlus response has type None and 69 zero-stamped rows, without words.
+        let rows = (0..<69).map { ["time": 0, "duration": 0, "text": "Fixture line \($0)", "syllabus": []] as [String: Any] }
+        let data = try JSONSerialization.data(withJSONObject: ["type": "None", "lyrics": rows])
+        let lines = try #require(Lyrics.parseYouLyPlus(try JSON(data: data)))
+        guard case .plain(let text) = Lyrics.synced(lines).normalized else {
+            Issue.record("Untimed provider rows must use the plain reader")
+            return
+        }
+        #expect(text.components(separatedBy: "\n").count == 69)
+        #expect(text.hasPrefix("Fixture line 0\n"))
+        #expect(text.hasSuffix("Fixture line 68"))
+        #expect(Lyrics.index(of: 0, in: lines) == nil)
+        #expect(Lyrics.index(of: 90, in: lines) == nil)
+        #expect(Lyrics.synced(lines).quality == 0)
+    }
+
+    @Test func timestampWrappersCannotUpgradePlainTextToSyncedQuality() throws {
+        let lrc = "[00:00.00]First fixture line\n[00:00.00]Second fixture line"
+        #expect(Lyrics.parseAny(lrc) == .plain("First fixture line\nSecond fixture line"))
+        let body = try JSONSerialization.data(withJSONObject: ["syncedLyrics": lrc])
+        #expect(LyricsClient.lrclibLyrics(from: try JSON(data: body))?.quality == 0)
+        let wrapped = try JSONSerialization.data(withJSONObject: ["ttml": "<tt><body><p begin='0'>First fixture line</p><p begin='0'>Second fixture line</p></body></tt>"])
+        #expect(LyricsClient.decodeWrapped(wrapped)?.quality == 0)
+    }
+
+    @Test func brokenWordsFallBackToLineTimingWithoutLosingText() throws {
+        let lines = Lyrics.parseLRC("[00:10.00]<00:00.00>First <00:00.00>fixture\n[00:20.00]Next fixture")
+        let normalized = Lyrics.synced(lines).normalized
+        guard case .synced(let usable) = normalized else {
+            Issue.record("Valid line timing must survive broken word timing")
+            return
+        }
+        #expect(normalized.quality == 1)
+        #expect(usable[0].text == "First fixture")
+        #expect(usable[0].words.isEmpty)
+        #expect(Lyrics.index(of: 15, in: usable) == 0)
+        #expect(Lyrics.index(of: 20, in: usable) == 1)
+    }
+
+    @Test func invalidAndUnorderedTimesKeepTextButDisableFollowing() {
+        for times in [[0.0, .nan], [-1.0, 10], [20.0, 10], [5.0, 5]] {
+            let lines = zip(times.indices, times).map { LyricLine(id: $0, time: $1, text: "Fixture \($0)") }
+            #expect(Lyrics.synced(lines).normalized == .plain("Fixture 0\nFixture 1"))
+            #expect(Lyrics.index(of: 100, in: lines) == nil)
+        }
+    }
+
+    @Test func realLineWordAndSimultaneousDuetTimingRemainUsable() {
+        let lines = Lyrics.parseLRC("[00:10.00]Lead\n[00:10.00]Duet\n[00:20.00]<00:20.00>Word <00:20.50>timing")
+        guard case .synced(let usable) = Lyrics.synced(lines).normalized else {
+            Issue.record("Usable timings must remain synced")
+            return
+        }
+        #expect(usable[2].isWordTimed)
+        #expect(Lyrics.index(of: 5, in: usable) == nil)
+        #expect(Lyrics.index(of: 10, in: usable) == 1)
+        #expect(Lyrics.index(of: 21, in: usable) == 2)
+        #expect(Lyrics.index(of: .nan, in: usable) == nil)
+        let single = [LyricLine(id: 0, time: 0, text: "Fixture", words: [LyricWord(text: "Fixture", start: 0, end: 1)])]
+        #expect(Lyrics.index(of: 0, in: single) == 0)
+    }
+}
+
+@Suite struct LyricsLanguageHintTests {
+    @Test func providerEnglishHintWinsOverAmbiguousRefrains() {
+        let text = ["Fixture refrain", "Me", "Up"]
+        #expect(LyricsRomanizer.language(of: text, hint: "en") == "en")
+        let regional = LyricsRomanizer.language(of: text, hint: "en-US")
+        #expect(regional.map { Locale.Language(identifier: $0).languageCode?.identifier } == "en")
+    }
+
+    @Test func invalidHintsKeepLanguageDetectionAsTheFallback() {
+        let text = ["君の名前を呼んだ", "夜空に星が光る", "ずっと一緒にいたい"]
+        let detected = LyricsRomanizer.language(of: text)
+        for hint in ["", "und", "not_a_language"] {
+            #expect(LyricsRomanizer.language(of: text, hint: hint) == detected)
+        }
+        let hinted = LyricsRomanizer.language(of: text, hint: "ja-JP")
+        #expect(hinted.map { Locale.Language(identifier: $0).languageCode?.identifier } == "ja")
+    }
+}
+
+@Suite struct LyricsTranslationDisplayTests {
+    @Test func unchangedEnglishLinesAreNotRepeatedBesideActualTranslations() {
+        let lines = [LyricLine(id: 0, time: 0, text: "A fixture line"),
+                     LyricLine(id: 1, time: 10, text: "テスト"),
+                     LyricLine(id: 2, time: 20, text: "Another fixture")]
+        let extras = Lyrics.translationExtras([0: "A fixture line", 1: "Test", 2: "ANOTHER fixture!"], for: lines)
+        #expect(extras == [1: "Test"])
+    }
+
+    @Test func cosmeticChangesDoNotCreateDuplicateSubtitles() {
+        let lines = [LyricLine(id: 0, time: 0, text: "We’re testing"),
+                     LyricLine(id: 1, time: 10, text: "Ｆｉｘｔｕｒｅ １２"),
+                     LyricLine(id: 2, time: 20, text: "Café")]
+        let extras = Lyrics.translationExtras([0: "  We're testing.\n", 1: "fixture12", 2: "Cafe"], for: lines)
+        // Accents can change a word's meaning; don't hide a different translation by stripping them.
+        #expect(extras == [2: "Cafe"])
+    }
+
+    @Test func emptyAndUnmatchedTranslationsAreDiscarded() {
+        let lines = [LyricLine(id: 7, time: 0, text: "テスト"), LyricLine(id: 8, time: 1, text: "♪")]
+        #expect(Lyrics.translationExtras([7: "  ", 8: "Music", 99: "Unknown line"], for: lines).isEmpty)
+        #expect(Lyrics.translationExtras([7: "  Test  "], for: lines) == [7: "Test"])
+    }
+}

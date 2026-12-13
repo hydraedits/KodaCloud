@@ -62,11 +62,11 @@ extension Lyrics {
         let cleaned = text.replacingOccurrences(of: "\u{FEFF}", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { return nil }
         if cleaned.hasPrefix("<"), cleaned.contains("<tt") || cleaned.contains("www.w3.org/ns/ttml") {
-            return parseTTML(cleaned).map(Lyrics.synced)
+            return parseTTML(cleaned).map { Lyrics.synced($0).normalized }
         }
         if cleaned.hasPrefix("<") || cleaned.hasPrefix("{") { return nil }
         let synced = parseLRC(cleaned)
-        if !synced.isEmpty { return .synced(synced) }
+        if !synced.isEmpty { return .synced(synced).normalized }
         return .plain(cleaned)
     }
 

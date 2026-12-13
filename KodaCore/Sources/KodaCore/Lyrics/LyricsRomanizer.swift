@@ -6,7 +6,15 @@ import NaturalLanguage
 public enum LyricsRomanizer {
     /// The lyrics' main language ("ja", "ko", "hi"…), told from all their lines at once:
     /// one line of kanji alone can't say whether it is Japanese or Chinese, the song can.
-    public static func language(of lines: [String]) -> String? {
+    public static func language(of lines: [String], hint: String? = nil) -> String? {
+        if let hint {
+            let identifier = hint.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "_", with: "-")
+            let language = Locale.Language(identifier: identifier)
+            if let code = language.languageCode, code.identifier != "und",
+               Locale.LanguageCode.isoLanguageCodes.contains(code) {
+                return language.minimalIdentifier
+            }
+        }
         let recognizer = NLLanguageRecognizer()
         recognizer.processString(lines.joined(separator: "\n"))
         return recognizer.dominantLanguage?.rawValue

@@ -39,6 +39,11 @@ public struct LyricsClient: Sendable {
 
     /// Lyrics for `song` from the given services, ranked in the order given.
     public func lyrics(for song: Song, sources: [LyricsSource] = LyricsSource.allCases) async -> Lyrics? {
+        await document(for: song, sources: sources)?.lyrics
+    }
+
+    /// Keep the selected provider's language with its lyrics; heuristics alone can misread refrains.
+    public func document(for song: Song, sources: [LyricsSource] = LyricsSource.allCases) async -> LyricsDocument? {
         guard !sources.isEmpty else { return nil }
         let key = song.id + "|" + sources.map(\.rawValue).joined(separator: ",")
         if let cached = await Self.cache[key] { return cached }
@@ -56,15 +61,15 @@ public struct LyricsClient: Sendable {
 
     // MARK: Choosing
 
-    private func best(_ query: Query, sources: [LyricsSource]) async -> Lyrics? {
-        let providers = sources.map { source -> @Sendable () async -> Lyrics? in
+    private func best(_ query: Query, sources: [LyricsSource]) async -> LyricsDocument? {
+        let providers = sources.map { source -> @Sendable () async -> LyricsDocument? in
             switch source {
             case .youLyPlus: { await youLyPlus(query) }
             case .betterLyrics: { await betterLyrics(query) }
             case .lrclib: { await lrclib(query) }
             }
         }
-        return await withTaskGroup(of: (Int, Lyrics?)?.self) { group in
+        return await withTaskGroup(of: (Int, LyricsDocument?)?.self) { group in
             for (rank, provider) in providers.enumerated() {
                 group.addTask { (rank, await provider()) }
             }
@@ -72,7 +77,7 @@ public struct LyricsClient: Sendable {
                 try? await Task.sleep(for: Self.deadline)
                 return nil
             }
-            var answers: [Int: Lyrics] = [:]
+            var answers: [Int: LyricsDocument] = [:]
             var pending = Set(providers.indices)
             while let next = await group.next() {
                 // nil is the deadline.
@@ -81,7 +86,7 @@ public struct LyricsClient: Sendable {
                 pending.remove(rank)
                 if let lyrics { answers[rank] = lyrics }
                 // Word timing from the best-ranked service still in the running wins outright.
-                if let top = answers.filter({ $0.value.quality == 2 }).min(by: { $0.key < $1.key }),
+                if let top = answers.filter({ $0.value.lyrics.quality == 2 }).min(by: { $0.key < $1.key }),
                    !pending.contains(where: { $0 < top.key }) {
                     group.cancelAll()
                     return top.value
@@ -89,29 +94,31 @@ public struct LyricsClient: Sendable {
                 if pending.isEmpty { break }
             }
             group.cancelAll()
-            return answers.max { a, b in a.value.quality != b.value.quality ? a.value.quality < b.value.quality : a.key > b.key }?.value
+            return answers.max { a, b in a.value.lyrics.quality != b.value.lyrics.quality ? a.value.lyrics.quality < b.value.lyrics.quality : a.key > b.key }?.value
         }
     }
 
     // MARK: YouLyPlus
 
-    private func youLyPlus(_ query: Query) async -> Lyrics? {
+    private func youLyPlus(_ query: Query) async -> LyricsDocument? {
         guard !query.artist.isEmpty else { return nil }
         var parameters = ["title": query.title, "artist": query.artist]
         if let album = query.album, !album.isEmpty { parameters["album"] = album }
         if let duration = query.duration, duration > 0 { parameters["duration"] = String(Int(duration.rounded())) }
         if let found = await race(Self.youLyPlusMirrors.map { $0 + "v2/lyrics/get" }, parameters, decode: { data in
             guard let json = try? JSON(data: data), let lines = Lyrics.parseYouLyPlus(json) else { return nil }
-            return .synced(lines)
+            return LyricsDocument(lyrics: Lyrics.synced(lines).normalized, source: .youLyPlus, languageHint: json["metadata"]["language"].nonEmpty)
         }) {
             return found
         }
-        return await race(Self.youLyPlusMirrors.map { $0 + "v1/ttml/get" }, parameters, decode: { Self.decodeWrapped($0) })
+        return await race(Self.youLyPlusMirrors.map { $0 + "v1/ttml/get" }, parameters, decode: { data in
+            Self.decodeWrapped(data).map { LyricsDocument(lyrics: $0, source: .youLyPlus) }
+        })
     }
 
     /// The first mirror to answer with lyrics; the others are cancelled.
-    private func race(_ urls: [String], _ parameters: [String: String], decode: @escaping @Sendable (Data) -> Lyrics?) async -> Lyrics? {
-        await withTaskGroup(of: Lyrics?.self) { group in
+    private func race(_ urls: [String], _ parameters: [String: String], decode: @escaping @Sendable (Data) -> LyricsDocument?) async -> LyricsDocument? {
+        await withTaskGroup(of: LyricsDocument?.self) { group in
             for url in urls {
                 group.addTask {
                     guard let data = await fetch(url, parameters) else { return nil }
@@ -130,14 +137,14 @@ public struct LyricsClient: Sendable {
 
     // MARK: BetterLyrics
 
-    private func betterLyrics(_ query: Query) async -> Lyrics? {
+    private func betterLyrics(_ query: Query) async -> LyricsDocument? {
         guard !query.artist.isEmpty else { return nil }
         var parameters = ["s": query.title, "a": query.artist]
         if let album = query.album, !album.isEmpty { parameters["al"] = album }
         if let duration = query.duration, duration > 0 { parameters["d"] = String(Int(duration.rounded())) }
         for endpoint in Self.betterLyricsEndpoints {
             if Task.isCancelled { return nil }
-            if let data = await fetch(endpoint, parameters), let found = Self.decodeWrapped(data) { return found }
+            if let data = await fetch(endpoint, parameters), let found = Self.decodeWrapped(data) { return LyricsDocument(lyrics: found, source: .betterLyrics) }
         }
         return nil
     }
@@ -155,13 +162,13 @@ public struct LyricsClient: Sendable {
 
     // MARK: LRCLIB
 
-    private func lrclib(_ query: Query) async -> Lyrics? {
+    private func lrclib(_ query: Query) async -> LyricsDocument? {
         var exact = ["artist_name": query.artist, "track_name": query.title]
         if let album = query.album { exact["album_name"] = album }
         if let duration = query.duration { exact["duration"] = String(Int(duration.rounded())) }
         if let data = await fetch("https://lrclib.net/api/get", exact), let json = try? JSON(data: data), json.isObject,
            let found = Self.lrclibLyrics(from: json) {
-            return found
+            return LyricsDocument(lyrics: found, source: .lrclib)
         }
         guard let data = await fetch("https://lrclib.net/api/search", ["artist_name": query.artist, "track_name": query.title]),
               let json = try? JSON(data: data) else { return nil }
@@ -171,13 +178,13 @@ public struct LyricsClient: Sendable {
             return abs(other - duration) <= 10
         }
         let best = candidates.first { $0["syncedLyrics"].nonEmpty != nil } ?? candidates.first
-        return best.flatMap(Self.lrclibLyrics(from:))
+        return best.flatMap(Self.lrclibLyrics(from:)).map { LyricsDocument(lyrics: $0, source: .lrclib) }
     }
 
     static func lrclibLyrics(from item: JSON) -> Lyrics? {
         if let synced = item["syncedLyrics"].nonEmpty {
             let lines = Lyrics.parseLRC(synced)
-            if !lines.isEmpty { return .synced(lines) }
+            if !lines.isEmpty { return .synced(lines).normalized }
         }
         if let plain = item["plainLyrics"].nonEmpty { return .plain(plain) }
         return nil
@@ -199,19 +206,32 @@ public struct LyricsClient: Sendable {
     }
 }
 
+/// Metadata belongs to the winning provider response, including after a cache hit.
+public struct LyricsDocument: Sendable, Equatable {
+    public let lyrics: Lyrics
+    public let source: LyricsSource
+    public let languageHint: String?
+
+    public init(lyrics: Lyrics, source: LyricsSource, languageHint: String? = nil) {
+        self.lyrics = lyrics
+        self.source = source
+        self.languageHint = languageHint
+    }
+}
+
 /// Lyrics already found this session, so reopening the panel or replaying a song is instant.
 private actor LyricsCache {
-    private var entries: [String: Lyrics] = [:]
+    private var entries: [String: LyricsDocument] = [:]
     private var order: [String] = []
 
-    subscript(id: String) -> Lyrics? { entries[id] }
+    subscript(id: String) -> LyricsDocument? { entries[id] }
 
     func clear() {
         entries = [:]
         order = []
     }
 
-    func store(_ lyrics: Lyrics, for id: String) {
+    func store(_ lyrics: LyricsDocument, for id: String) {
         if entries[id] == nil { order.append(id) }
         entries[id] = lyrics
         if order.count > 60 { entries[order.removeFirst()] = nil }

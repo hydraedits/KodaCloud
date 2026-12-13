@@ -39,6 +39,8 @@ Removing a saved playlist from KodaCloud's Library stays effective across sync a
 
 The volume bar's speaker icons animate at silent and full volume, with fixed native symbol sizing. Reduce Motion keeps the endpoint icons still. Volume scaling eases in and out with a slower transition; scrubber timing and volume dragging behavior are retained.
 
+Untimed lyrics open at the top without Follow or tap-to-seek. Invalid word timing falls back to line timing when usable. Provider language metadata takes precedence over automatic detection, and translation is hidden when the lyrics match your language. Translation and pronunciation remain available for plain and synced lyrics; language downloads are requested only after choosing Translation. Cancelling ends the attempt. Switching translation or pronunciation preserves the reading position, and unchanged translations are omitted.
+
 ## Settings
 
 Settings uses concise labels and values across iPhone and Mac, without explanatory paragraphs. Setup steps, sync/error feedback, necessary data-sharing notes, destructive-action confirmations and credits remain concise.
