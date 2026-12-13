@@ -191,6 +191,9 @@ public final class Player {
 
     /// The last known position and when it was sampled; `position(at:)` runs it forward.
     public private(set) var timeAnchor = TimeAnchor(position: 0, date: .distantPast, rate: 0)
+    /// A seek AVFoundation hasn't finished; the newest one's number.
+    @ObservationIgnored private var isSeeking = false
+    @ObservationIgnored private var seekGeneration = 0
 
     public struct TimeAnchor: Equatable, Sendable {
         public var position: TimeInterval
@@ -441,18 +444,36 @@ public final class Player {
         loadCurrent(at: 0, fadeIn: fadeOutForSkip())
     }
 
+    /// Whether the bar can move the song: a loaded one, or one brought back at launch and not
+    /// loaded yet, which then starts from wherever it was moved to.
+    public var canSeek: Bool { queue.current != nil && (phase == .ready || phase == .idle) }
+
     public func seek(to seconds: TimeInterval) {
         let target = max(0, duration > 0 ? min(seconds, duration - 0.5) : seconds)
+        if phase == .idle, avPlayer.currentItem == nil {
+            // Nothing is loaded yet: the place is kept, and `resume` loads the song from it.
+            timeAnchor = TimeAnchor(position: target, date: Date(), rate: 0)
+            updateNowPlaying()
+            persistQueue()
+            return
+        }
         if mixing != nil {
             // A seek mid-transition ends it: the old song goes, the new one plays plainly.
             endTransition()
             finishTail()
         }
-        timeAnchor = TimeAnchor(position: target, date: Date(), rate: timeAnchor.rate)
+        // Held at the new place until AVFoundation gets there: samples taken meanwhile could
+        // still read the old time, and the bar jumped back to it before landing.
+        seekGeneration += 1
+        let token = seekGeneration
+        isSeeking = true
+        timeAnchor = TimeAnchor(position: target, date: Date(), rate: 0)
         avPlayer.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
             Task { @MainActor in
-                self?.sampleTime()
-                self?.updateNowPlaying()
+                guard let self, token == self.seekGeneration else { return }
+                self.isSeeking = false
+                self.sampleTime()
+                self.updateNowPlaying()
             }
         }
     }
@@ -550,6 +571,9 @@ public final class Player {
     /// in over `fadeIn` seconds when a skip faded the last one out.
     private func loadCurrent(at position: TimeInterval, fadeIn: TimeInterval = 0) {
         generation += 1
+        // A new song drops any seek still on its way, so its samples aren't held back.
+        seekGeneration += 1
+        isSeeking = false
         let token = generation
         endTransition()
         disarmCrossfade()
@@ -1471,6 +1495,7 @@ public final class Player {
     }
 
     private func sampleTime() {
+        guard !isSeeking else { return }
         let seconds = avPlayer.currentTime().seconds
         trace("sample t=\(seconds) phase=\(phase) status=\(avPlayer.timeControlStatus.rawValue)")
         guard seconds.isFinite, phase == .ready else {

@@ -13,6 +13,11 @@ struct Scrubber: View {
     @State private var dragFraction: Double?
     /// Where the bar was when the finger came down.
     @State private var dragStart: Double?
+    /// The end the finger has pushed the bar to, if any: Music ticks there, not on a touch.
+    @State private var edge: HorizontalEdge?
+    /// Whether a finger is on the bar. It lifts with the gesture even when the sheet's own swipe
+    /// takes a fast one over and the drag never ends, which left the bar held mid-drag.
+    @GestureState private var touching = false
 
     var body: some View {
         // Four times a second is enough for a song's progress; through an AutoMix transition the
@@ -29,45 +34,57 @@ struct Scrubber: View {
                         // The old song's progress lingers and fades as the new one's grows from zero.
                         if let mixing, dragFraction == nil {
                             let progress = mixing.progress(at: context.date)
-                            Capsule().fill(.white.opacity(0.45 * (1 - progress)))
+                            Rectangle().fill(.white.opacity(0.45 * (1 - progress)))
                                 .frame(width: max(0, width * mixing.outgoingFraction(at: context.date)))
                         }
-                        Capsule().fill(.white.opacity(dragFraction == nil ? 0.85 : 1))
+                        // Flat where it ends, as Music's; the bar's own capsule rounds the start.
+                        Rectangle().fill(.white.opacity(dragFraction == nil ? 0.85 : 1))
                             .frame(width: max(0, width * fraction))
                     }
                     // Light runs along the bar while the song loads or the network catches up.
                     .shimmer(player.isBuffering)
                     .clipShape(.capsule)
-                    .frame(height: dragFraction == nil ? 6 : 12)
+                    .frame(height: dragFraction == nil ? 6 : 16)
+                    .modifier(PressedBar(pressed: dragFraction != nil, grow: Self.pressedGrow, width: width))
                     .frame(maxHeight: .infinity)
                     .contentShape(.rect)
                     .gesture(
                         DragGesture(minimumDistance: 0)
+                            .updating($touching) { _, touching, _ in touching = true }
                             .onChanged { value in
                                 let start = dragStart ?? (Platform.isMac
                                     ? min(1, max(0, value.startLocation.x / width))
                                     : min(1, player.position() / duration))
                                 dragStart = start
-                                dragFraction = min(1, max(0, start + value.translation.width / width))
+                                // Measured against the bar as drawn, widened under the finger, so its
+                                // end keeps pace with the finger instead of running ahead of it.
+                                let next = min(1, max(0, start + value.translation.width / (width + 2 * Self.pressedGrow)))
+                                dragFraction = next
+                                edge = value.translation.width == 0 ? nil : next == 1 ? .trailing : next == 0 ? .leading : nil
                             }
-                            .onEnded { _ in
-                                if let dragFraction, let dragStart, Platform.isMac || abs(dragFraction - dragStart) * width >= 1 {
-                                    player.seek(to: dragFraction * duration)
-                                }
-                                dragFraction = nil
-                                dragStart = nil
-                            })
+                            .onEnded { _ in finishDrag(minimumMove: Platform.isMac ? 0 : 1 / width) })
                 }
                 .frame(height: 24)
-                .animation(.spring(response: 0.3, dampingFraction: 0.75), value: dragFraction == nil)
+                .animation(dragFraction == nil ? Self.release : Self.press, value: dragFraction == nil)
+                .onChange(of: touching) { _, touching in
+                    if !touching, dragFraction != nil { finishDrag(minimumMove: 0.002) }
+                }
 
+                // Under the finger the times ride out with the bar's ends, grow from their outer
+                // corners, drop clear of the thicker bar and turn white, as Music's do.
                 HStack {
                     Text(format(fraction * duration))
+                        .scaleEffect(dragFraction == nil ? 1 : Self.pressedScale, anchor: .topLeading)
+                        .offset(x: dragFraction == nil ? 0 : -Self.pressedGrow)
                     Spacer()
                     Text("-" + format(max(0, duration - fraction * duration)))
+                        .scaleEffect(dragFraction == nil ? 1 : Self.pressedScale, anchor: .topTrailing)
+                        .offset(x: dragFraction == nil ? 0 : Self.pressedGrow)
                 }
+                .offset(y: dragFraction == nil ? 0 : 3)
                 .font(.scaled(.caption).monospacedDigit().weight(.medium))
-                .foregroundStyle(.white.opacity(0.6))
+                .foregroundStyle(.white.opacity(dragFraction == nil ? 0.6 : 1))
+                .animation(dragFraction == nil ? Self.release : Self.press, value: dragFraction == nil)
                 // Where Music says it: under the bar, between the times.
                 .overlay {
                     if let mixing {
@@ -86,8 +103,38 @@ struct Scrubber: View {
                 player.seek(to: player.position() + step)
             }
         }
-        .sensoryFeedback(.selection, trigger: dragFraction == nil)
-        .disabled(player.phase != .ready)
+        .sensoryFeedback(trigger: edge) { _, new in new == nil ? nil : .selection }
+        // A song brought back at launch isn't loaded until play is pressed, but its place can
+        // still be moved: play then starts from there.
+        .disabled(!player.canSeek)
+    }
+
+    /// Where the finger left the bar, the song goes, if it moved at least `minimumMove` of it.
+    private func finishDrag(minimumMove: Double) {
+        if let dragFraction, let dragStart, abs(dragFraction - dragStart) >= minimumMove {
+            player.seek(to: dragFraction * max(player.duration, 1))
+        }
+        dragFraction = nil
+        dragStart = nil
+        edge = nil
+    }
+
+    /// How the bar and what labels it answer a finger coming down, and lifting; the volume
+    /// bar's too. Timed from a screen recording of Music: everything eases out over about a
+    /// quarter of a second, with no overshoot either way.
+    static let press = Animation.smooth(duration: 0.3)
+    static let release = Animation.smooth(duration: 0.25)
+    /// Measured from Music on an iPhone: pressed, its progress bar reaches 9 points further out at
+    /// each end and goes from 6 to 16 points thick, and the times grow by a tenth.
+    static let pressedGrow: CGFloat = 9
+    static let pressedScale: CGFloat = 1.1
+
+    /// Past an end the bar gives less the further the finger goes, as a scroll view does.
+    static func rubberBand(_ distance: CGFloat) -> CGFloat {
+        // Music's volume bar gives about 13 points at most.
+        let limit: CGFloat = 15
+        let given = limit * (1 - 1 / (abs(distance) * 0.55 / limit + 1))
+        return distance < 0 ? -given : given
     }
 
     private func format(_ seconds: TimeInterval) -> String {
@@ -102,51 +149,117 @@ struct Scrubber: View {
 /// the distance dragged, so brushing its loud end never jumps to full volume.
 struct VolumeSlider: View {
     @Environment(Player.self) private var player
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var quietFeedback = 0
+    @State private var loudFeedback = 0
     #if os(iOS)
     @State private var volume = SystemVolume()
     #endif
     @State private var dragging = false
     /// The level when the finger came down.
     @State private var dragStart: Float?
+    /// Where the finger has put the volume. Shown while it drags in place of what the phone
+    /// reports, which comes back a moment late and pulled the bar behind the finger in jerks.
+    @State private var dragLevel: Float?
+    @State private var overshoot: CGFloat = 0
+    /// The end the finger has pushed the volume to: full gets a firm tap, silence a light one.
+    @State private var edge: HorizontalEdge?
+    @GestureState private var touching = false
+    /// The volume running on after a flick, slowing to a stop.
+    @State private var glide: Task<Void, Never>?
+    /// Music's volume bar, pressed, reaches 5 points further out at each end, and its speakers
+    /// move out with it.
+    static let pressedGrow: CGFloat = 5
+    /// Its speakers move further out than the bar's ends: 8 points, measured from Music.
+    static let iconShift: CGFloat = 8
+    // Volume settles more gently than the seek bar; endpoint symbol motion has its own timing.
+    static let press = Animation.smooth(duration: 0.4)
+    static let release = Animation.smooth(duration: 0.35)
 
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: "speaker.fill")
-                .font(.scaled(.caption))
+                .font(.scaledSystem(size: 15))
+                .symbolEffect(.bounce.byLayer, options: .speed(1), value: quietFeedback)
+                .symbolEffectsRemoved(reduceMotion)
+                .modifier(PressedIcon(pressed: dragging))
+                .offset(x: (dragging ? -VolumeSlider.iconShift : 0) + min(0, Scrubber.rubberBand(overshoot)))
+                .animation(dragging ? Self.press : Self.release, value: dragging)
                 .accessibilityHidden(true)
             GeometryReader { geometry in
                 let width = geometry.size.width
                 ZStack(alignment: .leading) {
                     Capsule().fill(.white.opacity(0.25))
-                    Capsule().fill(.white.opacity(dragging ? 1 : 0.85))
-                        .frame(width: max(0, width * CGFloat(level)))
+                    Rectangle().fill(.white.opacity(dragging ? 1 : 0.85))
+                        .frame(width: max(0, width * CGFloat(shownLevel)))
                         // Changes from the volume buttons ease in with the system's smooth spring;
-                        // under the finger the bar follows directly, with no lag.
-                        .animation(dragging ? nil : .smooth, value: level)
+                        // under the finger, and gliding on after it, the bar is moved directly.
+                        .animation(dragging || dragLevel != nil ? nil : .smooth, value: shownLevel)
                 }
+                .clipShape(.capsule)
                 .frame(height: dragging ? 12 : 6)
+                .modifier(PressedBar(pressed: dragging, grow: Self.pressedGrow, overshoot: overshoot, width: width))
                 .frame(maxHeight: .infinity)
                 .contentShape(.rect)
                 .gesture(
                     DragGesture(minimumDistance: 0)
+                        .updating($touching) { _, touching, _ in touching = true }
                         .onChanged { value in
                             dragging = true
+                            glide?.cancel()
+                            glide = nil
                             let start = dragStart ?? (Platform.isMac ? Float(value.startLocation.x / width) : level)
                             dragStart = start
-                            setLevel(start + Float(value.translation.width / width))
+                            // As on the progress bar: against the widened bar, so it keeps pace.
+                            let raw = start + Float(value.translation.width / (width + 2 * Self.pressedGrow))
+                            let next = min(1, max(0, raw))
+                            // Past an end the bar stretches by however far the finger is past the
+                            // bar or past where the volume ran out, whichever is further: moving
+                            // by the distance dragged, a finger can reach the bar's end before
+                            // the volume reaches full, and the bar still has to give.
+                            let x = value.location.x
+                            overshoot = next == 1 ? max(CGFloat(raw - 1) * width, x - width, 0)
+                                : next == 0 ? min(CGFloat(raw) * width, x, 0) : 0
+                            edge = value.translation.width == 0 ? nil : next == 1 ? .trailing : next == 0 ? .leading : nil
+                            // A touch alone changes nothing, as on the progress bar.
+                            guard next != shownLevel else { return }
+                            dragLevel = next
+                            setLevel(next)
                         }
-                        .onEnded { _ in
-                            dragging = false
-                            dragStart = nil
-                        })
+                        .onEnded { value in finishDrag(speed: Float(value.velocity.width / (width + 2 * Self.pressedGrow))) })
             }
             .frame(height: 24)
-            .animation(.smooth, value: dragging)
+            // As on the progress bar: a drag the sheet's swipe took over still lets go.
+            .onChange(of: touching) { _, touching in
+                if !touching, dragging { finishDrag(speed: 0) }
+            }
+            // The bar and speakers share the slower volume press/release transition.
+            .animation(dragging ? Self.press : Self.release, value: dragging)
             Image(systemName: "speaker.wave.3.fill")
-                .font(.scaled(.caption))
+                .font(.scaledSystem(size: 15))
+                .symbolEffect(.bounce.byLayer, options: .speed(1), value: loudFeedback)
+                .symbolEffectsRemoved(reduceMotion)
+                .modifier(PressedIcon(pressed: dragging))
+                .offset(x: (dragging ? VolumeSlider.iconShift : 0) + max(0, Scrubber.rubberBand(overshoot)))
+                .animation(dragging ? Self.press : Self.release, value: dragging)
                 .accessibilityHidden(true)
         }
+        .padding(.horizontal, 8)
         .foregroundStyle(.white.opacity(0.6))
+        .onChange(of: iconState) { old, new in
+            // Answer only at the reached end, including a fresh push at the same limit.
+            // Lifting or moving away must not replay the feedback.
+            guard !reduceMotion, let limit = new.limit,
+                  new.limit != old.limit || (new.isPushing && !old.isPushing) else { return }
+            if limit == .leading { quietFeedback += 1 } else { loudFeedback += 1 }
+        }
+        .sensoryFeedback(trigger: edge) { _, new in
+            switch new {
+            case .trailing: .impact(weight: .medium)
+            case .leading: .selection
+            case nil: nil
+            }
+        }
         #if os(iOS)
         .background {
             if !Platform.isMac { HiddenSystemVolumeView(volume: volume).frame(width: 1, height: 1).clipped() }
@@ -158,6 +271,71 @@ struct VolumeSlider: View {
         .accessibilityAdjustableAction { direction in
             setLevel(level + (direction == .increment ? 0.0625 : -0.0625))
         }
+    }
+
+    private var shownLevel: Float { dragLevel ?? level }
+
+    private struct IconState: Equatable {
+        var limit: HorizontalEdge?
+        var isPushing: Bool
+    }
+
+    private var iconState: IconState {
+        IconState(limit: shownLevel <= 0 ? .leading : shownLevel >= 1 ? .trailing : nil,
+                  isPushing: edge != nil)
+    }
+
+    /// The finger lifted, moving at `speed` bars a second. A flick carries the volume on at the
+    /// finger's own speed and slows quickly, as Music's does; a finger that stopped leaves it
+    /// where it is. Running into an end, it stops there.
+    private func finishDrag(speed: Float) {
+        withAnimation(Self.release) {
+            dragging = false
+            overshoot = 0
+        }
+        dragStart = nil
+        edge = nil
+        let from = shownLevel
+        let heading: Float = speed > 0 ? 1 : 0
+        guard abs(speed) > 0.3, from != heading else {
+            dragLevel = nil
+            finishSetting()
+            return
+        }
+        // Measured from a screen recording of Music: the volume carries on at the finger's
+        // speed and loses about a fifth of it every frame, a time constant of 0.08 s, so it
+        // travels the finger's speed × 0.08 s and is still within about a third of a second.
+        let fade = 0.08
+        let v = Double(abs(speed))
+        let stop = fade * log(v / 0.05)
+        let direction: Float = speed > 0 ? 1 : -1
+        let began = Date.now
+        glide = Task { @MainActor in
+            while !Task.isCancelled {
+                let t = min(stop, Date.now.timeIntervalSince(began))
+                let travelled = v * fade * (1 - exp(-t / fade))
+                let next = min(1, max(0, from + direction * Float(travelled)))
+                dragLevel = next
+                setLevel(next)
+                if next == heading {
+                    // Run into an end, it taps as a finger pushing there does.
+                    edge = heading == 1 ? .trailing : .leading
+                    break
+                }
+                if t >= stop { break }
+                try? await Task.sleep(for: .milliseconds(8))
+            }
+            guard !Task.isCancelled else { return }
+            dragLevel = nil
+            glide = nil
+            finishSetting()
+        }
+    }
+
+    private func finishSetting() {
+        #if os(iOS)
+        volume.finish()
+        #endif
     }
 
     /// The phone's media volume; on the Mac, where no app can set the system's, Koda's own.
@@ -179,6 +357,38 @@ struct VolumeSlider: View {
     }
 }
 
+/// A bar under the finger reaches `grow` points further out at each end; the volume bar also
+/// stretches after a finger past either end, springing back when let go, as Music's does.
+private struct PressedBar: ViewModifier {
+    let pressed: Bool
+    let grow: CGFloat
+    var overshoot: CGFloat = 0
+    let width: CGFloat
+
+    func body(content: Content) -> some View {
+        let width = max(width, 1)
+        // Stretched from the middle and moved by half, so the far end stays put either way and
+        // springs back cleanly (an anchor switching ends mid-spring dragged the far end along).
+        let stretch = Scrubber.rubberBand(overshoot)
+        content
+            .scaleEffect(x: 1 + abs(stretch) / width, y: 1)
+            .offset(x: stretch / 2)
+            .scaleEffect(x: pressed ? 1 + 2 * grow / width : 1, y: 1)
+    }
+}
+
+/// A speaker beside the volume bar: while the bar is held it grows and brightens, as Music's do.
+private struct PressedIcon: ViewModifier {
+    let pressed: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(pressed ? 1.08 : 1)
+            .foregroundStyle(.white.opacity(pressed ? 1 : 0.6))
+            .animation(pressed ? VolumeSlider.press : VolumeSlider.release, value: pressed)
+    }
+}
+
 #if os(iOS)
 
 /// The phone's media volume: read from the audio session, set through the slider inside
@@ -190,28 +400,70 @@ final class SystemVolume {
     @ObservationIgnored private var observation: NSKeyValueObservation?
     @ObservationIgnored weak var volumeView: MPVolumeView?
     @ObservationIgnored private var settle: Task<Void, Never>?
+    @ObservationIgnored private var lastSent = Date.distantPast
+    @ObservationIgnored private var waiting: Task<Void, Never>?
+    @ObservationIgnored private var unsent: Float?
 
     init() {
         level = AVAudioSession.sharedInstance().outputVolume
         observation = Self.observe { [weak self] value in
-            Task { @MainActor in self?.level = value }
+            Task { @MainActor in self?.reported(value) }
         }
     }
 
+    /// The phone reports each change a moment after it is made, and works through a run of
+    /// them in turn. Reports soon after one of Koda's own are it catching up, behind the finger,
+    /// so they are left out: they pulled the bar back after the finger lifted. The check in
+    /// `send` reads the result once the phone has caught up.
+    private func reported(_ value: Float) {
+        guard unsent == nil, Date.now.timeIntervalSince(lastSent) > Self.catchUp else { return }
+        level = value
+    }
+
+    /// Shown at once; passed to the phone at most every `interval`. A drag sent every frame
+    /// queued more changes than the phone kept up with, and it went on applying old ones after
+    /// the finger lifted, so the volume slid back.
     func set(_ value: Float) {
+        level = value
+        unsent = value
+        let wait = Self.interval - Date.now.timeIntervalSince(lastSent)
+        guard wait > 0 else { return sendUnsent() }
+        guard waiting == nil else { return }
+        waiting = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(wait))
+            self?.waiting = nil
+            self?.sendUnsent()
+        }
+    }
+
+    /// The finger lifted: where it left the volume goes to the phone now.
+    func finish() {
+        waiting?.cancel()
+        waiting = nil
+        sendUnsent()
+    }
+
+    private static let interval: TimeInterval = 0.05
+    private static let catchUp: TimeInterval = 1
+
+    private func sendUnsent() {
+        guard let value = unsent else { return }
+        unsent = nil
         // Found each time: a slider kept from earlier went stale with Bluetooth headphones (the
         // volume view seems to build a new one when the route changes) and moved nothing.
         guard let slider = volumeView.flatMap(Self.slider(in:)) else { return }
-        level = value
+        lastSent = .now
         slider.value = value
         slider.sendActions(for: .valueChanged)
-        // Shown at once under the finger, then held to what the system really did, so the bar
-        // never claims a change the headphones didn't take.
+        // Then held to what the system really did, so the bar never claims a change the
+        // headphones didn't take. Read from the volume view's slider, which the system keeps
+        // up to date: the audio session's figure stays stale until Koda has played something,
+        // and pulled the bar back to the volume Koda opened with.
         settle?.cancel()
         settle = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(600))
-            guard !Task.isCancelled else { return }
-            self?.level = AVAudioSession.sharedInstance().outputVolume
+            try? await Task.sleep(for: .seconds(Self.catchUp))
+            guard !Task.isCancelled, let self, unsent == nil else { return }
+            level = volumeView.flatMap(Self.slider(in:))?.value ?? AVAudioSession.sharedInstance().outputVolume
         }
     }
 
