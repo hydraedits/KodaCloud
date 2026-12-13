@@ -6,36 +6,30 @@ import Vision
 struct CategoryPortraitImage: View {
     let artwork: Artwork
     @Environment(\.displayScale) private var scale
-    @State private var image: PlatformImage?
-    @State private var protectedArea: CGRect?
+    /// The picture and where its faces are arrive together, so it's placed once and fades in
+    /// already cropped, rather than appearing and then jumping to its final crop.
+    @State private var loaded: (image: PlatformImage, area: CGRect?)?
 
     var body: some View {
         GeometryReader { geometry in
-            if let image {
-                let frame = CategoryPortraitLayout.frame(image: image.size, container: geometry.size, protected: protectedArea)
-                let extended = frame.width < geometry.size.width - 1 || frame.height < geometry.size.height - 1
-                ZStack(alignment: .topLeading) {
-                    Image(platformImage: image).resizable().scaledToFill()
-                        .frame(width: geometry.size.width, height: geometry.size.height)
-                        .blur(radius: 18).scaleEffect(1.15)
-                    Image(platformImage: image).resizable()
-                        .frame(width: frame.width, height: frame.height)
-                        .mask { Rectangle().padding(extended ? 5 : 0).blur(radius: extended ? 8 : 0) }
-                        .offset(x: frame.minX, y: frame.minY)
-                }
-                .frame(width: geometry.size.width, height: geometry.size.height).clipped()
+            if let loaded {
+                let frame = CategoryPortraitLayout.frame(image: loaded.image.size, container: geometry.size, protected: loaded.area)
+                Image(platformImage: loaded.image).resizable()
+                    .frame(width: frame.width, height: frame.height)
+                    .offset(x: frame.minX, y: frame.minY)
+                    .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
+                    .clipped()
+                    .transition(.opacity)
             }
         }
         .task(id: artwork) {
             let pixels = Int(240 * scale)
             let url = CategoryPortraitLayout.imageURL(for: artwork, pixels: pixels)
-            guard let loaded = await ImagePipeline.shared.image(url, pixels: pixels), !Task.isCancelled else { return }
-            image = loaded
-            if let cgImage = loaded.cgImage {
-                let area = await PortraitFaces.shared.area(for: url, image: cgImage)
-                guard !Task.isCancelled else { return }
-                protectedArea = area
-            }
+            guard let image = await ImagePipeline.shared.image(url, pixels: pixels), !Task.isCancelled else { return }
+            var area: CGRect?
+            if let cgImage = image.cgImage { area = await PortraitFaces.shared.area(for: url, image: cgImage) }
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.35)) { loaded = (image, area) }
         }
         .accessibilityHidden(true)
     }
