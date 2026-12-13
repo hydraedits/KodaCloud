@@ -6,11 +6,11 @@ import SwiftUI
 struct LyricsPanel: View {
     @Environment(AppModel.self) private var app
     @Environment(Player.self) private var player
-    @State private var state: LoadState<Lyrics?> = .loading
+    @State private var state: LoadState<LyricsDocument?> = .loading
     /// The last lyrics shown, kept past the panel: Queue takes Lyrics' place, so opening Lyrics
     /// again builds a new panel, and one that started out loading slid up empty, its words fading
     /// in where they belong after it stopped.
-    @MainActor private static var shownLast: (request: LyricsRequest, lyrics: Lyrics?)?
+    @MainActor private static var shownLast: (request: LyricsRequest, lyrics: LyricsDocument?)?
 
     private var request: LyricsRequest {
         LyricsRequest(songId: player.current?.id, sources: app.settings.lyricsSources)
@@ -18,7 +18,7 @@ struct LyricsPanel: View {
 
     /// What is on screen: while this panel looks lyrics up, the ones it showed last time, if they
     /// are this song's.
-    private var shown: LoadState<Lyrics?> {
+    private var shown: LoadState<LyricsDocument?> {
         if case .loading = state, let last = Self.shownLast, last.request == request { return .loaded(last.lyrics) }
         return state
     }
@@ -31,12 +31,14 @@ struct LyricsPanel: View {
             case .failed, .loaded(nil):
                 ContentUnavailableView("No Lyrics", systemImage: "quote.bubble", description: Text("Lyrics for this song aren't available."))
                     .foregroundStyle(Color.primary)
-            case .loaded(.plain(let text)?):
-                PlainLyrics(text: text)
-                    .id(request)
-            case .loaded(.synced(let lines)?):
-                SyncedLyrics(lines: lines)
-                    .id(request)
+            case .loaded(let document?):
+                Group {
+                    switch document.lyrics {
+                    case .plain(let text): PlainLyrics(text: text, languageHint: document.languageHint)
+                    case .synced(let lines): SyncedLyrics(lines: lines, languageHint: document.languageHint)
+                    }
+                }
+                .id(request)
             }
         }
         .frame(maxHeight: .infinity)
@@ -44,10 +46,10 @@ struct LyricsPanel: View {
             guard let song = player.current else { return }
             let asked = request
             state = .loading
-            let found = await app.lyrics.lyrics(for: song, sources: app.settings.lyricsSources)
+            let found = await app.lyrics.document(for: song, sources: app.settings.lyricsSources)
             guard !Task.isCancelled, request == asked else { return }
-            state = .loaded(found?.normalized)
-            Self.shownLast = (asked, found?.normalized)
+            state = .loaded(found)
+            Self.shownLast = (asked, found)
         }
     }
 }

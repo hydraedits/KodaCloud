@@ -39,7 +39,7 @@ Removing a saved playlist from KodaCloud's Library stays effective across sync a
 
 The volume bar's speaker icons animate at silent and full volume, with fixed native symbol sizing. Reduce Motion keeps the endpoint icons still. Volume scaling eases in and out with a slower transition; scrubber timing and volume dragging behavior are retained.
 
-Untimed lyrics open at the top without Follow or tap-to-seek. Invalid word timing falls back to line timing when usable. Translation and pronunciation remain available for plain and synced lyrics; language downloads are requested only after choosing Translation. Cancelling ends the attempt.
+Untimed lyrics open at the top without Follow or tap-to-seek. Invalid word timing falls back to line timing when usable. Provider language metadata takes precedence over automatic detection, and translation is hidden when the lyrics match your language. Translation and pronunciation remain available for plain and synced lyrics; language downloads are requested only after choosing Translation. Cancelling ends the attempt.
 
 ## Settings
 

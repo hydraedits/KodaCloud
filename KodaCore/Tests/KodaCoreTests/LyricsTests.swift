@@ -201,3 +201,22 @@ import Testing
         #expect(Lyrics.index(of: 0, in: single) == 0)
     }
 }
+
+@Suite struct LyricsLanguageHintTests {
+    @Test func providerEnglishHintWinsOverAmbiguousRefrains() {
+        let text = ["Fixture refrain", "Me", "Up"]
+        #expect(LyricsRomanizer.language(of: text, hint: "en") == "en")
+        let regional = LyricsRomanizer.language(of: text, hint: "en-US")
+        #expect(regional.map { Locale.Language(identifier: $0).languageCode?.identifier } == "en")
+    }
+
+    @Test func invalidHintsKeepLanguageDetectionAsTheFallback() {
+        let text = ["君の名前を呼んだ", "夜空に星が光る", "ずっと一緒にいたい"]
+        let detected = LyricsRomanizer.language(of: text)
+        for hint in ["", "und", "not_a_language"] {
+            #expect(LyricsRomanizer.language(of: text, hint: hint) == detected)
+        }
+        let hinted = LyricsRomanizer.language(of: text, hint: "ja-JP")
+        #expect(hinted.map { Locale.Language(identifier: $0).languageCode?.identifier } == "ja")
+    }
+}

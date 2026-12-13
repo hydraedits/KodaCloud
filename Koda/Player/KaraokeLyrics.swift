@@ -10,6 +10,7 @@ import SwiftUI
 /// few times a second, when the line changes.
 struct SyncedLyrics: View {
     let lines: [LyricLine]
+    var languageHint: String? = nil
     @Environment(AppModel.self) private var app
     @Environment(Player.self) private var player
     @Environment(Library.self) private var library
@@ -34,7 +35,7 @@ struct SyncedLyrics: View {
     static let bleed: CGFloat = 24
 
     var body: some View {
-        LyricsExtras(lines: lines, horizontalInset: Self.bleed + 8) { extras in
+        LyricsExtras(lines: lines, horizontalInset: Self.bleed + 8, languageHint: languageHint) { extras in
             TimelineView(.periodic(from: .now, by: 0.1)) { context in
                 let time = player.position(at: context.date) + Self.lead - offset
                 let current = Lyrics.index(of: time, in: lines)

@@ -6,6 +6,7 @@ import os
 /// Untimed lyrics stay readable from the top, without a current line, seeking or Follow.
 struct PlainLyrics: View {
     let text: String
+    var languageHint: String? = nil
     @Environment(AppModel.self) private var app
 
     private var lines: [LyricLine] {
@@ -17,7 +18,7 @@ struct PlainLyrics: View {
     var body: some View {
         let lines = lines
         let style = LyricsStyle(app.settings)
-        LyricsExtras(lines: lines, horizontalInset: 8) { extras in
+        LyricsExtras(lines: lines, horizontalInset: 8, languageHint: languageHint) { extras in
             ScrollView {
                 VStack(alignment: .leading, spacing: 26) {
                     ForEach(lines) { line in
@@ -43,6 +44,7 @@ struct PlainLyrics: View {
 struct LyricsExtras<Content: View>: View {
     let lines: [LyricLine]
     let horizontalInset: CGFloat
+    var languageHint: String? = nil
     @ViewBuilder var content: ([Int: String]) -> Content
     @Environment(AppModel.self) private var app
     @State private var language: String?
@@ -87,13 +89,18 @@ struct LyricsExtras<Content: View>: View {
         let explicitlyRequested: Bool
     }
 
+    private nonisolated struct LanguageRequest: Equatable {
+        let lines: [LyricLine]
+        let hint: String?
+    }
+
     var body: some View {
         content(extraLines)
             .overlay(alignment: .bottomLeading) {
                 if choices.count > 1 { extraMenu }
             }
             .animation(.smooth, value: app.settings.lyricsExtra)
-            .task(id: lines) { await readLanguage() }
+            .task(id: LanguageRequest(lines: lines, hint: languageHint)) { await readLanguage() }
             .task(id: AutomaticRequest(lines: lines, language: language, choice: app.settings.lyricsExtra,
                                        installed: availability == .installed, explicitlyRequested: translating != nil)) {
                 guard app.settings.lyricsExtra == .translation, canTranslate, availability == .installed,
@@ -158,9 +165,10 @@ struct LyricsExtras<Content: View>: View {
         pronunciations = [:]
         translating = nil
         let texts = lines.map(\.text)
+        let hint = languageHint
         let ids = lines.map(\.id)
         let (found, said) = await Task.detached(priority: .userInitiated) { () -> (String?, [Int: String]) in
-            let language = LyricsRomanizer.language(of: texts)
+            let language = LyricsRomanizer.language(of: texts, hint: hint)
             guard LyricsRomanizer.needsRomanization(texts) else { return (language, [:]) }
             var said: [Int: String] = [:]
             for (id, text) in zip(ids, texts) {
