@@ -349,7 +349,7 @@ struct HomeView: View {
             }
             .animation(.smooth, value: model.state.value == nil)
         }
-        .navigationTitle(greeting)
+        .tabPageTitle("")
         #if os(iOS)
         .toolbar {
             if app.settings.videoModeEnabled {
@@ -466,14 +466,7 @@ struct HomeView: View {
         await app.loadHome(model)
     }
 
-    private var greeting: String {
-        switch Calendar.current.component(.hour, from: Date()) {
-        case 5..<12: "Good morning"
-        case 12..<17: "Good afternoon"
-        case 17..<22: "Good evening"
-        default: "Up late"
-        }
-    }
+
 }
 
 // MARK: - Spotlight

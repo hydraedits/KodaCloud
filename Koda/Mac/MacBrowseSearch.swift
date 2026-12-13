@@ -125,9 +125,12 @@ struct MacSearchResultsView: View {
             MacPageTitle(title: model.submitted ?? "Search", subtitle: "Results for") {
                 // Where to look, as Music's search page offers Apple Music or the library.
                 HStack(spacing: 12) {
-                    SearchSourcePicker(selection: $model.scope)
-                        .labelsHidden()
-                        .fixedSize()
+                    Picker("Search In", selection: $model.scope) {
+                        ForEach(SearchScope.allCases) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
                     if model.scope.filters.count > 1 {
                         Picker("Show", selection: $model.filter) {
                             ForEach(model.scope.filters) { Text($0.title).tag($0) }
@@ -140,18 +143,6 @@ struct MacSearchResultsView: View {
             if model.scope == .library {
                 MacLibrarySearchResults(query: model.submitted ?? model.query)
             } else {
-                if let uploads = model.soundCloudResults {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("SoundCloud").font(.title2.bold())
-                        AsyncContent(state: uploads, retry: { await model.run(music: app.music) }) { songs in
-                            if songs.isEmpty {
-                                Text("No SoundCloud tracks found.").foregroundStyle(.secondary)
-                            } else {
-                                MacTrackList(songs: songs) { player.play(songs, startAt: $0) }
-                            }
-                        }
-                    }
-                }
                 if let results = model.results {
                 AsyncContent(state: results, retry: { await model.run(music: app.music) }) { found in
                     if found.isEmpty {
@@ -162,6 +153,25 @@ struct MacSearchResultsView: View {
                     }
                 }
                 }
+                if let uploads = model.soundCloudResults {
+                    VStack(alignment: .leading, spacing: 12) {
+                        if model.scope == .catalog {
+                            Button { model.scope = .soundcloud } label: {
+                                Label("SoundCloud", systemImage: "chevron.right")
+                                    .font(.title2.bold())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        AsyncContent(state: uploads, retry: { await model.run(music: app.music) }) { songs in
+                            if songs.isEmpty {
+                                Text("No SoundCloud tracks found.").foregroundStyle(.secondary)
+                            } else {
+                                MacTrackList(songs: songs) { player.play(songs, startAt: $0) }
+                            }
+                        }
+                    }
+                }
+
             }
         }
         .navigationTitle("Search")

@@ -46,14 +46,12 @@ final class SearchModel {
         let previous = coverQueue
         let task = Task { [weak self] in
             await previous?.value
-            guard let page = try? await music.mood(mood) else { return }
-            var covers: [Artwork] = []
-            for item in page.shelves.flatMap(\.items) where covers.count < 2 {
-                switch item {
-                case .playlist(let playlist): if let art = playlist.artwork { covers.append(art) }
-                case .album(let album): if let art = album.artwork { covers.append(art) }
-                default: break
-                }
+            let page = try? await music.mood(mood)
+            var covers = Array((page?.shelves.flatMap(\.items) ?? []).compactMap(\.artwork).prefix(2))
+            // Some category pages contain navigation only. Their playlist search still gives
+            // relevant cover art instead of leaving the whole category grid blank.
+            if covers.isEmpty, let results = try? await music.search(mood.title, filter: .playlists) {
+                covers = Array(results.playlists.compactMap(\.artwork).prefix(2))
             }
             guard let self, !covers.isEmpty else { return }
             withAnimation(.smooth) { self.moodCovers[mood.id] = covers }
@@ -156,7 +154,7 @@ struct SearchView: View {
                 SearchLanding(model: model, submit: submit)
             }
         }
-        .navigationTitle("Search")
+        .tabPageTitle("Search")
         #if os(iOS)
         .searchable(text: $model.query, placement: .navigationBarDrawer(displayMode: .always),
                     prompt: model.scope == .library ? "Your Library" : "Songs, artists, albums or a link")
@@ -164,9 +162,17 @@ struct SearchView: View {
         .searchable(text: $model.query, prompt: model.scope == .library ? "Your Library" : "Songs, artists, albums or a link")
         #endif
         .searchFocused($fieldFocused)
-        // As Music's: the sources slide in beneath the field, on glass, only once it is tapped.
-        .searchScopes($model.scope, activation: .onSearchPresentation) {
-            ForEach(SearchScope.allCases) { Text($0.title).tag($0) }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            let hasResults = model.submitted != nil && model.query == model.submitted && model.scope != .library
+            if fieldFocused || (!model.query.isEmpty && !hasResults) {
+                SearchSourcePicker(selection: $model.scope)
+                    .padding(.vertical, 6)
+                    .background(.bar)
+            } else if hasResults {
+                SearchCategoryPicker(selection: $model.filter, filters: model.scope.filters)
+                    .padding(.vertical, 6)
+                    .background(.bar)
+            }
         }
         .onChange(of: [model.scope.rawValue, model.filter.rawValue]) {
             Task { await model.run(music: app.music) }
@@ -292,58 +298,41 @@ private struct SearchLanding: View {
     }
 }
 
-/// A colour tile for a mood, as Music's category tiles: its name at the top, two covers from
-/// its playlists tucked into the corner. The colour comes from its name, so it is the same every
-/// time; the covers arrive over it without moving anything.
+/// A full-cover mood tile with a readable label over the artwork.
 struct MoodTile: View {
     let title: String
     var covers: [Artwork] = []
-    /// A mood's tile keeps room for covers from the start, so its name never rewraps when they come.
-    private var holdsCovers = false
 
     init(mood: Mood, covers: [Artwork] = []) {
         title = mood.title
         self.covers = covers
-        holdsCovers = true
     }
 
     init(title: String) { self.title = title }
 
     private var hue: Double {
-        let hash = title.unicodeScalars.reduce(UInt32(5381)) { ($0 &<< 5) &+ $0 &+ $1.value }
+        let hash = title.unicodeScalars.reduce(UInt32(5381)) { ($0 &<< 5) &+ $1.value }
         return Double(hash % 360) / 360
     }
 
     var body: some View {
         Text(title)
-            .font(.scaled(.headline))
+            .font(.scaled(.headline).bold())
             .foregroundStyle(.white)
             .multilineTextAlignment(.leading)
-            .lineLimit(2)
+            .lineLimit(3)
             .padding(14)
-            .padding(.trailing, holdsCovers ? 40 : 0)
-            .frame(maxWidth: .infinity, minHeight: 96, alignment: .topLeading)
+            .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
             .background {
-                LinearGradient(colors: [Color(hue: hue, saturation: 0.6, brightness: 0.75),
-                                        Color(hue: hue + 0.06, saturation: 0.75, brightness: 0.5)],
-                               startPoint: .topLeading, endPoint: .bottomTrailing)
-            }
-            .overlay(alignment: .bottomTrailing) {
-                if !covers.isEmpty {
-                    ZStack {
-                        if covers.count > 1 {
-                            ArtworkView(artwork: covers[1], size: 52, cornerRadius: 6)
-                                .rotationEffect(.degrees(-10))
-                                .offset(x: -30, y: 6)
-                                .shadow(color: .black.opacity(0.25), radius: 5, y: 2)
-                        }
-                        ArtworkView(artwork: covers[0], size: 62, cornerRadius: 6)
-                            .rotationEffect(.degrees(14))
-                            .shadow(color: .black.opacity(0.3), radius: 6, y: 3)
+                ZStack {
+                    LinearGradient(colors: [Color(hue: hue, saturation: 0.6, brightness: 0.75),
+                                            Color(hue: hue + 0.06, saturation: 0.75, brightness: 0.5)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing)
+                    if let cover = covers.first {
+                        ArtworkView(artwork: cover, size: 240, cornerRadius: 0, fillsFrame: true)
                     }
-                    .offset(x: 12, y: 14)
-                    .transition(.opacity)
-                    .accessibilityHidden(true)
+                    LinearGradient(colors: [.black.opacity(0.6), .black.opacity(0.12)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing)
                 }
             }
             .clipShape(.rect(cornerRadius: 14, style: .continuous))
@@ -357,18 +346,12 @@ struct SearchResultsView: View {
 
     var body: some View {
         List {
-            if model.scope.filters.count > 1 {
-                HStack {
-                    Spacer()
-                    Picker("Show", selection: $model.filter) {
-                        ForEach(model.scope.filters) { Text($0.title).tag($0) }
-                    }
-                    .pickerStyle(.menu)
-                    .labelsHidden()
-                    .font(.scaled(.subheadline))
+            if let results = model.results {
+                if model.scope == .catalog { SectionHeader(title: "YouTube Music").listRowSeparator(.hidden) }
+                AsyncContent(state: results, retry: { await model.run(music: app.music) }) { found in
+                    if found.isEmpty { ContentUnavailableView.search(text: model.submitted ?? "") }
+                    else { content(found) }
                 }
-                .listRowSeparator(.hidden)
-                .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 8))
             }
             if let uploads = model.soundCloudResults {
                 Section {
@@ -379,20 +362,20 @@ struct SearchResultsView: View {
                         }
                     }
                 } header: {
-                    HStack {
-                        Text("SoundCloud")
-                        Spacer()
-                        if model.scope == .catalog { Button("Show All") { model.scope = .soundcloud } }
+                    if model.scope == .catalog {
+                        Button { model.scope = .soundcloud } label: {
+                            HStack {
+                                Text("SoundCloud")
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                            }
+                        }
+                        .foregroundStyle(.primary)
+                        .accessibilityLabel("Show all SoundCloud results")
                     }
                 }
             }
-            if let results = model.results {
-                if model.scope == .catalog { SectionHeader(title: "YouTube Music").listRowSeparator(.hidden) }
-                AsyncContent(state: results, retry: { await model.run(music: app.music) }) { found in
-                    if found.isEmpty { ContentUnavailableView.search(text: model.submitted ?? "") }
-                    else { content(found) }
-                }
-            }
+
         }
         .listStyle(.plain)
         .scrollDismissesKeyboard(.immediately)
@@ -487,11 +470,58 @@ struct SearchSourcePicker: View {
     @Binding var selection: SearchScope
 
     var body: some View {
-        Picker("Search In", selection: $selection) {
-            ForEach(SearchScope.allCases) { Text($0.title).tag($0) }
-        }
-        .pickerStyle(.segmented)
+        SearchPills(items: SearchScope.allCases, selection: $selection, title: { $0.title })
+            .accessibilityLabel("Search In")
     }
+}
+
+private struct SearchCategoryPicker: View {
+    @Binding var selection: SearchFilter
+    let filters: [SearchFilter]
+
+    var body: some View {
+        SearchPills(items: filters, selection: $selection, title: { $0.title })
+            .accessibilityLabel("Result Type")
+    }
+}
+
+private struct SearchPills<Item: Identifiable & Hashable>: View {
+    let items: [Item]
+    @Binding var selection: Item
+    let title: (Item) -> String
+
+    var body: some View {
+        GlassEffectContainer(spacing: 4) {
+            ScrollView(.horizontal) {
+                HStack(spacing: 8) {
+                    ForEach(items) { item in
+                        pill(item)
+                            .buttonBorderShape(.capsule)
+                            .accessibilityAddTraits(selection == item ? .isSelected : [])
+                    }
+                }
+            }
+            .scrollIndicators(.hidden)
+            .contentMargins(.horizontal, 20, for: .scrollContent)
+        }
+        .sensoryFeedback(.selection, trigger: selection)
+    }
+
+    @ViewBuilder
+    private func pill(_ item: Item) -> some View {
+        let button = Button { selection = item } label: {
+            Text(title(item))
+                .font(.scaled(.subheadline).weight(.medium))
+                .padding(.horizontal, 5)
+                .fixedSize()
+        }
+        if selection == item {
+            button.buttonStyle(.glassProminent).tint(.accentColor)
+        } else {
+            button.buttonStyle(.glass)
+        }
+    }
+
 }
 
 extension SearchScope {

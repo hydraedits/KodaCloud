@@ -43,10 +43,10 @@ struct RadioView: View {
             ScrollView {
                 content
                     .padding(.horizontal, 20)
-                    .padding(.top, 8)
+                    .padding(.top, 4)
                     .padding(.bottom, 28)
             }
-            .navigationTitle("Radio")
+            .tabPageTitle("Radio")
             #if os(iOS)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {

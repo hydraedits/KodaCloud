@@ -66,10 +66,7 @@ struct LibraryView: View {
             }
             .padding(.bottom, 12)
         }
-        .navigationTitle("Library")
-        #if os(iOS)
-        .toolbarTitleDisplayMode(.inlineLarge)
-        #endif
+        .tabPageTitle("Library")
         .task { app.soundCloud.syncIfDue() }
         .refreshable {
             if app.roster.active.isSignedIn { await app.refreshAccount() }

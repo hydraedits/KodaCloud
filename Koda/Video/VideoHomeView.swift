@@ -34,7 +34,7 @@ struct VideoHomeView: View {
             }
             .padding(.vertical, 8)
         }
-        .navigationTitle(feed.kind == .subscriptions ? "Subscriptions" : "Videos")
+        .tabPageTitle(feed.kind == .subscriptions ? "Subscriptions" : "")
         .refreshable { await load(feed) }
         .task { if feed.needsLoad { await load(feed) } }
         #if os(iOS)

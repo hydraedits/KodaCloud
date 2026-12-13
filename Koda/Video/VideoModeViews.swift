@@ -74,7 +74,7 @@ struct VideoSearchView: View {
                 .padding(.vertical, 8)
             }
         }
-        .navigationTitle("Search")
+        .tabPageTitle("Search")
         .searchable(text: $search.query, prompt: "Videos and channels")
         .onSubmit(of: .search) { Task { await search.search(search.query, music: app.music) } }
         .onChange(of: search.query) { _, text in if text.isEmpty { search.clear() } }
@@ -143,7 +143,7 @@ struct VideoLibraryView: View {
                 }
             }
         }
-        .navigationTitle(Platform.isMac ? "Watched" : "Library")
+        .tabPageTitle(Platform.isMac ? "Watched" : "Library")
         .confirmationDialog("Clear what you've watched?", isPresented: $confirmsClear, titleVisibility: .visible) {
             Button("Clear Watched", role: .destructive) {
                 for video in library.watched { library.removeWatched(video.id) }
