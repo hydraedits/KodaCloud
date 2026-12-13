@@ -17,6 +17,14 @@ struct LibraryCollectionsView: View {
     @State private var namingPlaylist = false
     @State private var playlistName = ""
 
+    private var hasCollections: Bool {
+        switch kind {
+        case .albums: !library.albums.isEmpty
+        case .artists: !library.artists.isEmpty
+        case .playlists: !(library.userPlaylists.isEmpty && library.playlists.isEmpty)
+        }
+    }
+
     private var title: String {
         switch kind { case .albums: "Albums"; case .artists: "Artists"; case .playlists: "Playlists" }
     }
@@ -87,7 +95,7 @@ struct LibraryCollectionsView: View {
         }
 
         #if os(iOS)
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Find in \(title)")
+        .modifier(PullDownSearch(text: $query, prompt: "Find in \(title)", enabled: hasCollections))
         #else
         .searchable(text: $query, prompt: "Find in \(title)")
         #endif

@@ -309,13 +309,14 @@ struct SavedSongsView: View {
         }
         .listStyle(.plain)
         #if os(iOS)
-        .searchable(text: $query, isPresented: $searchPresented, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Find in \(title)")
+        .modifier(PullDownSearch(text: $query, isPresented: $searchPresented, prompt: "Find in \(title)",
+                                 enabled: source == .liked || !songs.isEmpty))
         .searchScopes($sourceFilter, activation: .onSearchPresentation) {
             if source == .liked {
                 ForEach(SongSourceFilter.allCases) { filter in Text(filter.title).tag(filter) }
             }
         }
-        .navigationBarTitleDisplayMode(source == .liked ? .large : .automatic)
+        .navigationBarTitleDisplayMode(.large)
         .onChange(of: searchPresented) { _, presented in
             if !presented { sourceFilter = initialFilter }
         }
@@ -480,3 +481,37 @@ func songListDetail(_ songs: [Song]) -> String {
     if minutes > 0 { parts.append(minutes >= 60 ? "\(minutes / 60) hr \(minutes % 60) min" : "\(minutes) min") }
     return parts.joined(separator: " · ")
 }
+
+#if os(iOS)
+/// Library pages, as in Music: the search field waits above the list until it is pulled down,
+/// even when the list is shorter than the screen, and an empty page offers nothing to search.
+struct PullDownSearch: ViewModifier {
+    @Binding var text: String
+    var isPresented: Binding<Bool>?
+    let prompt: String
+    let enabled: Bool
+    /// Just enough extra scroll room that a short list can still tuck the field away.
+    @State private var filler: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        let padded = content
+            .contentMargins(.bottom, enabled ? filler : 0, for: .scrollContent)
+            .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                geometry.containerSize.height - geometry.contentInsets.top - geometry.contentInsets.bottom - geometry.contentSize.height
+            } action: { _, gap in
+                guard enabled else { return }
+                let next = max(0, ceil(filler + gap + 1))
+                if abs(next - filler) > 0.5 { filler = next }
+            }
+        if enabled {
+            if let isPresented {
+                padded.searchable(text: $text, isPresented: isPresented, placement: .navigationBarDrawer(displayMode: .automatic), prompt: prompt)
+            } else {
+                padded.searchable(text: $text, placement: .navigationBarDrawer(displayMode: .automatic), prompt: prompt)
+            }
+        } else {
+            padded
+        }
+    }
+}
+#endif

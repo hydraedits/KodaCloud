@@ -235,7 +235,13 @@ struct SearchView: View {
 
     private func submit(_ text: String) {
         if let link = YouTubeLink(text: text) { model.query = ""; app.openLink(link); return }
-        guard model.scope != .library else { fieldFocused = false; return }
+        // A recent search or suggestion fills the field, so Library's live filter shows its matches too.
+        if model.query != text { model.query = text }
+        guard model.scope != .library else {
+            fieldFocused = false
+            if app.settings.savesSearchHistory, !text.trimmingCharacters(in: .whitespaces).isEmpty { library.recordSearch(text) }
+            return
+        }
         fieldFocused = false
         searchActive = true
         if app.settings.savesSearchHistory { library.recordSearch(text) }

@@ -69,7 +69,8 @@ struct LibraryView: View {
         }
         #if os(iOS)
         .navigationTitle("Library")
-        .navigationBarTitleDisplayMode(.large)
+        // Large type in the top row beside Edit, level with the other tabs' titles.
+        .toolbarTitleDisplayMode(.inlineLarge)
         .toolbar(.visible, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
