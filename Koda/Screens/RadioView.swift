@@ -41,12 +41,12 @@ struct RadioView: View {
             .navigationTitle("Radio")
         } else {
             ScrollView {
-                content.padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 28)
+                VStack(spacing: 0) {
+                    TabPageHeader(title: "Radio") { EmptyView() }
+                    content.padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 28)
+                }
             }
-            #if os(iOS)
-            // A native title, level with the other tabs', that slides with the pages pushed over it.
-            .tabRootTitle("Radio")
-            #endif
+            .scrollingTabRoot()
             .background(.background)
         }
     }

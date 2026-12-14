@@ -14,7 +14,6 @@ struct LibraryCollectionsView: View {
         _sort = AppStorage(wrappedValue: .recent, "koda.library.\(kind.rawValue).sort")
     }
     @State private var query = ""
-    @State private var headingHeight: CGFloat = 52
     @State private var namingPlaylist = false
     @State private var playlistName = ""
 
@@ -34,7 +33,7 @@ struct LibraryCollectionsView: View {
         let matches = query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : library.search(query)
         List {
             #if os(iOS)
-            LibraryPageHeading(title: title, height: $headingHeight)
+            LibraryPageHeading(title: title)
             #endif
             switch kind {
             case .albums:
@@ -81,7 +80,7 @@ struct LibraryCollectionsView: View {
         }
         .listStyle(.plain)
         #if os(iOS)
-        .libraryPageTitle(title, headingHeight: headingHeight)
+        .libraryPageTitle(title)
         .toolbar(.visible, for: .navigationBar)
         #else
         .navigationTitle(title)
@@ -163,7 +162,6 @@ struct LibraryGenresView: View {
     @Environment(Downloads.self) private var downloads
     @State private var artistGenres: [String: String] = [:]
     @State private var loading = true
-    @State private var headingHeight: CGFloat = 52
 
     private var songs: [Song] { library.liked + library.userPlaylists.flatMap(\.songs) + downloads.songs }
     private var artistIDs: [String] { Array(Set(songs.flatMap(\.artists).compactMap(\.id))).sorted() }
@@ -172,7 +170,7 @@ struct LibraryGenresView: View {
         let groups = LibraryGenre.groups(songs: songs, artistGenres: artistGenres)
         List {
             #if os(iOS)
-            LibraryPageHeading(title: "Genres", height: $headingHeight)
+            LibraryPageHeading(title: "Genres")
             #endif
             if groups.isEmpty {
                 if loading { ProgressView() }
@@ -189,7 +187,7 @@ struct LibraryGenresView: View {
         }
         .listStyle(.plain)
         #if os(iOS)
-        .libraryPageTitle("Genres", headingHeight: headingHeight)
+        .libraryPageTitle("Genres")
         .toolbar(.visible, for: .navigationBar)
         #else
         .navigationTitle("Genres")

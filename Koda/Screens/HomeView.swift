@@ -330,6 +330,11 @@ struct HomeView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 0) {
+                #if os(iOS)
+                TabPageHeader(title: "Home", showsModeSelector: app.settings.videoModeEnabled) {
+                    ProfileToolbarButton { app.isProfilePresented = true }
+                }
+                #endif
                 Group {
                     switch model.state {
                     case .loading:
@@ -363,21 +368,7 @@ struct HomeView: View {
             .animation(.smooth, value: model.state.value == nil)
             }
         }
-        // A native title and toolbar, as on Library: every tab's title sits at the same height,
-        // and coming back from a page slides the bar across instead of blurring the title.
-        #if os(iOS)
-        // Music or videos, large, where the other tabs have their titles. (A title menu
-        // would shrink the title to the small centred kind.)
-        .tabRootTitle(app.settings.videoModeEnabled ? app.settings.mode.title : "Home") {
-            if app.settings.videoModeEnabled { ModeToggle() }
-        }
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                ProfileToolbarButton { app.isProfilePresented = true }
-            }
-            .sharedBackgroundVisibility(.hidden)
-        }
-        #endif
+        .scrollingTabRoot()
         .background(.background)
         .refreshable {
             await app.music.clearPageCache()

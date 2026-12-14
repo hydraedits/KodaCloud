@@ -102,7 +102,6 @@ struct SavedSongsView: View {
     #if os(iOS)
     @State private var editMode: EditMode = .inactive
     @State private var searchPresented = false
-    @State private var headingHeight: CGFloat = 52
     #endif
 
     init(title: String, source: Route.SongSource, filter: SongSourceFilter = .all) {
@@ -282,7 +281,7 @@ struct SavedSongsView: View {
         let shown = LibrarySearch.songs(songs, matching: query)
         return List(selection: $selection) {
             #if os(iOS)
-            if !selecting && !searchPresented { LibraryPageHeading(title: title, height: $headingHeight) }
+            if !selecting && !searchPresented { LibraryPageHeading(title: title) }
             #endif
             if !shown.isEmpty, !selecting {
                 PlayShuffleButtons(play: { player.play(shown) }, shuffle: {
@@ -372,7 +371,7 @@ struct SavedSongsView: View {
         .navigationBarBackButtonHidden(selecting)
         .modifier(SongSelectionBar(selection: $selection, editMode: $editMode, songs: shown,
                                    showsDownload: source != .downloaded, removal: removal))
-        .libraryPageTitle(selecting ? (selection.isEmpty ? "Select Songs" : "\(selection.count) Selected") : title, expanded: !selecting, headingHeight: headingHeight)
+        .libraryPageTitle(selecting ? (selection.isEmpty ? "Select Songs" : "\(selection.count) Selected") : title, expanded: !selecting)
         #else
         .navigationTitle(title)
         #endif
