@@ -76,10 +76,11 @@ struct LibraryCollectionsView: View {
             }
         }
         .listStyle(.plain)
-        .navigationTitle(title)
         #if os(iOS)
-        .navigationBarTitleDisplayMode(.large)
+        .libraryPageTitle(title)
         .toolbar(.visible, for: .navigationBar)
+        #else
+        .navigationTitle(title)
         #endif
         .background(.background)
         .alert("New Playlist", isPresented: $namingPlaylist) {
@@ -179,10 +180,11 @@ struct LibraryGenresView: View {
             }
         }
         .listStyle(.plain)
-        .navigationTitle("Genres")
         #if os(iOS)
-        .navigationBarTitleDisplayMode(.large)
+        .libraryPageTitle("Genres")
         .toolbar(.visible, for: .navigationBar)
+        #else
+        .navigationTitle("Genres")
         #endif
         .background(.background)
         .task(id: artistIDs) {

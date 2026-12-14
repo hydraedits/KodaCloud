@@ -316,7 +316,6 @@ struct SavedSongsView: View {
                 ForEach(SongSourceFilter.allCases) { filter in Text(filter.title).tag(filter) }
             }
         }
-        .navigationBarTitleDisplayMode(.large)
         .onChange(of: searchPresented) { _, presented in
             if !presented { sourceFilter = initialFilter }
         }
@@ -369,7 +368,7 @@ struct SavedSongsView: View {
         .navigationBarBackButtonHidden(selecting)
         .modifier(SongSelectionBar(selection: $selection, editMode: $editMode, songs: shown,
                                    showsDownload: source != .downloaded, removal: removal))
-        .navigationTitle(selecting ? (selection.isEmpty ? "Select Songs" : "\(selection.count) Selected") : title)
+        .libraryPageTitle(selecting ? (selection.isEmpty ? "Select Songs" : "\(selection.count) Selected") : title, expanded: !selecting)
         #else
         .navigationTitle(title)
         #endif

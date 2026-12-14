@@ -65,6 +65,21 @@ extension View {
             }
     }
 
+    /// Give pushed lists their own large-title content instead of inheriting a tab's title slot.
+    func libraryPageTitle(_ title: String, expanded: Bool = true) -> some View {
+        navigationTitle(title)
+            .toolbarTitleDisplayMode(expanded ? .large : .inline)
+            .toolbar {
+                if expanded {
+                    ToolbarItem(placement: .largeTitle) {
+                        Text(title).font(.scaled(.largeTitle).bold())
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .accessibilityAddTraits(.isHeader)
+                    }
+                }
+            }
+    }
+
     func tabRootTitle(_ title: String) -> some View {
         tabRootTitle(title) {
             Text(title).font(.scaled(.largeTitle).bold()).accessibilityAddTraits(.isHeader)
