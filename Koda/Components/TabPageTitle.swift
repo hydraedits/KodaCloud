@@ -65,25 +65,49 @@ extension View {
             }
     }
 
-    /// Give pushed lists their own large-title content instead of inheriting a tab's title slot.
-    func libraryPageTitle(_ title: String, expanded: Bool = true) -> some View {
-        navigationTitle(title)
-            .toolbarTitleDisplayMode(expanded ? .large : .inline)
-            .toolbar {
-                if expanded {
-                    ToolbarItem(placement: .largeTitle) {
-                        Text(title).font(.scaled(.largeTitle).bold())
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .accessibilityAddTraits(.isHeader)
-                    }
-                }
-            }
+    func libraryPageTitle(_ title: String, expanded: Bool = true, headingHeight: CGFloat = 52) -> some View {
+        modifier(LibraryListTitle(title: title, expanded: expanded, headingHeight: headingHeight))
     }
 
     func tabRootTitle(_ title: String) -> some View {
-        tabRootTitle(title) {
-            Text(title).font(.scaled(.largeTitle).bold()).accessibilityAddTraits(.isHeader)
-        }
+        navigationTitle(title)
+            .toolbarTitleDisplayMode(.inlineLarge)
+            .toolbar(.visible, for: .navigationBar)
+    }
+}
+
+/// The heading travels with the list during push/pop, rather than changing toolbar title slots.
+struct LibraryPageHeading: View {
+    let title: String
+    @Binding var height: CGFloat
+
+    var body: some View {
+        Text(title).font(.scaled(.largeTitle).bold())
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityAddTraits(.isHeader)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height + 8 } action: { height = $0 }
+            .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 8, trailing: 20))
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+    }
+}
+
+private struct LibraryListTitle: ViewModifier {
+    let title: String
+    let expanded: Bool
+    let headingHeight: CGFloat
+    @State private var headingPassed = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .navigationTitle(expanded && !headingPassed ? "" : title)
+            .toolbarTitleDisplayMode(.inline)
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                geometry.contentOffset.y + geometry.contentInsets.top > max(1, headingHeight)
+            } action: { _, passed in
+                withAnimation(reduceMotion ? nil : .smooth(duration: 0.2)) { headingPassed = passed }
+            }
     }
 }
 #endif

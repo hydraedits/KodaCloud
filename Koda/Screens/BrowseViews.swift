@@ -102,6 +102,7 @@ struct SavedSongsView: View {
     #if os(iOS)
     @State private var editMode: EditMode = .inactive
     @State private var searchPresented = false
+    @State private var headingHeight: CGFloat = 52
     #endif
 
     init(title: String, source: Route.SongSource, filter: SongSourceFilter = .all) {
@@ -280,6 +281,9 @@ struct SavedSongsView: View {
         // Finding plays the matches, as Music does from a filtered list.
         let shown = LibrarySearch.songs(songs, matching: query)
         return List(selection: $selection) {
+            #if os(iOS)
+            if !selecting && !searchPresented { LibraryPageHeading(title: title, height: $headingHeight) }
+            #endif
             if !shown.isEmpty, !selecting {
                 PlayShuffleButtons(play: { player.play(shown) }, shuffle: {
                     player.play(shown, startAt: Int.random(in: 0..<shown.count), shuffled: true)
@@ -368,7 +372,7 @@ struct SavedSongsView: View {
         .navigationBarBackButtonHidden(selecting)
         .modifier(SongSelectionBar(selection: $selection, editMode: $editMode, songs: shown,
                                    showsDownload: source != .downloaded, removal: removal))
-        .libraryPageTitle(selecting ? (selection.isEmpty ? "Select Songs" : "\(selection.count) Selected") : title, expanded: !selecting)
+        .libraryPageTitle(selecting ? (selection.isEmpty ? "Select Songs" : "\(selection.count) Selected") : title, expanded: !selecting, headingHeight: headingHeight)
         #else
         .navigationTitle(title)
         #endif
