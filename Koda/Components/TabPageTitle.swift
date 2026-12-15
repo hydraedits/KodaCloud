@@ -101,7 +101,7 @@ struct StatusBarEdgeEffect: View {
             ZStack {
                 // The filter never quite reaches no blur at its foot, so the last stretch fades
                 // out rather than ending on a line.
-                ProgressiveBlur(maxRadius: 14)
+                ProgressiveBlur(maxRadius: 10)
                     .mask(LinearGradient(stops: [.init(color: .black, location: 0),
                                                  .init(color: .black, location: 0.55),
                                                  .init(color: .clear, location: 1)],
