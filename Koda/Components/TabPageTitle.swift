@@ -92,26 +92,23 @@ private struct StatusBarEdge: ViewModifier {
     }
 }
 
-/// A soft edge as tall as the status bar: content blurs and dims behind the clock, clearing just
-/// below the Dynamic Island. It sits under the bar, so the header in the large-title slot is untouched.
+/// A soft edge as tall as the status bar: content blurs and dims behind the clock, clearing at
+/// the status bar's foot. It sits under the bar, so the header in the large-title slot is untouched.
 struct StatusBarEdgeEffect: View {
-    /// How far past the status bar the blur takes to clear.
-    private static let fade: CGFloat = 14
-
     var body: some View {
-        let height = Self.statusBarHeight + Self.fade
-        let solid = Self.statusBarHeight * 0.6 / height
+        // Measured against Music on device: fully blurred to the island's foot, clear just above the
+        // status bar's own bottom, and dimmed to about half.
         VStack(spacing: 0) {
+            // One fade for both, so the dimming covers the grey the material lends a black page.
             ZStack {
                 Rectangle().fill(.ultraThinMaterial)
-                    .mask(LinearGradient(stops: [.init(color: .black, location: 0),
-                                                 .init(color: .black, location: solid),
-                                                 .init(color: .clear, location: 1)],
-                                         startPoint: .top, endPoint: .bottom))
-                LinearGradient(colors: [Color(.systemBackground).opacity(0.7), .clear],
-                               startPoint: .top, endPoint: .bottom)
+                Color(.systemBackground).opacity(0.55)
             }
-            .frame(height: height)
+            .mask(LinearGradient(stops: [.init(color: .black, location: 0),
+                                         .init(color: .black, location: 0.6),
+                                         .init(color: .clear, location: 0.85)],
+                                 startPoint: .top, endPoint: .bottom))
+            .frame(height: Self.statusBarHeight)
             Spacer(minLength: 0)
         }
         .ignoresSafeArea(edges: .top)
