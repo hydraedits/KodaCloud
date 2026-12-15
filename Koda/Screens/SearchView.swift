@@ -114,38 +114,49 @@ struct SearchView: View {
     @State private var searchActive = false
     @FocusState private var fieldFocused: Bool
     @State private var headerHeight: CGFloat = 112
-    @State private var scrollOffset: CGFloat = 0
+    @State private var landingOffset: CGFloat = 0
+    @State private var searchOffset: CGFloat = 0
     @State private var titleHeight: CGFloat = 58
     @State private var returnScope: SearchScope?
     @State private var returnFilter: SearchFilter = .all
-    /// The landing shows recent searches rather than categories. Kept apart from `searchActive`
-    /// so leaving search can fade the old list out before the categories come in.
-    @State private var showsRecent = false
-    @State private var listOpacity: Double = 1
+    /// The search layer (recent searches, suggestions, results) shows over the categories.
+    @State private var showsSearch = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         @Bindable var model = model
-        List {
-            if model.scope == .library, !model.query.isEmpty {
-                LibrarySearchResults(query: model.query)
-            } else if model.submitted != nil, model.query == model.submitted {
-                SearchResultsView(model: model, showSoundCloud: showSoundCloud)
-            } else if !model.query.isEmpty {
-                suggestionsRows
-            } else {
-                SearchLanding(model: model, active: showsRecent, submit: submit)
+        // Two layers, as in Music: the categories stay built under search, which fades over them on
+        // its own background. Rebuilt on each close, the list had to fade out to black first, then
+        // the categories came back in one by one. Only search fades: faded too, the categories' colours
+        // washed through their portraits.
+        ZStack {
+            List { SearchLanding(model: model, active: false, submit: submit) }
+                .modifier(SearchPageList(headerHeight: headerHeight) { landingOffset = $0 })
+                // Runs on under the keyboard, so the categories show as it leaves, not a black band.
+                .ignoresSafeArea(.keyboard)
+                .allowsHitTesting(!showsSearch)
+                .accessibilityHidden(showsSearch)
+            // Search's own backing, under the keyboard too, so the categories don't show through it.
+            Rectangle().fill(.background).ignoresSafeArea()
+                .opacity(showsSearch ? 1 : 0)
+                .allowsHitTesting(false)
+            List {
+                if model.scope == .library, !model.query.isEmpty {
+                    LibrarySearchResults(query: model.query)
+                } else if model.submitted != nil, model.query == model.submitted {
+                    SearchResultsView(model: model, showSoundCloud: showSoundCloud)
+                } else if !model.query.isEmpty {
+                    suggestionsRows
+                } else {
+                    SearchLanding(model: model, active: true, submit: submit)
+                }
             }
+            .modifier(SearchPageList(headerHeight: headerHeight) { searchOffset = $0 })
+            .scrollDismissesKeyboard(.interactively)
+            .opacity(showsSearch ? 1 : 0)
+            .allowsHitTesting(showsSearch)
+            .accessibilityHidden(!showsSearch)
         }
-        .listStyle(.plain)
-        // Results open on a tap, as Music's do, without a disclosure arrow on each row.
-        .navigationLinkIndicatorVisibility(.hidden)
-        .environment(\.defaultMinListRowHeight, 0)
-        .contentMargins(.top, headerHeight, for: .scrollContent)
-        .scrollContentBackground(.hidden)
-        .opacity(listOpacity)
-        .scrollDismissesKeyboard(.interactively)
-        .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, value in scrollOffset = value }
         .overlay(alignment: .top) {
             VStack(spacing: 0) {
                 TabPageHeader(title: "Search") { EmptyView() }
@@ -157,15 +168,14 @@ struct SearchView: View {
                 searchControls.padding(.top, searchActive ? 6 : 0).padding(.bottom, 8)
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
-            .offset(y: -min(max(0, scrollOffset), titleHeight))
+            .offset(y: -min(max(0, showsSearch ? searchOffset : landingOffset), titleHeight))
             .frame(maxHeight: .infinity, alignment: .top).clipped()
         }
         .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: searchActive)
         .scrollingTabRoot()
         .onChange(of: fieldFocused) { _, focused in
             guard focused else { return }
-            withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { searchActive = true }
-            showsRecent = true
+            withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { searchActive = true; showsSearch = true }
         }
         .onChange(of: [model.scope.rawValue, model.filter.rawValue]) {
             Task { await model.run(music: app.music) }
@@ -182,7 +192,8 @@ struct SearchView: View {
         // Keyed to searchActive (focus implies it), whose changes are animated: focus changes
         // arrive from UIKit unanimated, which made the bar vanish in one frame on Cancel.
         let showsSources = searchActive && (fieldFocused || !hasResults)
-        let showsCategories = !showsSources && hasResults && model.scope.filters.count > 1
+        // Not while closing: results stay up as they fade, but their filter bar leaves with the field.
+        let showsCategories = searchActive && !showsSources && hasResults && model.scope.filters.count > 1
         return VStack(spacing: 0) {
             HStack(spacing: 0) {
                 HStack(spacing: 8) {
@@ -246,24 +257,23 @@ struct SearchView: View {
         .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: hasResults)
     }
 
-    /// Leaving search: the field and title move back while the list fades out, swaps to the
-    /// categories unseen, and fades back in, so the two pages never show on top of each other.
+    /// Leaving search: the field and title move back while the search layer fades into the
+    /// categories under it. The query clears once it can't be seen.
     private func cancelSearch() {
         fieldFocused = false
         returnScope = nil
         guard !reduceMotion else {
-            searchActive = false
-            model.query = ""; model.clear(); showsRecent = false
+            searchActive = false; showsSearch = false
+            model.query = ""; model.clear()
             return
         }
         // Explicitly animated, so the scope bar and the round X leave with the field.
-        withAnimation(.smooth(duration: 0.3)) { searchActive = false }
-        withAnimation(.easeIn(duration: 0.1)) { listOpacity = 0 } completion: {
-            var swap = Transaction()
-            swap.disablesAnimations = true
+        withAnimation(.smooth(duration: 0.3)) { searchActive = false; showsSearch = false } completion: {
             // Reopened during the fade: keep what the new search shows.
-            if !searchActive { withTransaction(swap) { model.query = ""; model.clear(); showsRecent = false } }
-            withAnimation(.easeOut(duration: 0.2)) { listOpacity = 1 }
+            guard !searchActive else { return }
+            var quiet = Transaction()
+            quiet.disablesAnimations = true
+            withTransaction(quiet) { model.query = ""; model.clear() }
         }
     }
 
@@ -291,6 +301,7 @@ struct SearchView: View {
         }
         fieldFocused = false
         searchActive = true
+        showsSearch = true
         if app.settings.savesSearchHistory { library.recordSearch(text) }
         Task { await model.search(text, music: app.music) }
     }
@@ -309,6 +320,24 @@ struct SearchView: View {
                 }
             }
         }
+    }
+}
+
+/// What both Search layers share: plain rows under the floating header, which follows the
+/// scroll of whichever layer shows.
+private struct SearchPageList: ViewModifier {
+    let headerHeight: CGFloat
+    let onScroll: (CGFloat) -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .listStyle(.plain)
+            // Results open on a tap, as Music's do, without a disclosure arrow on each row.
+            .navigationLinkIndicatorVisibility(.hidden)
+            .environment(\.defaultMinListRowHeight, 0)
+            .contentMargins(.top, headerHeight, for: .scrollContent)
+            .scrollContentBackground(.hidden)
+            .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, value in onScroll(value) }
     }
 }
 
