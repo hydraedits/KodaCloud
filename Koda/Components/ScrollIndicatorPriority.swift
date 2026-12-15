@@ -1,3 +1,4 @@
+import KodaCore
 import SwiftUI
 #if os(iOS)
 import UIKit
@@ -13,7 +14,7 @@ private struct ScrollEdgeScrubber: UIViewRepresentable {
 }
 
 /// A fading scroll thumb; holding the trailing edge engages fast scrolling.
-private final class EdgeScrollHandle: UIView {
+private final class EdgeScrollHandle: UIView, UIGestureRecognizerDelegate {
     private let thumb = UIView()
     private weak var scrollView: UIScrollView?
     private var observations: [NSKeyValueObservation] = []
@@ -25,6 +26,14 @@ private final class EdgeScrollHandle: UIView {
     private var startY: CGFloat = 0
     private var startOffset: CGFloat = 0
     private var pointsPerPoint: CGFloat = 1
+    private var panGesture: UIPanGestureRecognizer!
+    private var panIsScrubbing = false
+    private var fingerVelocity: CGFloat = 0
+    private var lastMovement: CFTimeInterval = 0
+    private var momentum: ScrollMomentum?
+    private var displayLink: CADisplayLink?
+    private var previousFrame: CFTimeInterval = 0
+    private var stopTouch: UILongPressGestureRecognizer?
 
     init() {
         super.init(frame: .zero)
@@ -40,9 +49,12 @@ private final class EdgeScrollHandle: UIView {
         drag.minimumPressDuration = 0.3
         drag.allowableMovement = 10
         drag.cancelsTouchesInView = true
+        drag.delegate = self
         addGestureRecognizer(drag)
         let pan = UIPanGestureRecognizer(target: self, action: #selector(panNormally(_:)))
-        pan.require(toFail: drag)
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = self
+        panGesture = pan
         addGestureRecognizer(pan)
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -63,6 +75,9 @@ private final class EdgeScrollHandle: UIView {
     }
 
     func detach() {
+        stopMomentum()
+        if let stopTouch { stopTouch.view?.removeGestureRecognizer(stopTouch) }
+        stopTouch = nil
         hideTask?.cancel()
         hideTask = nil
         observations.forEach { $0.invalidate() }
@@ -94,6 +109,15 @@ private final class EdgeScrollHandle: UIView {
             scrollView = target
             originalIndicatorVisibility = target.showsVerticalScrollIndicator
             observations = Self.observers(for: target, handle: self)
+            // A touch interrupts the glide before it can select a song underneath. It may
+            // still become a normal scroll drag, just as touching a decelerating list does.
+            let stop = UILongPressGestureRecognizer(target: self, action: #selector(interruptMomentum(_:)))
+            stop.minimumPressDuration = 0
+            stop.delaysTouchesBegan = true
+            stop.cancelsTouchesInView = true
+            stop.delegate = self
+            target.addGestureRecognizer(stop)
+            stopTouch = stop
         }
         target.showsVerticalScrollIndicator = false
         updateThumb()
@@ -165,23 +189,92 @@ private final class EdgeScrollHandle: UIView {
         }
     }
 
-    /// A quick swipe at the edge still moves the page normally; it never opens a card.
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        gestureRecognizer !== stopTouch || displayLink != nil
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer === stopTouch || other === stopTouch {
+            return gestureRecognizer is UIPanGestureRecognizer || other is UIPanGestureRecognizer
+        }
+        return gestureRecognizer.view === self && other.view === self
+    }
+
+    @objc private func interruptMomentum(_ gesture: UILongPressGestureRecognizer) {
+        if gesture.state == .began { stopMomentum() }
+    }
+
+    private func stopMomentum() {
+        let wasMoving = displayLink != nil
+        displayLink?.invalidate()
+        displayLink = nil
+        momentum = nil
+        if wasMoving {
+            if isPressed { setPressed(false) }
+            else { showThumb() }
+        }
+    }
+
+    @discardableResult
+    private func coast(velocity: CGFloat) -> Bool {
+        guard let scroll = scrollView, velocity.isFinite, abs(velocity) >= 80 else { return false }
+        displayLink?.invalidate()
+        // Track-to-content scaling can be huge in a long library. Bound the release speed
+        // so a short flick glides through nearby screens rather than jumping to an end.
+        let limit = max(1, scroll.bounds.height) * 12
+        let speed = min(limit, max(-limit, velocity))
+        momentum = ScrollMomentum(position: Double(scroll.contentOffset.y), velocity: Double(speed),
+                                  decelerationRate: Double(scroll.decelerationRate.rawValue))
+        previousFrame = 0
+        let link = CADisplayLink(target: self, selector: #selector(advanceMomentum(_:)))
+        displayLink = link
+        link.add(to: .main, forMode: .common)
+        showThumb()
+        return true
+    }
+
+    @objc private func advanceMomentum(_ link: CADisplayLink) {
+        guard let scroll = scrollView, window != nil, var motion = momentum else { stopMomentum(); return }
+        let elapsed = previousFrame > 0 ? link.timestamp - previousFrame : link.targetTimestamp - link.timestamp
+        previousFrame = link.timestamp
+        guard elapsed >= 0, elapsed < 0.25 else { stopMomentum(); return }
+        let lower = -scroll.adjustedContentInset.top
+        let upper = max(lower, scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom)
+        let moving = motion.advance(by: elapsed, within: Double(lower)...Double(upper))
+        momentum = motion
+        scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: motion.position), animated: false)
+        if !moving { stopMomentum() }
+    }
+
+    /// Quick edge swipes also coast normally; a held scrub uses the same pan's velocity.
     @objc private func panNormally(_ gesture: UIPanGestureRecognizer) {
         switch gesture.state {
         case .began:
+            panIsScrubbing = isPressed && displayLink == nil
+            fingerVelocity = gesture.velocity(in: self).y
+            lastMovement = CACurrentMediaTime()
+            if panIsScrubbing { return }
+            stopMomentum()
             refreshBinding()
             guard let scroll = scrollView else { return }
             scroll.setContentOffset(scroll.contentOffset, animated: false)
             startOffset = scroll.contentOffset.y
             showThumb()
         case .changed:
-            guard let scroll = scrollView else { return }
+            fingerVelocity = gesture.velocity(in: self).y
+            lastMovement = CACurrentMediaTime()
+            guard !panIsScrubbing, let scroll = scrollView else { return }
             let lower = -scroll.adjustedContentInset.top
             let upper = max(lower, scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom)
             let offset = min(upper, max(lower, startOffset - gesture.translation(in: self).y))
             scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: offset), animated: false)
-        default:
-            showThumb()
+        case .ended:
+            fingerVelocity = gesture.velocity(in: self).y
+            guard !panIsScrubbing else { return }
+            if !coast(velocity: -fingerVelocity) { showThumb() }
+        case .cancelled, .failed:
+            if !panIsScrubbing { showThumb() }
+        default: break
         }
     }
 
@@ -205,8 +298,12 @@ private final class EdgeScrollHandle: UIView {
         let location = gesture.location(in: self)
         switch gesture.state {
         case .began:
+            stopMomentum()
             refreshBinding()
             guard let scroll = scrollView else { return }
+            panIsScrubbing = true
+            fingerVelocity = 0
+            lastMovement = CACurrentMediaTime()
             scroll.setContentOffset(scroll.contentOffset, animated: false)
             startOffset = scroll.contentOffset.y
             startY = location.y
@@ -224,8 +321,12 @@ private final class EdgeScrollHandle: UIView {
             let offset = min(upper, max(lower, startOffset + (location.y - startY) * pointsPerPoint))
             scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: offset), animated: false)
             updateThumb()
-        default:
+        case .ended:
+            let velocity = CACurrentMediaTime() - lastMovement < 0.12 ? fingerVelocity * pointsPerPoint : 0
+            if !coast(velocity: velocity) { setPressed(false) }
+        case .cancelled, .failed:
             setPressed(false)
+        default: break
         }
     }
 }
