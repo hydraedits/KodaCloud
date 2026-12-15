@@ -21,7 +21,7 @@ private final class EdgeScrollHandle: UIView, UIGestureRecognizerDelegate {
     private var originalIndicatorVisibility = true
     private var isPressed = false
     private var hideTask: DispatchWorkItem?
-    private let feedback = UIImpactFeedbackGenerator(style: .light)
+    private let feedback = UIImpactFeedbackGenerator(style: .medium)
     private var navigationRevision: Int?
     private var startY: CGFloat = 0
     private var startOffset: CGFloat = 0
@@ -193,7 +193,7 @@ private final class EdgeScrollHandle: UIView, UIGestureRecognizerDelegate {
         isPressed = pressed
         showThumb()
         if pressed {
-            feedback.impactOccurred(intensity: 0.7)
+            feedback.impactOccurred(intensity: 0.8)
             feedback.prepare()
         }
         let changes = { self.updateThumb() }
@@ -383,10 +383,13 @@ private final class EdgeScrollHandle: UIView, UIGestureRecognizerDelegate {
             // The page's own speed, not the finger's: it has caught up with a finger that stopped.
             let velocity = followLink == nil ? 0 : contentVelocity
             stopFollowing()
-            if !coast(velocity: velocity) { setPressed(false) }
+            // Letting go ends the hold: the thumb slims back down while the page glides on.
+            coast(velocity: velocity)
+            setPressed(false)
         case .cancelled, .failed:
             stopFollowing()
-            if !coast(velocity: 0) { setPressed(false) }
+            coast(velocity: 0)
+            setPressed(false)
         default: break
         }
     }
