@@ -118,6 +118,10 @@ struct SearchView: View {
     @State private var titleHeight: CGFloat = 58
     @State private var returnScope: SearchScope?
     @State private var returnFilter: SearchFilter = .all
+    /// The landing shows recent searches rather than categories. Kept apart from `searchActive`
+    /// so leaving search can fade the old list out before the categories come in.
+    @State private var showsRecent = false
+    @State private var listOpacity: Double = 1
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -130,7 +134,7 @@ struct SearchView: View {
             } else if !model.query.isEmpty {
                 suggestionsRows
             } else {
-                SearchLanding(model: model, active: searchActive, submit: submit)
+                SearchLanding(model: model, active: showsRecent, submit: submit)
             }
         }
         .listStyle(.plain)
@@ -139,6 +143,7 @@ struct SearchView: View {
         .environment(\.defaultMinListRowHeight, 0)
         .contentMargins(.top, headerHeight, for: .scrollContent)
         .scrollContentBackground(.hidden)
+        .opacity(listOpacity)
         .scrollDismissesKeyboard(.interactively)
         .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, value in scrollOffset = value }
         .overlay(alignment: .top) {
@@ -158,7 +163,9 @@ struct SearchView: View {
         .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: searchActive)
         .scrollingTabRoot()
         .onChange(of: fieldFocused) { _, focused in
-            if focused { searchActive = true }
+            guard focused else { return }
+            withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { searchActive = true }
+            showsRecent = true
         }
         .onChange(of: [model.scope.rawValue, model.filter.rawValue]) {
             Task { await model.run(music: app.music) }
@@ -172,8 +179,12 @@ struct SearchView: View {
     private var searchControls: some View {
         @Bindable var model = model
         let hasResults = model.submitted != nil && model.query == model.submitted && model.scope != .library
-        return VStack(spacing: 8) {
-            HStack(spacing: 8) {
+        // Keyed to searchActive (focus implies it), whose changes are animated: focus changes
+        // arrive from UIKit unanimated, which made the bar vanish in one frame on Cancel.
+        let showsSources = searchActive && (fieldFocused || !hasResults)
+        let showsCategories = !showsSources && hasResults && model.scope.filters.count > 1
+        return VStack(spacing: 0) {
+            HStack(spacing: 0) {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                     TextField(model.scope == .library ? "Your Library" : "Songs, artists, albums or a link", text: $model.query)
@@ -195,12 +206,15 @@ struct SearchView: View {
                 }
                 .padding(.horizontal, 12).frame(height: 44)
                 .glassEffect(.regular.interactive(), in: .capsule)
-                if searchActive {
-                    RoundHeaderButton(title: "Cancel Search", systemImage: "xmark") {
-                        fieldFocused = false
-                        model.query = ""; model.clear(); searchActive = false; returnScope = nil
-                    }
-                }
+                // Kept in place and shrunk away rather than removed: glass drops out in one frame
+                // when its view leaves, so the X would vanish while the field slides back.
+                RoundHeaderButton(title: "Cancel Search", systemImage: "xmark", action: cancelSearch)
+                    .scaleEffect(searchActive ? 1 : 0.01)
+                    .opacity(searchActive ? 1 : 0)
+                    .frame(width: searchActive ? 44 : 0)
+                    .padding(.leading, searchActive ? 8 : 0)
+                    .allowsHitTesting(searchActive)
+                    .accessibilityHidden(!searchActive)
             }
             .padding(.horizontal, 20)
             if returnScope != nil, hasResults, !fieldFocused {
@@ -210,16 +224,47 @@ struct SearchView: View {
                         .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
                         .contentShape(.rect)
                 }
-                .buttonStyle(.plain).padding(.horizontal, 20)
+                .buttonStyle(.plain).padding(.horizontal, 20).padding(.top, 8)
             }
-            if fieldFocused || (searchActive && !hasResults) {
-                SearchSourcePicker(selection: $model.scope).transition(.opacity)
-            } else if hasResults, model.scope.filters.count > 1 {
-                SearchCategoryPicker(selection: $model.filter, filters: model.scope.filters).transition(.opacity)
+            if showsCategories {
+                SearchCategoryPicker(selection: $model.filter, filters: model.scope.filters)
+                    .padding(.top, 8).transition(.opacity)
+            } else {
+                // Folded away under the field rather than removed, so it leaves with the field.
+                SearchSourcePicker(selection: $model.scope)
+                    .scaleEffect(y: showsSources ? 1 : 0.6, anchor: .top)
+                    .opacity(showsSources ? 1 : 0)
+                    .padding(.top, 8)
+                    .frame(height: showsSources ? nil : 0, alignment: .top)
+                    .clipped()
+                    .allowsHitTesting(showsSources)
+                    .accessibilityHidden(!showsSources)
+                    .transition(.opacity)
             }
         }
         .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: fieldFocused)
         .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: hasResults)
+    }
+
+    /// Leaving search: the field and title move back while the list fades out, swaps to the
+    /// categories unseen, and fades back in, so the two pages never show on top of each other.
+    private func cancelSearch() {
+        fieldFocused = false
+        returnScope = nil
+        guard !reduceMotion else {
+            searchActive = false
+            model.query = ""; model.clear(); showsRecent = false
+            return
+        }
+        // Explicitly animated, so the scope bar and the round X leave with the field.
+        withAnimation(.smooth(duration: 0.3)) { searchActive = false }
+        withAnimation(.easeIn(duration: 0.1)) { listOpacity = 0 } completion: {
+            var swap = Transaction()
+            swap.disablesAnimations = true
+            // Reopened during the fade: keep what the new search shows.
+            if !searchActive { withTransaction(swap) { model.query = ""; model.clear(); showsRecent = false } }
+            withAnimation(.easeOut(duration: 0.2)) { listOpacity = 1 }
+        }
     }
 
     private func restoreResults() {
