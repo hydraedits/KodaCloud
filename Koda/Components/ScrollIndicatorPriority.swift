@@ -40,6 +40,12 @@ private final class EdgeScrollHandle: UIView, UIGestureRecognizerDelegate {
     private var scrubTarget: CGFloat = 0
     private var contentVelocity: CGFloat = 0
     private static let scrubLag: CFTimeInterval = 0.06
+    // A list only learns its full height as its rows are measured, and the tab bar shrinking
+    // lengthens the track, both mid-scroll. The thumb eases to a new length rather than jumping.
+    private var shownLength: CGFloat?
+    private var lengthTarget: CGFloat = 0
+    private var lengthLink: CADisplayLink?
+    private var lengthFrame: CFTimeInterval = 0
 
     init() {
         super.init(frame: .zero)
@@ -83,6 +89,7 @@ private final class EdgeScrollHandle: UIView, UIGestureRecognizerDelegate {
     func detach() {
         stopMomentum()
         stopFollowing()
+        stopEasingLength()
         if let scroll = scrollView {
             let (lower, upper) = limits(of: scroll)
             let y = min(upper, max(lower, scroll.contentOffset.y))
@@ -119,6 +126,7 @@ private final class EdgeScrollHandle: UIView, UIGestureRecognizerDelegate {
         if target !== scrollView {
             detach()
             scrollView = target
+            shownLength = nil
             originalIndicatorVisibility = target.showsVerticalScrollIndicator
             observations = Self.observers(for: target, handle: self)
             // A touch interrupts the glide before it can select a song underneath. It may
@@ -138,7 +146,21 @@ private final class EdgeScrollHandle: UIView, UIGestureRecognizerDelegate {
     private static func observers(for scroll: UIScrollView, handle: EdgeScrollHandle) -> [NSKeyValueObservation] {
         [observe(scroll, keyPath: \.contentOffset, handle: handle, scrolling: true),
          observe(scroll, keyPath: \.contentSize, handle: handle),
-         observe(scroll, keyPath: \.bounds, handle: handle)]
+         observe(scroll, keyPath: \.bounds, handle: handle),
+         // A page that swaps which list it shows (Search over its categories) turns scrolling off
+         // on the one it hides: follow the thumb over to the list now in front.
+         observeScrollEnabled(scroll, keyPath: \.isScrollEnabled, handle: handle)]
+    }
+
+    nonisolated private static func observeScrollEnabled(_ scroll: UIScrollView, keyPath: KeyPath<UIScrollView, Bool>, handle: EdgeScrollHandle) -> NSKeyValueObservation {
+        scroll.observe(keyPath, options: .new) { [weak handle] _, _ in
+            Task { @MainActor in
+                handle?.refreshBinding()
+                // Again once the list coming in has faded up enough to be found.
+                try? await Task.sleep(for: .milliseconds(350))
+                handle?.refreshBinding()
+            }
+        }
     }
 
     // Form UIKit key paths on its actor; callbacks themselves must not inherit that isolation.
@@ -146,7 +168,7 @@ private final class EdgeScrollHandle: UIView, UIGestureRecognizerDelegate {
         scroll.observe(keyPath, options: .new) { [weak handle] _, _ in
             Task { @MainActor in
                 handle?.updateThumb()
-                if scrolling { handle?.showThumb() }
+                if scrolling, handle?.userIsScrolling == true { handle?.showThumb() }
             }
         }
     }
@@ -165,7 +187,18 @@ private final class EdgeScrollHandle: UIView, UIGestureRecognizerDelegate {
         let offset = scroll.contentOffset.y + insets.top
         // Past either end the thumb squashes against that end, as UIKit's own indicator does.
         let overshoot = offset < 0 ? -offset : max(0, offset - range)
-        let length = max(min(8, track), min(track, max(28, track * visible / max(visible, scroll.contentSize.height))) - overshoot)
+        let target = max(min(8, track), min(track, max(28, track * visible / max(visible, scroll.contentSize.height))))
+        lengthTarget = target
+        if thumb.alpha < 0.01 || shownLength == nil || UIAccessibility.isReduceMotionEnabled {
+            shownLength = target
+        } else if abs((shownLength ?? target) - target) > 0.5, lengthLink == nil {
+            lengthFrame = 0
+            let link = CADisplayLink(target: self, selector: #selector(easeLength(_:)))
+            lengthLink = link
+            link.add(to: .main, forMode: .common)
+        }
+        let settled = min(track, shownLength ?? target)
+        let length = max(min(8, track), settled - overshoot)
         let progress = min(1, max(0, offset / range))
         // Holding widens the thumb leftwards from the same right edge; its length never changes.
         let width: CGFloat = isPressed ? 8 : 3
@@ -173,6 +206,29 @@ private final class EdgeScrollHandle: UIView, UIGestureRecognizerDelegate {
         thumb.center = CGPoint(x: bounds.maxX - 3.5 - width / 2, y: trackTop + length / 2 + progress * (track - length))
         thumb.layer.cornerRadius = width / 2
         thumb.isHidden = false
+    }
+
+    @objc private func easeLength(_ link: CADisplayLink) {
+        guard let shown = shownLength, window != nil else { stopEasingLength(); return }
+        let elapsed = lengthFrame > 0 ? min(0.1, link.timestamp - lengthFrame) : link.targetTimestamp - link.timestamp
+        lengthFrame = link.timestamp
+        let next = shown + (lengthTarget - shown) * CGFloat(1 - exp(-elapsed / 0.12))
+        shownLength = abs(lengthTarget - next) < 0.5 ? lengthTarget : next
+        if shownLength == lengthTarget { stopEasingLength() }
+        updateThumb()
+    }
+
+    private func stopEasingLength() {
+        lengthLink?.invalidate()
+        lengthLink = nil
+    }
+
+    /// Only scrolling shows the thumb. The keyboard coming or going, or a list growing or
+    /// shrinking around it, also moves the offset, and flashed a thumb nobody had asked for.
+    var userIsScrolling: Bool {
+        guard let scroll = scrollView else { return false }
+        return scroll.isTracking || scroll.isDragging || scroll.isDecelerating
+            || displayLink != nil || followLink != nil || isPressed
     }
 
     private func showThumb() {
