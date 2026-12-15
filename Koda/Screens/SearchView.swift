@@ -134,6 +134,8 @@ struct SearchView: View {
                 .modifier(SearchPageList(headerHeight: headerHeight) { landingOffset = $0 })
                 // Runs on under the keyboard, so the categories show as it leaves, not a black band.
                 .ignoresSafeArea(.keyboard)
+                // The hidden layer doesn't scroll, so the scroll thumb follows the one in front.
+                .scrollDisabled(showsSearch)
                 .allowsHitTesting(!showsSearch)
                 .accessibilityHidden(showsSearch)
             // Search's own backing, under the keyboard too, so the categories don't show through it.
@@ -153,6 +155,7 @@ struct SearchView: View {
             }
             .modifier(SearchPageList(headerHeight: headerHeight) { searchOffset = $0 })
             .scrollDismissesKeyboard(.interactively)
+            .scrollDisabled(!showsSearch)
             .opacity(showsSearch ? 1 : 0)
             .allowsHitTesting(showsSearch)
             .accessibilityHidden(!showsSearch)
@@ -372,8 +375,8 @@ private struct SearchLanding: View {
         } else {
             ForEach(Array(stride(from: 0, to: model.moods.count, by: 2)), id: \.self) { index in
                 HStack(spacing: 12) {
-                    category(model.moods[index])
-                    if index + 1 < model.moods.count { category(model.moods[index + 1]) }
+                    category(model.moods[index], order: index)
+                    if index + 1 < model.moods.count { category(model.moods[index + 1], order: index + 1) }
                     else { Color.clear.frame(maxWidth: .infinity) }
                 }
                 .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
@@ -382,8 +385,8 @@ private struct SearchLanding: View {
         }
     }
 
-    private func category(_ mood: Mood) -> some View {
-        Button { app.open(.mood(mood)) } label: { MoodTile(mood: mood) }
+    private func category(_ mood: Mood, order: Int) -> some View {
+        Button { app.open(.mood(mood)) } label: { MoodTile(mood: mood, order: order) }
             .buttonStyle(.plain).accessibilityLabel(mood.title)
     }
 }
@@ -391,11 +394,15 @@ private struct SearchLanding: View {
 /// Artist portraits fill each card edge to edge; labels belong to the interface.
 struct MoodTile: View {
     let title: String
+    /// Place in its grid, so its page's portraits are looked up and shown top first.
+    var order: Int?
     @State private var portraits = CategoryPortraits.shared
     @Environment(AppModel.self) private var app
 
-    init(mood: Mood) { title = mood.title }
+    init(mood: Mood, order: Int? = nil) { title = mood.title; self.order = order }
     init(title: String) { self.title = title }
+
+    private var artist: String? { BrowseCategories.portraitArtist(for: title) }
 
     private var color: Color {
         let hash = title.unicodeScalars.reduce(UInt32(5381)) { ($0 &<< 5) &+ $1.value }
@@ -412,15 +419,24 @@ struct MoodTile: View {
             .background {
                 ZStack {
                     color
-                    if let artist = BrowseCategories.portraitArtist(for: title), let art = portraits.artwork[artist] {
-                        CategoryPortraitImage(artwork: art)
+                    if let artist, let art = portraits.artwork[artist] {
+                        CategoryPortraitImage(artwork: art, order: order)
                             .colorMultiply(color.mix(with: .white, by: 0.65))
                     }
                     LinearGradient(colors: [.clear, .black.opacity(0.35)], startPoint: .center, endPoint: .bottom)
                 }
             }
             .clipShape(.rect(cornerRadius: 12))
-            .task(id: title) { await portraits.load(title, music: app.music) }
+            .task(id: title) {
+                guard let order else { await portraits.load(title, music: app.music); return }
+                PortraitSequence.shared.ask(order)
+                await portraits.load(title, order: order, music: app.music)
+                // No portrait coming: don't hold up the tiles after this one. One that is coming
+                // is let go once its portrait has appeared.
+                if Task.isCancelled || artist.flatMap({ portraits.artwork[$0] }) == nil {
+                    PortraitSequence.shared.done(order)
+                }
+            }
     }
 }
 
