@@ -5,6 +5,8 @@ import Vision
 /// Face detection chooses a safe crop; a soft extension fills any space needed to preserve a group.
 struct CategoryPortraitImage: View {
     let artwork: Artwork
+    /// The tile's place on its page, when its portraits should appear in reading order.
+    var order: Int? = nil
     @Environment(\.displayScale) private var scale
     /// The picture and where its faces are arrive together, so it's placed once and fades in
     /// already cropped, rather than appearing and then jumping to its final crop.
@@ -33,12 +35,14 @@ struct CategoryPortraitImage: View {
             }
         }
         .task(id: artwork) {
+            defer { if let order { PortraitSequence.shared.done(order) } }
             let pixels = Int(240 * scale)
             let url = url
             if let known = Self.shown[url] { loaded = known; return }
             guard let image = await ImagePipeline.shared.image(url, pixels: pixels), !Task.isCancelled else { return }
             var area: CGRect?
             if let cgImage = image.cgImage { area = await PortraitFaces.shared.area(for: url, image: cgImage) }
+            if let order { await PortraitSequence.shared.turn(order) }
             guard !Task.isCancelled else { return }
             Self.shown[url] = (image, area)
             withAnimation(.easeOut(duration: 0.35)) { loaded = (image, area) }
@@ -46,6 +50,25 @@ struct CategoryPortraitImage: View {
         .accessibilityHidden(true)
     }
 
+}
+
+/// Tiles asked for together show their portraits in reading order. A list makes its rows bottom
+/// first, so shown as they finished, a freshly opened Search page filled in from the bottom up.
+@MainActor final class PortraitSequence {
+    static let shared = PortraitSequence()
+    private var pending = Set<Int>()
+
+    func ask(_ order: Int) { pending.insert(order) }
+    func done(_ order: Int) { pending.remove(order) }
+
+    /// Waits for the tiles before this one, but not long: one slow portrait mustn't hold the rest.
+    func turn(_ order: Int) async {
+        let start = ContinuousClock.now
+        while let first = pending.min(), first < order, !Task.isCancelled,
+              ContinuousClock.now - start < .milliseconds(1500) {
+            try? await Task.sleep(for: .milliseconds(16))
+        }
+    }
 }
 
 private actor PortraitFaces {
