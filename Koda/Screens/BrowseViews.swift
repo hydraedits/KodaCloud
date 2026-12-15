@@ -102,6 +102,10 @@ struct SavedSongsView: View {
     #if os(iOS)
     @State private var editMode: EditMode = .inactive
     @State private var searchPresented = false
+    /// Follows `searchPresented` inside an animation: the system sets that unanimated, so the
+    /// heading popped back in on Cancel and the list jumped under it.
+    @State private var headingHidden = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #endif
 
     init(title: String, source: Route.SongSource, filter: SongSourceFilter = .all) {
@@ -281,7 +285,7 @@ struct SavedSongsView: View {
         let shown = LibrarySearch.songs(songs, matching: query)
         return List(selection: $selection) {
             #if os(iOS)
-            if !selecting && !searchPresented { LibraryPageHeading(title: title) }
+            if !selecting && !headingHidden { LibraryPageHeading(title: title) }
             #endif
             if !shown.isEmpty, !selecting {
                 PlayShuffleButtons(play: { player.play(shown) }, shuffle: {
@@ -321,6 +325,7 @@ struct SavedSongsView: View {
         }
         .onChange(of: searchPresented) { _, presented in
             if !presented { sourceFilter = initialFilter }
+            withAnimation(reduceMotion ? nil : .smooth(duration: 0.3)) { headingHidden = presented }
         }
         #endif
         .overlay {
@@ -497,6 +502,11 @@ struct PullDownSearch: ViewModifier {
 
     func body(content: Content) -> some View {
         let padded = content
+            // The list runs on under the keyboard rather than shrinking above it. Shrunk, closing
+            // search grew it back while the keyboard left: the rows slid down, then snapped up.
+            // A scroll puts the keyboard away, so no match stays hidden behind it.
+            .ignoresSafeArea(.keyboard)
+            .scrollDismissesKeyboard(.immediately)
             .contentMargins(.bottom, enabled ? filler : 0, for: .scrollContent)
             .onScrollGeometryChange(for: CGFloat.self) { geometry in
                 geometry.containerSize.height - geometry.contentInsets.top - geometry.contentInsets.bottom - geometry.contentSize.height

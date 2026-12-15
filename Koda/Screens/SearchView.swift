@@ -114,33 +114,52 @@ struct SearchView: View {
     @State private var searchActive = false
     @FocusState private var fieldFocused: Bool
     @State private var headerHeight: CGFloat = 112
-    @State private var scrollOffset: CGFloat = 0
+    @State private var landingOffset: CGFloat = 0
+    @State private var searchOffset: CGFloat = 0
     @State private var titleHeight: CGFloat = 58
     @State private var returnScope: SearchScope?
     @State private var returnFilter: SearchFilter = .all
+    /// The search layer (recent searches, suggestions, results) shows over the categories.
+    @State private var showsSearch = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         @Bindable var model = model
-        List {
-            if model.scope == .library, !model.query.isEmpty {
-                LibrarySearchResults(query: model.query)
-            } else if model.submitted != nil, model.query == model.submitted {
-                SearchResultsView(model: model, showSoundCloud: showSoundCloud)
-            } else if !model.query.isEmpty {
-                suggestionsRows
-            } else {
-                SearchLanding(model: model, active: searchActive, submit: submit)
+        // Two layers, as in Music: the categories stay built under search, which fades over them on
+        // its own background. Rebuilt on each close, the list had to fade out to black first, then
+        // the categories came back in one by one. Only search fades: faded too, the categories' colours
+        // washed through their portraits.
+        ZStack {
+            List { SearchLanding(model: model, active: false, submit: submit) }
+                .modifier(SearchPageList(headerHeight: headerHeight) { landingOffset = $0 })
+                // Runs on under the keyboard, so the categories show as it leaves, not a black band.
+                .ignoresSafeArea(.keyboard)
+                // The hidden layer doesn't scroll, so the scroll thumb follows the one in front.
+                .scrollDisabled(showsSearch)
+                .allowsHitTesting(!showsSearch)
+                .accessibilityHidden(showsSearch)
+            // Search's own backing, under the keyboard too, so the categories don't show through it.
+            Rectangle().fill(.background).ignoresSafeArea()
+                .opacity(showsSearch ? 1 : 0)
+                .allowsHitTesting(false)
+            List {
+                if model.scope == .library, !model.query.isEmpty {
+                    LibrarySearchResults(query: model.query)
+                } else if model.submitted != nil, model.query == model.submitted {
+                    SearchResultsView(model: model, showSoundCloud: showSoundCloud)
+                } else if !model.query.isEmpty {
+                    suggestionsRows
+                } else {
+                    SearchLanding(model: model, active: true, submit: submit)
+                }
             }
+            .modifier(SearchPageList(headerHeight: headerHeight) { searchOffset = $0 })
+            .scrollDismissesKeyboard(.interactively)
+            .scrollDisabled(!showsSearch)
+            .opacity(showsSearch ? 1 : 0)
+            .allowsHitTesting(showsSearch)
+            .accessibilityHidden(!showsSearch)
         }
-        .listStyle(.plain)
-        // Results open on a tap, as Music's do, without a disclosure arrow on each row.
-        .navigationLinkIndicatorVisibility(.hidden)
-        .environment(\.defaultMinListRowHeight, 0)
-        .contentMargins(.top, headerHeight, for: .scrollContent)
-        .scrollContentBackground(.hidden)
-        .scrollDismissesKeyboard(.interactively)
-        .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, value in scrollOffset = value }
         .overlay(alignment: .top) {
             VStack(spacing: 0) {
                 TabPageHeader(title: "Search") { EmptyView() }
@@ -152,13 +171,14 @@ struct SearchView: View {
                 searchControls.padding(.top, searchActive ? 6 : 0).padding(.bottom, 8)
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
-            .offset(y: -min(max(0, scrollOffset), titleHeight))
+            .offset(y: -min(max(0, showsSearch ? searchOffset : landingOffset), titleHeight))
             .frame(maxHeight: .infinity, alignment: .top).clipped()
         }
         .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: searchActive)
         .scrollingTabRoot()
         .onChange(of: fieldFocused) { _, focused in
-            if focused { searchActive = true }
+            guard focused else { return }
+            withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { searchActive = true; showsSearch = true }
         }
         .onChange(of: [model.scope.rawValue, model.filter.rawValue]) {
             Task { await model.run(music: app.music) }
@@ -172,8 +192,13 @@ struct SearchView: View {
     private var searchControls: some View {
         @Bindable var model = model
         let hasResults = model.submitted != nil && model.query == model.submitted && model.scope != .library
-        return VStack(spacing: 8) {
-            HStack(spacing: 8) {
+        // Keyed to searchActive (focus implies it), whose changes are animated: focus changes
+        // arrive from UIKit unanimated, which made the bar vanish in one frame on Cancel.
+        let showsSources = searchActive && (fieldFocused || !hasResults)
+        // Not while closing: results stay up as they fade, but their filter bar leaves with the field.
+        let showsCategories = searchActive && !showsSources && hasResults && model.scope.filters.count > 1
+        return VStack(spacing: 0) {
+            HStack(spacing: 0) {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                     TextField(model.scope == .library ? "Your Library" : "Songs, artists, albums or a link", text: $model.query)
@@ -195,12 +220,15 @@ struct SearchView: View {
                 }
                 .padding(.horizontal, 12).frame(height: 44)
                 .glassEffect(.regular.interactive(), in: .capsule)
-                if searchActive {
-                    RoundHeaderButton(title: "Cancel Search", systemImage: "xmark") {
-                        fieldFocused = false
-                        model.query = ""; model.clear(); searchActive = false; returnScope = nil
-                    }
-                }
+                // Kept in place and shrunk away rather than removed: glass drops out in one frame
+                // when its view leaves, so the X would vanish while the field slides back.
+                RoundHeaderButton(title: "Cancel Search", systemImage: "xmark", action: cancelSearch)
+                    .scaleEffect(searchActive ? 1 : 0.01)
+                    .opacity(searchActive ? 1 : 0)
+                    .frame(width: searchActive ? 44 : 0)
+                    .padding(.leading, searchActive ? 8 : 0)
+                    .allowsHitTesting(searchActive)
+                    .accessibilityHidden(!searchActive)
             }
             .padding(.horizontal, 20)
             if returnScope != nil, hasResults, !fieldFocused {
@@ -210,16 +238,46 @@ struct SearchView: View {
                         .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
                         .contentShape(.rect)
                 }
-                .buttonStyle(.plain).padding(.horizontal, 20)
+                .buttonStyle(.plain).padding(.horizontal, 20).padding(.top, 8)
             }
-            if fieldFocused || (searchActive && !hasResults) {
-                SearchSourcePicker(selection: $model.scope).transition(.opacity)
-            } else if hasResults, model.scope.filters.count > 1 {
-                SearchCategoryPicker(selection: $model.filter, filters: model.scope.filters).transition(.opacity)
+            if showsCategories {
+                SearchCategoryPicker(selection: $model.filter, filters: model.scope.filters)
+                    .padding(.top, 8).transition(.opacity)
+            } else {
+                // Folded away under the field rather than removed, so it leaves with the field.
+                SearchSourcePicker(selection: $model.scope)
+                    .scaleEffect(y: showsSources ? 1 : 0.6, anchor: .top)
+                    .opacity(showsSources ? 1 : 0)
+                    .padding(.top, 8)
+                    .frame(height: showsSources ? nil : 0, alignment: .top)
+                    .clipped()
+                    .allowsHitTesting(showsSources)
+                    .accessibilityHidden(!showsSources)
+                    .transition(.opacity)
             }
         }
         .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: fieldFocused)
         .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: hasResults)
+    }
+
+    /// Leaving search: the field and title move back while the search layer fades into the
+    /// categories under it. The query clears once it can't be seen.
+    private func cancelSearch() {
+        fieldFocused = false
+        returnScope = nil
+        guard !reduceMotion else {
+            searchActive = false; showsSearch = false
+            model.query = ""; model.clear()
+            return
+        }
+        // Explicitly animated, so the scope bar and the round X leave with the field.
+        withAnimation(.smooth(duration: 0.3)) { searchActive = false; showsSearch = false } completion: {
+            // Reopened during the fade: keep what the new search shows.
+            guard !searchActive else { return }
+            var quiet = Transaction()
+            quiet.disablesAnimations = true
+            withTransaction(quiet) { model.query = ""; model.clear() }
+        }
     }
 
     private func restoreResults() {
@@ -246,6 +304,7 @@ struct SearchView: View {
         }
         fieldFocused = false
         searchActive = true
+        showsSearch = true
         if app.settings.savesSearchHistory { library.recordSearch(text) }
         Task { await model.search(text, music: app.music) }
     }
@@ -264,6 +323,24 @@ struct SearchView: View {
                 }
             }
         }
+    }
+}
+
+/// What both Search layers share: plain rows under the floating header, which follows the
+/// scroll of whichever layer shows.
+private struct SearchPageList: ViewModifier {
+    let headerHeight: CGFloat
+    let onScroll: (CGFloat) -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .listStyle(.plain)
+            // Results open on a tap, as Music's do, without a disclosure arrow on each row.
+            .navigationLinkIndicatorVisibility(.hidden)
+            .environment(\.defaultMinListRowHeight, 0)
+            .contentMargins(.top, headerHeight, for: .scrollContent)
+            .scrollContentBackground(.hidden)
+            .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, value in onScroll(value) }
     }
 }
 
@@ -298,8 +375,8 @@ private struct SearchLanding: View {
         } else {
             ForEach(Array(stride(from: 0, to: model.moods.count, by: 2)), id: \.self) { index in
                 HStack(spacing: 12) {
-                    category(model.moods[index])
-                    if index + 1 < model.moods.count { category(model.moods[index + 1]) }
+                    category(model.moods[index], order: index)
+                    if index + 1 < model.moods.count { category(model.moods[index + 1], order: index + 1) }
                     else { Color.clear.frame(maxWidth: .infinity) }
                 }
                 .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
@@ -308,8 +385,8 @@ private struct SearchLanding: View {
         }
     }
 
-    private func category(_ mood: Mood) -> some View {
-        Button { app.open(.mood(mood)) } label: { MoodTile(mood: mood) }
+    private func category(_ mood: Mood, order: Int) -> some View {
+        Button { app.open(.mood(mood)) } label: { MoodTile(mood: mood, order: order) }
             .buttonStyle(.plain).accessibilityLabel(mood.title)
     }
 }
@@ -317,11 +394,15 @@ private struct SearchLanding: View {
 /// Artist portraits fill each card edge to edge; labels belong to the interface.
 struct MoodTile: View {
     let title: String
+    /// Place in its grid, so its page's portraits are looked up and shown top first.
+    var order: Int?
     @State private var portraits = CategoryPortraits.shared
     @Environment(AppModel.self) private var app
 
-    init(mood: Mood) { title = mood.title }
+    init(mood: Mood, order: Int? = nil) { title = mood.title; self.order = order }
     init(title: String) { self.title = title }
+
+    private var artist: String? { BrowseCategories.portraitArtist(for: title) }
 
     private var color: Color {
         let hash = title.unicodeScalars.reduce(UInt32(5381)) { ($0 &<< 5) &+ $1.value }
@@ -338,15 +419,24 @@ struct MoodTile: View {
             .background {
                 ZStack {
                     color
-                    if let artist = BrowseCategories.portraitArtist(for: title), let art = portraits.artwork[artist] {
-                        CategoryPortraitImage(artwork: art)
+                    if let artist, let art = portraits.artwork[artist] {
+                        CategoryPortraitImage(artwork: art, order: order)
                             .colorMultiply(color.mix(with: .white, by: 0.65))
                     }
                     LinearGradient(colors: [.clear, .black.opacity(0.35)], startPoint: .center, endPoint: .bottom)
                 }
             }
             .clipShape(.rect(cornerRadius: 12))
-            .task(id: title) { await portraits.load(title, music: app.music) }
+            .task(id: title) {
+                guard let order else { await portraits.load(title, music: app.music); return }
+                PortraitSequence.shared.ask(order)
+                await portraits.load(title, order: order, music: app.music)
+                // No portrait coming: don't hold up the tiles after this one. One that is coming
+                // is let go once its portrait has appeared.
+                if Task.isCancelled || artist.flatMap({ portraits.artwork[$0] }) == nil {
+                    PortraitSequence.shared.done(order)
+                }
+            }
     }
 }
 

@@ -106,6 +106,9 @@ struct UserPlaylistView: View {
                 saveDetails()
             }
         }
+        // As on Library pages (PullDownSearch): under the keyboard, so closing search doesn't jump.
+        .ignoresSafeArea(.keyboard)
+        .scrollDismissesKeyboard(.immediately)
         .searchable(text: $query, placement: .navigationBarDrawer, prompt: "Find in Playlist")
         .background { PlaylistGlow(songs: playlist.songs) }
         .navigationBarTitleDisplayMode(.inline)
