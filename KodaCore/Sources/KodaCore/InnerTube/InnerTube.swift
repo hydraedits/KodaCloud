@@ -25,7 +25,7 @@ struct InnerTube: Sendable {
     /// Whether a call carries the active account: public pages are signed when there is
     /// one (Home is then the account's), account pages and writes need one.
     enum Signing {
-        case ifSignedIn, required
+        case anonymous, ifSignedIn, required
     }
 
     /// The web client a call speaks as, and the site it goes to.
@@ -50,7 +50,8 @@ struct InnerTube: Sendable {
     }
 
     private func call(_ site: Site, _ endpoint: String, _ payload: [String: Any], signing: Signing) async throws -> JSON {
-        let ticket = await accounts.ticket()
+        let ticket: AccountTicket?
+        if signing == .anonymous { ticket = nil } else { ticket = await accounts.ticket() }
         if signing == .required, ticket?.cookies.sapisid == nil { throw MusicError.signedOut }
         var visitor = await identity.cached
         if visitor == nil { visitor = await identity.current() }
@@ -257,9 +258,18 @@ public final class YouTubeMusic: Sendable {
     // MARK: Search
 
     public func search(_ query: String, filter: SearchFilter = .all) async throws -> SearchResults {
+        try await search(query, filter: filter, signing: .ifSignedIn)
+    }
+
+    /// Playback discovery uses the public catalogue, independent of the active channel's results.
+    func searchForFallback(_ query: String, filter: SearchFilter) async throws -> SearchResults {
+        try await search(query, filter: filter, signing: .anonymous)
+    }
+
+    private func search(_ query: String, filter: SearchFilter, signing: InnerTube.Signing) async throws -> SearchResults {
         var payload: [String: Any] = ["query": query]
         if let params = filter.params { payload["params"] = params }
-        return Pages.search(try await api.music("search", payload))
+        return Pages.search(try await api.music("search", payload, signing: signing))
     }
 
     public func suggestions(_ query: String) async throws -> [String] {

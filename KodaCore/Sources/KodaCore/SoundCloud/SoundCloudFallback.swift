@@ -11,11 +11,12 @@ extension SoundCloudRules {
         withoutFeatures(text).replacingOccurrences(of: #"(?i)\s+-\s+Topic$"#, with: "", options: .regularExpression)
     }
 
-    private static func words(_ text: String) -> Set<String> {
-        let decoration: Set<String> = ["official", "audio", "video", "music", "lyrics", "lyric", "visualizer", "visualiser", "hd", "hq", "4k", "pv", "mv"]
+    private static func words(_ text: String, ignoringDecorations: Bool = false) -> Set<String> {
+        let decoration: Set<String> = ["official", "audio", "video", "lyrics", "lyric", "visualizer", "visualiser", "hd", "hq", "4k", "pv", "mv"]
+        let text = ignoringDecorations ? text.replacingOccurrences(of: #"(?i)\b(?:official\s+)?music\s+video\b"#, with: "", options: .regularExpression) : text
         return Set(text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
             .split { !$0.isLetter && !$0.isNumber }.map { $0 == "remastered" ? "remaster" : String($0) }
-            .filter { !decoration.contains($0) })
+            .filter { !ignoringDecorations || !decoration.contains($0) })
     }
 
     /// A credited artist in an "Artist - Title" video label can differ from its uploader.
@@ -40,9 +41,9 @@ extension SoundCloudRules {
     static func fallbackTextMatches(original: Song, candidate: Song) -> Bool {
         guard !candidate.isSoundCloud else { return false }
         let artist = words(artistName(original.artistLine))
-        let sourceTitle = words(title(original.title, artist: artist).0)
+        let sourceTitle = words(title(original.title, artist: artist).0, ignoringDecorations: true)
         let (label, credited) = title(candidate.title, artist: artist)
-        let candidateTitle = words(label)
+        let candidateTitle = words(label, ignoringDecorations: true)
         let candidateArtist = words(artistName(candidate.artistLine))
         // Version markers survive normalization. A music video must not turn into a remix,
         // clean edit, extended intro, pitch change or another recording of the same name.
@@ -63,6 +64,11 @@ extension SoundCloudRules {
 /// Read-only discovery, bounded to two query forms, Songs/All, and six plausible streams.
 /// Text is checked before resolving a URL; the resolved duration is checked before playback.
 enum SoundCloudFallback {
+    private static func diagnose(_ message: @autoclosure () -> String) {
+        guard ProcessInfo.processInfo.environment["KODA_FALLBACK_DIAGNOSTICS"] == "1" else { return }
+        AutoMixLog.note("SoundCloud fallback: " + message())
+    }
+
     static func resolve(original: Song,
                         search: @Sendable (String, SearchFilter) async throws -> SearchResults,
                         stream: @Sendable (String) async throws -> ResolvedStream) async throws -> ResolvedStream {
@@ -71,10 +77,13 @@ enum SoundCloudFallback {
             for filter in [SearchFilter.songs, .all] {
                 try Task.checkCancellation()
                 let found = try await search(query, filter)
+                diagnose("\(original.id) \(filter.rawValue) results songs=\(found.songs.count) videos=\(found.videos.count) topSongs=\(found.topSongs.count)")
                 let top: [Song] = if case .song(let song) = found.top { [song] } else { [] }
                 for candidate in top + found.topSongs + found.songs + found.videos {
                     try Task.checkCancellation()
-                    guard SoundCloudRules.fallbackTextMatches(original: original, candidate: candidate) else { continue }
+                    let matches = SoundCloudRules.fallbackTextMatches(original: original, candidate: candidate)
+                    diagnose("candidate \(candidate.id): \(candidate.title) / \(candidate.artistLine); duration=\(candidate.duration ?? -1); text=\(matches)")
+                    guard matches else { continue }
                     if let duration = candidate.duration,
                        !SoundCloudRules.fallbackDurationMatches(original: original.duration, candidate: duration) { continue }
                     guard attempted.count < 6 else { throw SoundCloudError.noMatch }
@@ -82,6 +91,7 @@ enum SoundCloudFallback {
                     do {
                         var resolved = try await stream(candidate.id)
                         try Task.checkCancellation()
+                        diagnose("resolved \(candidate.id) duration=\(resolved.duration ?? -1), source=\(original.duration ?? -1)")
                         guard SoundCloudRules.fallbackDurationMatches(original: original.duration, candidate: resolved.duration ?? candidate.duration) else { continue }
                         // The queue, cache, Likes, artwork and share link keep SoundCloud identity.
                         resolved.videoId = original.id

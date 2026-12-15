@@ -15,7 +15,7 @@ struct SoundCloudFallbackLiveTests {
         ]
         for song in originals {
             let result = try await SoundCloudFallback.resolve(original: song, search: { query, filter in
-                try await yt.search(query, filter: filter)
+                try await yt.searchForFallback(query, filter: filter)
             }, stream: { id in
                 let value = try await yt.stream(for: id)
                 print("FALLBACK CANDIDATE: \(song.title) | \(id) | \(value.duration ?? 0)")

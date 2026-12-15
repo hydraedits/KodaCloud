@@ -48,6 +48,12 @@ struct SoundCloudFallbackTests {
         #expect(SoundCloudRules.fallbackMatch(original: keem, candidates: [ties])?.id == ties.id)
     }
 
+    @Test func musicVideoBoilerplateDoesNotEraseASongOrArtistNamedMusic() {
+        let original = Song(id: "sc:1", title: "Music", artistLine: "Music", duration: 180)
+        let video = Song(id: "yt", title: "Music (Official Music Video)", artistLine: "Music", duration: 180)
+        #expect(SoundCloudRules.fallbackMatch(original: original, candidates: [video])?.id == video.id)
+    }
+
     @Test func aCreditedArtistPrefixCanIdentifyARecordingUploadedByAnotherChannel() {
         let original = Song(id: "sc:252650251", title: "Perfect Star Perfect Style", artistLine: "Perfume", duration: 256.627)
         let correct = Song(id: "R_bcuApgAh8", title: "Perfume - Perfect Star Perfect Style", artistLine: "Dreamxxxr", duration: 260.063)

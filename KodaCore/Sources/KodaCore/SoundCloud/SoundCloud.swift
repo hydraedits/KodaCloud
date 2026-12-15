@@ -430,7 +430,7 @@ public actor SoundCloudClient {
         catch is CancellationError { throw CancellationError() }
         catch {
             return try await SoundCloudFallback.resolve(original: song, search: { query, filter in
-                try await youtube.search(query, filter: filter)
+                try await youtube.searchForFallback(query, filter: filter)
             }, stream: { id in
                 try await youtube.stream(for: id, quality: quality)
             })
