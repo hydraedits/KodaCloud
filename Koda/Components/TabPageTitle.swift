@@ -64,12 +64,145 @@ extension View {
                     header().frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
+            // The bar is empty once the header scrolls away, so its edge effect would only blur a
+            // band of nothing. Like Music, the blur covers the status bar and ends under the island.
+            .modifier(StatusBarEdge())
     }
 
     /// Browsing has no compact replacement title. Selection keeps its actionable count.
     func libraryPageTitle(_ title: String, expanded: Bool = true) -> some View {
         navigationTitle(expanded ? "" : title)
             .toolbarTitleDisplayMode(.inline)
+    }
+}
+
+/// Swaps the bar's tall edge effect for one as tall as the status bar, shown once content is under it.
+private struct StatusBarEdge: ViewModifier {
+    @State private var scrolled = false
+
+    func body(content: Content) -> some View {
+        content
+            .scrollEdgeEffectHidden(true, for: .top)
+            .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 1 } action: { _, now in
+                scrolled = now
+            }
+            .overlay(alignment: .top) {
+                StatusBarEdgeEffect().opacity(scrolled ? 1 : 0).animation(.easeOut(duration: 0.2), value: scrolled)
+            }
+    }
+}
+
+/// A soft edge as tall as the status bar, matched to Music: a lens-like blur that deepens steadily
+/// towards the top of the screen, over a gentle dim. It sits under the bar, so the header in the
+/// large-title slot is untouched.
+struct StatusBarEdgeEffect: View {
+    var body: some View {
+        VStack(spacing: 0) {
+            ZStack {
+                // The filter never quite reaches no blur at its foot, so the last stretch fades
+                // out rather than ending on a line.
+                ProgressiveBlur(maxRadius: 10)
+                    .mask(LinearGradient(stops: [.init(color: .black, location: 0),
+                                                 .init(color: .black, location: 0.55),
+                                                 .init(color: .clear, location: 1)],
+                                         startPoint: .top, endPoint: .bottom))
+                // Music dims the very top to a little under half, easing off with the blur.
+                LinearGradient(stops: [.init(color: Color(.systemBackground).opacity(0.5), location: 0),
+                                       .init(color: Color(.systemBackground).opacity(0.3), location: 0.35),
+                                       .init(color: Color(.systemBackground).opacity(0.1), location: 0.7),
+                                       .init(color: .clear, location: 1)],
+                               startPoint: .top, endPoint: .bottom)
+            }
+            .frame(height: Self.statusBarHeight + 6)
+            Spacer(minLength: 0)
+        }
+        .ignoresSafeArea(edges: .top)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private static var statusBarHeight: CGFloat {
+        UIApplication.shared.connectedScenes.lazy
+            .compactMap { ($0 as? UIWindowScene)?.keyWindow?.safeAreaInsets.top }
+            .first ?? 54
+    }
+}
+
+/// A blur whose radius runs from `maxRadius` at the top to nothing at the bottom.
+///
+/// The owner's one approved exception to "no hacks": public materials only blur evenly (with a
+/// tint), and fading one out reads as a hard band. This is the private Core Animation
+/// `variableBlur` filter the system's own scroll edge effect is drawn with, set on a plain blur
+/// view's backdrop. Every private step is checked: if iOS stops providing it, nothing is drawn,
+/// rather than a crash or a flat blur.
+private struct ProgressiveBlur: UIViewRepresentable {
+    let maxRadius: CGFloat
+
+    func makeUIView(context: Context) -> VariableBlurView { VariableBlurView(maxRadius: maxRadius) }
+    func updateUIView(_ view: VariableBlurView, context: Context) {}
+}
+
+final class VariableBlurView: UIVisualEffectView {
+    private let filter: NSObject?
+
+    init(maxRadius: CGFloat) {
+        filter = Self.makeFilter(radius: maxRadius)
+        super.init(effect: UIBlurEffect(style: .regular))
+        isUserInteractionEnabled = false
+        if filter == nil { isHidden = true }
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        apply()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        apply()
+    }
+
+    /// UIKit can rebuild the backdrop's filters (trait changes), so this is reapplied as needed.
+    private func apply() {
+        guard let filter else { return }
+        guard let backdrop = subviews.first,
+              String(describing: type(of: backdrop.layer)).contains("Backdrop") else {
+            isHidden = true
+            return
+        }
+        if (backdrop.layer.filters?.first as? NSObject) !== filter { backdrop.layer.filters = [filter] }
+        // The blur view's own tint and content layers would add the grey a material has.
+        for view in subviews.dropFirst() where !view.isHidden { view.isHidden = true }
+    }
+
+    private static func makeFilter(radius: CGFloat) -> NSObject? {
+        let make = NSSelectorFromString("filterWithType:")
+        guard let type = NSClassFromString("CAFilter") as? NSObject.Type, type.responds(to: make),
+              let filter = type.perform(make, with: "variableBlur")?.takeUnretainedValue() as? NSObject,
+              let mask = gradientMask() else { return nil }
+        filter.setValue(radius, forKey: "inputRadius")
+        filter.setValue(mask, forKey: "inputMaskImage")
+        filter.setValue(true, forKey: "inputNormalizeEdges")
+        return filter
+    }
+
+    /// How strongly each row is blurred: full at the top of the view, falling away quickly so the
+    /// lower half is only lightly softened.
+    private static func gradientMask() -> CGImage? {
+        let rows = 64
+        var pixels = [UInt8](repeating: 0, count: rows * 4)
+        for row in 0..<rows {
+            let t = Double(row) / Double(rows - 1)
+            let eased = (1 - t) * (1 - t)
+            pixels[row * 4 + 3] = UInt8((eased * 255).rounded())
+        }
+        guard let provider = CGDataProvider(data: Data(pixels) as CFData) else { return nil }
+        return CGImage(width: 1, height: rows, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 4,
+                       space: CGColorSpaceCreateDeviceRGB(),
+                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                       provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
     }
 }
 
