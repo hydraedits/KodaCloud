@@ -330,11 +330,6 @@ struct HomeView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 0) {
-                #if os(iOS)
-                TabPageHeader(title: "Home", showsModeSelector: app.settings.videoModeEnabled) {
-                    ProfileToolbarButton { app.isProfilePresented = true }
-                }
-                #endif
                 Group {
                     switch model.state {
                     case .loading:
@@ -368,7 +363,13 @@ struct HomeView: View {
             .animation(.smooth, value: model.state.value == nil)
             }
         }
-        .scrollingTabRoot()
+        #if os(iOS)
+        .tabRootHeader {
+            TabPageHeader(title: "Home", showsModeSelector: app.settings.videoModeEnabled, inNavigationBar: true) {
+                ProfileToolbarButton { app.isProfilePresented = true }
+            }
+        }
+        #endif
         .background(.background)
         .refreshable {
             await app.music.clearPageCache()

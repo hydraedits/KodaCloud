@@ -55,13 +55,6 @@ struct LibraryView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                #if os(iOS)
-                TabPageHeader(title: "Library") {
-                    RoundHeaderButton(title: editing ? "Done" : "Edit", systemImage: editing ? "checkmark" : "checklist") {
-                        if editing { finishEditing() } else { startEditing() }
-                    }
-                }
-                #endif
                 VStack(alignment: .leading, spacing: 28) {
                     categories
                     if !editing {
@@ -74,7 +67,15 @@ struct LibraryView: View {
                 .padding(.bottom, 12)
             }
         }
-        .scrollingTabRoot()
+        #if os(iOS)
+        .tabRootHeader {
+            TabPageHeader(title: "Library", inNavigationBar: true) {
+                RoundHeaderButton(title: editing ? "Done" : "Edit", systemImage: editing ? "checkmark" : "checklist") {
+                    if editing { finishEditing() } else { startEditing() }
+                }
+            }
+        }
+        #endif
         .background(.background)
         .task { app.soundCloud.syncIfDue() }
         .refreshable {

@@ -4,6 +4,7 @@ import SwiftUI
 struct TabPageHeader<Controls: View>: View {
     var title = ""
     var showsModeSelector = false
+    var inNavigationBar = false
     @ViewBuilder var controls: () -> Controls
 
     var body: some View {
@@ -18,10 +19,9 @@ struct TabPageHeader<Controls: View>: View {
             controls()
         }
         .frame(minHeight: 44)
-        .padding(.horizontal, 20)
-        // Every root uses this same heading row and baseline.
-        .padding(.top, 4)
-        .padding(.bottom, 8)
+        .padding(.horizontal, inNavigationBar ? 0 : 20)
+        .padding(.top, inNavigationBar ? 0 : 4)
+        .padding(.bottom, inNavigationBar ? 0 : 8)
     }
 }
 
@@ -54,6 +54,18 @@ extension View {
 
 #if os(iOS)
 extension View {
+    /// The native bar stays present across navigation; the whole root row scrolls in its large-title slot.
+    func tabRootHeader<Header: View>(@ViewBuilder header: () -> Header) -> some View {
+        navigationTitle("")
+            .toolbarTitleDisplayMode(.inlineLarge)
+            .toolbar(.visible, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .largeTitle) {
+                    header().frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+    }
+
     /// Browsing has no compact replacement title. Selection keeps its actionable count.
     func libraryPageTitle(_ title: String, expanded: Bool = true) -> some View {
         navigationTitle(expanded ? "" : title)

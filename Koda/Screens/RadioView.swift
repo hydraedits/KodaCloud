@@ -41,12 +41,13 @@ struct RadioView: View {
             .navigationTitle("Radio")
         } else {
             ScrollView {
-                VStack(spacing: 0) {
-                    TabPageHeader(title: "Radio") { EmptyView() }
-                    content.padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 28)
-                }
+                content.padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 28)
             }
-            .scrollingTabRoot()
+            #if os(iOS)
+            .tabRootHeader {
+                TabPageHeader(title: "Radio", inNavigationBar: true) { EmptyView() }
+            }
+            #endif
             .background(.background)
         }
     }
