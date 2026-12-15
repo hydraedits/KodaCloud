@@ -21,6 +21,8 @@ struct ShelfView<Content: View>: View {
             .scrollIndicators(.hidden)
             .scrollTargetBehavior(.viewAligned)
             .contentMargins(.horizontal, 20, for: .scrollContent)
+            // A held card lifts and grows past the shelf's edges instead of being cut off.
+            .scrollClipDisabled()
         }
     }
 }
@@ -95,6 +97,8 @@ struct SongColumnsShelf: View {
             .scrollIndicators(.hidden)
             .scrollTargetBehavior(.viewAligned)
             .contentMargins(.horizontal, 20, for: .scrollContent)
+            // A held card lifts and grows past the shelf's edges instead of being cut off.
+            .scrollClipDisabled()
         }
     }
 }

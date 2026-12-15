@@ -11,9 +11,14 @@ struct LibrarySearchResults: View {
 
     var body: some View {
         let found = library.search(query, extra: downloads.store.completeSongs)
-        List {
+        Group {
+            if found.isEmpty {
+                ContentUnavailableView("Not in Your Library", systemImage: "magnifyingglass",
+                                       description: Text("Nothing matches “\(query)”."))
+            }
             if !found.songs.isEmpty {
-                Section("Songs") {
+                Group {
+                    SectionHeader(title: "Songs").listRowSeparator(.hidden)
                     ForEach(Array(found.songs.prefix(50).enumerated()), id: \.element.id) { index, song in
                         SongRow(song: song) { player.play(found.songs, startAt: index) }
                             .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 12))
@@ -21,7 +26,8 @@ struct LibrarySearchResults: View {
                 }
             }
             if !found.userPlaylists.isEmpty {
-                Section("Your Playlists") {
+                Group {
+                    SectionHeader(title: "Your Playlists").listRowSeparator(.hidden)
                     ForEach(found.userPlaylists) { playlist in
                         NavigationLink(value: Route.userPlaylist(playlist.id)) {
                             row(title: playlist.name, subtitle: songCount(playlist.songs.count)) {
@@ -32,7 +38,8 @@ struct LibrarySearchResults: View {
                 }
             }
             if !found.albums.isEmpty {
-                Section("Albums") {
+                Group {
+                    SectionHeader(title: "Albums").listRowSeparator(.hidden)
                     ForEach(found.albums) { album in
                         NavigationLink(value: Route.album(album)) {
                             row(title: album.title, subtitle: album.cardSubtitle) {
@@ -43,7 +50,8 @@ struct LibrarySearchResults: View {
                 }
             }
             if !found.playlists.isEmpty {
-                Section("Playlists") {
+                Group {
+                    SectionHeader(title: "Playlists").listRowSeparator(.hidden)
                     ForEach(found.playlists) { playlist in
                         NavigationLink(value: Route.playlist(playlist)) {
                             row(title: playlist.title, subtitle: playlist.subtitle) {
@@ -54,7 +62,8 @@ struct LibrarySearchResults: View {
                 }
             }
             if !found.artists.isEmpty {
-                Section("Artists") {
+                Group {
+                    SectionHeader(title: "Artists").listRowSeparator(.hidden)
                     ForEach(found.artists) { artist in
                         NavigationLink(value: Route.artist(artist)) {
                             row(title: artist.name, subtitle: nil) {
@@ -62,17 +71,6 @@ struct LibrarySearchResults: View {
                             }
                         }
                     }
-                }
-            }
-        }
-        .listStyle(.plain)
-        .scrollDismissesKeyboard(.immediately)
-        .overlay {
-            if found.isEmpty {
-                ContentUnavailableView {
-                    Label("Not in Your Library", systemImage: "magnifyingglass")
-                } description: {
-                    Text("Nothing you've liked, saved, downloaded or played matches “\(query)”. Switch to YouTube Music to search everything.")
                 }
             }
         }

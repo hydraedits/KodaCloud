@@ -30,7 +30,6 @@ enum LibrarySort: String, CaseIterable, Identifiable {
 struct LibraryView: View {
     @Environment(AppModel.self) private var app
     @Environment(Library.self) private var library
-    @State private var showsProfile = false
     @State private var editing = false
     @State private var draftOrder: [LibrarySection] = []
     @State private var draftShown = Set<LibrarySection>()
@@ -55,43 +54,34 @@ struct LibraryView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 28) {
-                categories
-                if !editing {
-                    if library.librarySections.contains(.pinned), !library.pins.isEmpty {
-                        PinnedGrid().transition(.opacity)
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 28) {
+                    categories
+                    if !editing {
+                        if library.librarySections.contains(.pinned), !library.pins.isEmpty {
+                            PinnedGrid().transition(.opacity)
+                        }
+                        recentlyAdded.transition(.opacity)
                     }
-                    recentlyAdded.transition(.opacity)
+                }
+                .padding(.bottom, 12)
+            }
+        }
+        #if os(iOS)
+        .tabRootHeader {
+            TabPageHeader(title: "Library", inNavigationBar: true) {
+                RoundHeaderButton(title: editing ? "Done" : "Edit", systemImage: editing ? "checkmark" : "checklist") {
+                    if editing { finishEditing() } else { startEditing() }
                 }
             }
-            .padding(.bottom, 12)
         }
-        .navigationTitle("Library")
-        #if os(iOS)
-        .toolbarTitleDisplayMode(.inlineLarge)
         #endif
+        .background(.background)
         .task { app.soundCloud.syncIfDue() }
         .refreshable {
             if app.roster.active.isSignedIn { await app.refreshAccount() }
             if app.soundCloud.connected || !app.soundCloud.publicURL.isEmpty { await app.soundCloud.sync() }
         }
-        #if os(iOS)
-        .toolbar {
-            if editing {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done", systemImage: "checkmark") { finishEditing() }
-                }
-            } else {
-                // New Playlist lives in Playlists, so Edit is Library's only button.
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Edit", systemImage: "checklist") { startEditing() }
-                }
-                ToolbarSpacer(.fixed, placement: .topBarTrailing)
-                ToolbarItem(placement: .topBarTrailing) { ProfileToolbarButton { showsProfile = true } }
-            }
-        }
-        #endif
-        .sheet(isPresented: $showsProfile) { ProfileView().appEnvironment(app) }
         .onChange(of: app.roster.activeID) { _, _ in
             editing = false
         }

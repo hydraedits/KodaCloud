@@ -41,19 +41,14 @@ struct RadioView: View {
             .navigationTitle("Radio")
         } else {
             ScrollView {
-                content
-                    .padding(.horizontal, 20)
-                    .padding(.top, 8)
-                    .padding(.bottom, 28)
+                content.padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 28)
             }
-            .navigationTitle("Radio")
             #if os(iOS)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    ProfileToolbarButton { app.isProfilePresented = true }
-                }
+            .tabRootHeader {
+                TabPageHeader(title: "Radio", inNavigationBar: true) { EmptyView() }
             }
             #endif
+            .background(.background)
         }
     }
 

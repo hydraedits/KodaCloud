@@ -63,6 +63,8 @@ final class HomeModel {
     /// Songs played often, but not for a month.
     private(set) var forgotten: [Song] = []
     private(set) var spotlight: Spotlight?
+    /// The next artists for the card, should the listener Suggest Less of the one on it.
+    private var spotlightAlternatives: [Spotlight] = []
     /// When Home last loaded, so a window coming back to it after a long while can refresh it.
     private(set) var loadedAt: Date?
     /// What's shown came from the last launch's snapshot and hasn't been refreshed yet.
@@ -236,16 +238,27 @@ final class HomeModel {
             similar = likes
         }
         if let motion {
-            let found = await Self.spotlight(from: Array(ordered.prefix(4)), photos: artistPhotos, motion: motion)
-            if found != spotlight { withAnimation(.smooth) { spotlight = found } }
+            // Artists the listener asked to hear less of are never featured.
+            let featurable = ordered.filter { !hidden.hides(ArtistRef(id: $0.artist.id, name: $0.artist.name)) }
+            let found = await Self.spotlights(from: Array(featurable.prefix(4)), photos: artistPhotos, motion: motion)
+            spotlightAlternatives = Array(found.dropFirst())
+            if found.first != spotlight { withAnimation(.smooth) { spotlight = found.first } }
         } else {
             spotlight = nil
         }
     }
 
-    /// The first of the top artists whose Apple artist has a wide moving portrait. Their pages,
+    /// Suggest Less on the Because You Play card: the artist joins Suggest Less (undone in
+    /// Settings), and the next of the top artists with a moving portrait takes the card.
+    func suggestLess(_ artist: ArtistSummary, library: Library) {
+        library.hide(artist: ArtistRef(id: artist.id, name: artist.name))
+        spotlightAlternatives.removeAll { $0.artist.id == artist.id }
+        withAnimation(.smooth) { spotlight = spotlightAlternatives.isEmpty ? nil : spotlightAlternatives.removeFirst() }
+    }
+
+    /// The top artists whose Apple artist has a wide moving portrait, in order. Their pages,
     /// already read, tell their Apple artist from others of the same name.
-    private static func spotlight(from pages: [ArtistPage], photos: [String: Artwork], motion: MotionArtwork) async -> Spotlight? {
+    private static func spotlights(from pages: [ArtistPage], photos: [String: Artwork], motion: MotionArtwork) async -> [Spotlight] {
         let found = await withTaskGroup(of: (Int, AppleArtist?).self) { group in
             for (index, page) in pages.enumerated() {
                 let id = page.artist.id, name = page.artist.name
@@ -256,12 +269,11 @@ final class HomeModel {
             for await (index, artist) in group { if let artist { byIndex[index] = artist } }
             return byIndex
         }
-        for (index, page) in pages.enumerated() {
-            guard let apple = found[index], apple.motion?.masters[.wide] != nil else { continue }
+        return pages.enumerated().compactMap { index, page in
+            guard let apple = found[index], apple.motion?.masters[.wide] != nil else { return nil }
             let artist = ArtistSummary(id: page.artist.id, name: page.artist.name, artwork: photos[page.artist.id] ?? page.artist.artwork)
             return Spotlight(artist: artist, apple: apple)
         }
-        return nil
     }
 
     static func latestShelf(_ releases: [AlbumSummary]) -> Shelf {
@@ -317,49 +329,48 @@ struct HomeView: View {
 
     var body: some View {
         ScrollView {
-            Group {
-                switch model.state {
-                case .loading:
-                    // Home's own sections from stand-in content, so loading has the page's shape.
-                    LazyVStack(alignment: .leading, spacing: 30) {
-                        sections(.placeholder)
+            VStack(spacing: 0) {
+                Group {
+                    switch model.state {
+                    case .loading:
+                        // Home's own sections from stand-in content, so loading has the page's shape.
+                        LazyVStack(alignment: .leading, spacing: 30) {
+                            sections(.placeholder)
+                        }
+                        .padding(.top, 8)
+                        .padding(.bottom, 28)
+                        .loadingPlaceholder()
+                    case .failed(let message):
+                        ContentUnavailableView {
+                            Label("Couldn't Load", systemImage: "wifi.exclamationmark")
+                        } description: {
+                            Text(message)
+                        } actions: {
+                            Button("Try Again") { Task { await load() } }
+                                .buttonStyle(.glass)
+                        }
+                        .frame(minHeight: 400)
+                    case .loaded(let content):
+                        // Moods and genres live on Search, as tiles; Home leads with what is yours.
+                        LazyVStack(alignment: .leading, spacing: 30) {
+                            sections(content)
+                        }
+                        .padding(.top, 8)
+                        .padding(.bottom, 28)
+                        .transition(.opacity)
                     }
-                    .padding(.top, 8)
-                    .padding(.bottom, 28)
-                    .loadingPlaceholder()
-                case .failed(let message):
-                    ContentUnavailableView {
-                        Label("Couldn't Load", systemImage: "wifi.exclamationmark")
-                    } description: {
-                        Text(message)
-                    } actions: {
-                        Button("Try Again") { Task { await load() } }
-                            .buttonStyle(.glass)
-                    }
-                    .frame(minHeight: 400)
-                case .loaded(let content):
-                    // Moods and genres live on Search, as tiles; Home leads with what is yours.
-                    LazyVStack(alignment: .leading, spacing: 30) {
-                        sections(content)
-                    }
-                    .padding(.top, 8)
-                    .padding(.bottom, 28)
-                    .transition(.opacity)
                 }
-            }
             .animation(.smooth, value: model.state.value == nil)
-        }
-        .navigationTitle(greeting)
-        #if os(iOS)
-        .toolbar {
-            if app.settings.videoModeEnabled {
-                ToolbarItem(placement: .topBarLeading) { ModeToggle() }
             }
-            ToolbarItem(placement: .topBarTrailing) {
+        }
+        #if os(iOS)
+        .tabRootHeader {
+            TabPageHeader(title: "Home", showsModeSelector: app.settings.videoModeEnabled, inNavigationBar: true) {
                 ProfileToolbarButton { app.isProfilePresented = true }
             }
         }
         #endif
+        .background(.background)
         .refreshable {
             await app.music.clearPageCache()
             await load()
@@ -405,7 +416,8 @@ struct HomeView: View {
                 }
             }
         }
-        if let spotlight = model.spotlight {
+        if let spotlight = model.spotlight,
+           !library.isHidden(artist: ArtistRef(id: spotlight.artist.id, name: spotlight.artist.name)) {
             ArtistSpotlight(spotlight: spotlight)
                 .padding(.horizontal, 20)
                 .transition(.opacity)
@@ -466,14 +478,7 @@ struct HomeView: View {
         await app.loadHome(model)
     }
 
-    private var greeting: String {
-        switch Calendar.current.component(.hour, from: Date()) {
-        case 5..<12: "Good morning"
-        case 12..<17: "Good afternoon"
-        case 17..<22: "Good evening"
-        default: "Up late"
-        }
-    }
+
 }
 
 // MARK: - Spotlight
@@ -483,6 +488,8 @@ struct HomeView: View {
 /// page, zooming out of the card.
 struct ArtistSpotlight: View {
     let spotlight: HomeModel.Spotlight
+    @Environment(AppModel.self) private var app
+    @Environment(Library.self) private var library
     @State private var onScreen = false
 
     var body: some View {
@@ -522,7 +529,11 @@ struct ArtistSpotlight: View {
         }
         .buttonStyle(.plain)
         .onScrollVisibilityChange(threshold: 0.5) { onScreen = $0 }
-        .contextMenu { CollectionMenuItems(item: .artist(artist)) } preview: { CollectionPreview(item: .artist(artist)) }
+        .contextMenu {
+            CollectionMenuItems(item: .artist(artist))
+            Divider()
+            Button("Suggest Less", systemImage: "hand.thumbsdown") { app.home.suggestLess(artist, library: library) }
+        } preview: { CollectionPreview(item: .artist(artist)) }
         .accessibilityLabel("\(artist.name), because you play them")
     }
 

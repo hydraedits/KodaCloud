@@ -13,7 +13,7 @@ KodaCloud is hydraedits' iKoda fork. Use this file for the shared Codex/Claude w
 
 ## Preserve the fork
 
-- Preserve the native iKoda/Apple Music-style interface unless the issue requests a UI change. Prefer native SwiftUI controls and follow surrounding code.
+- Preserve the native iKoda/Apple Music-style interface unless the issue requests a UI change. Prefer native SwiftUI controls and follow surrounding code. Read `docs/UI-REGRESSIONS.md` before changing phone headers, navigation, Search or Library. Preserve the recorded owner requirements; a new layout refactor is not permission to revert them. Verify affected entry, scroll, search and return paths on the installed build before marking them verified.
 - Preserve the existing AVQueuePlayer, Now Playing, remote commands, app groups, widgets, and YouTube Music integration. Lock Screen, Control Center, Dynamic Island, Bluetooth, and CarPlay need appropriate device testing; successful compilation is not proof.
 - SoundCloud songs keep `sc:` IDs, original upload identity, share URLs, and high-quality source artwork even when YouTube supplies fallback audio. Never send SoundCloud IDs into YouTube account writes/history/playlists.
 - Preserve complete Likes pagination, profile/account isolation, Keychain-only token storage, and durable outbox/settling behavior for two-way Likes. A failed or partial fetch must not erase a library.
