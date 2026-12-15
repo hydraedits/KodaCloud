@@ -272,6 +272,18 @@ public final class YouTubeMusic: Sendable {
         return Pages.search(try await api.music("search", payload, signing: signing))
     }
 
+    /// Shared category art is public catalogue data, independent of account/channel routing.
+    public func categoryPortrait(for name: String) async throws -> Artwork? {
+        let result = try await search(name, filter: .artists, signing: .anonymous)
+        func key(_ value: String) -> String {
+            value.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+                .filter { $0.isLetter || $0.isNumber }
+        }
+        var artists = result.artists
+        if case .artist(let artist) = result.top { artists.insert(artist, at: 0) }
+        return artists.first { key($0.name) == key(name) && $0.artwork != nil }?.artwork
+    }
+
     public func suggestions(_ query: String) async throws -> [String] {
         let root = try await api.music("music/get_search_suggestions", ["input": query])
         return root.objects("searchSuggestionRenderer").map { $0["suggestion"].text }.filter { !$0.isEmpty }

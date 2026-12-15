@@ -40,7 +40,7 @@ private final class FallbackSearchProtocol: URLProtocol, @unchecked Sendable {
 }
 
 struct FallbackSearchAccountTests {
-    @Test func publicFallbackOmitsAccountRoutingWhileNormalSearchKeepsTheSelectedChannel() async throws {
+    @Test func publicCatalogueLookupsOmitAccountRoutingWhileNormalSearchKeepsTheSelectedChannel() async throws {
         let accounts = AccountSessions()
         let selection = try #require(YouTubeAccountSelection(authUser: 1, datasyncId: "2002||1001"))
         let session = AccountSession(profileID: UUID(), cookies: YouTubeCookies(header: "SID=fixture; SAPISID=fixture"), selection: selection)
@@ -54,7 +54,10 @@ struct FallbackSearchAccountTests {
             defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
             let music = YouTubeMusic(session: URLSession(configuration: config), defaultsSuite: suite, accounts: accounts)
             for filter in [SearchFilter.songs, .all] {
-                if mode == "anonymous" { _ = try await music.searchForFallback("2hollis trauma", filter: filter) }
+                if mode == "anonymous" {
+                    _ = try await music.searchForFallback("2hollis trauma", filter: filter)
+                    _ = try await music.categoryPortrait(for: "ROSALÍA")
+                }
                 else { _ = try await music.search("2hollis trauma", filter: filter) }
             }
         }

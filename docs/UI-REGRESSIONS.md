@@ -20,7 +20,7 @@ Implementation trap: custom `.largeTitle` toolbar text at both ends made glyphs 
 - Preserve smooth glass transitions, comfortable text padding and spacing between result sections. No flickering or a selection that visually moves without updating its binding.
 - The title and field stay still only during pull-down bounce at the very top. Normal scrolling moves the title away and docks the field. No opaque rectangle appears during scrolling or activation.
 - Search Cancel matches the Home profile circle's size/position. Full SoundCloud results have a working return to All Results and a consistent heading chevron.
-- Category photos fill their tile, preserve faces/headroom as far as the source allows, and fade in already positioned. No unsupported blank Podcast destination or redundant Moods hub.
+- Category photos fill their tile, preserve faces/headroom as far as the source allows, and fade in already positioned. No unsupported blank Podcast destination or redundant Moods hub. Shared portraits use public catalogue requests without account/channel routing. Pace first-load lookups, retain exact artist matching (including top artist cards), and check both initial loading and revisiting Search while signed in.
 
 ## Scrolling and motion
 
