@@ -54,7 +54,7 @@ public final class Player {
     public private(set) var duration: TimeInterval = 0
     /// Keep playing related songs when the queue runs out.
     public var autoplay = true {
-        didSet { persistSettings() }
+        didSet { persistSettings(); updateRemoteCommandState() }
     }
     /// Bring loud masters down to YouTube's loudness target, so songs play at a similar volume.
     public var normalizesVolume = true {
@@ -556,6 +556,7 @@ public final class Player {
         duration = 0
         timeAnchor = TimeAnchor(position: 0, date: Date(), rate: 0)
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        updateRemoteCommandState()
         persistQueue()
     }
 
@@ -643,7 +644,7 @@ public final class Player {
             isBuffering = false
             wantsToPlay = false
         default:
-            phase = .failed("Couldn't load this song. Check your connection and try again.")
+            phase = .failed((error as? SoundCloudError)?.errorDescription ?? "Couldn't load this song. Check your connection and try again.")
             isBuffering = false
             wantsToPlay = false
         }
@@ -1611,6 +1612,11 @@ public final class Player {
 
     private func updateRemoteCommandState() {
         let center = MPRemoteCommandCenter.shared()
+        // CarPlay and other system remotes must be able to leave an unloaded/failed item.
+        // Availability follows the queue, never AVPlayer's loaded item count or ready phase.
+        center.nextTrackCommand.isEnabled = queue.current != nil && (queue.peekNext(automatic: false) != nil || autoplay)
+        center.previousTrackCommand.isEnabled = queue.current != nil
+        center.changePlaybackPositionCommand.isEnabled = canSeek
         center.changeShuffleModeCommand.currentShuffleType = queue.isShuffled ? .items : .off
         center.changeRepeatModeCommand.currentRepeatType = switch queue.repeatMode { case .off: .off; case .all: .all; case .one: .one }
     }
@@ -1619,6 +1625,7 @@ public final class Player {
         let infoCenter = MPNowPlayingInfoCenter.default()
         guard let song = queue.current?.song else {
             infoCenter.nowPlayingInfo = nil
+            updateRemoteCommandState()
             return
         }
         var info = infoCenter.nowPlayingInfo ?? [:]
