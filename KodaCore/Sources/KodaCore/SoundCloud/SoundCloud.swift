@@ -172,25 +172,9 @@ public enum SoundCloudRules {
 
     /// Matching never silently substitutes a live, sped-up or otherwise different version.
     public static func fallbackMatch(original: Song, candidates: [Song]) -> Song? {
-        func words(_ text: String) -> Set<String> {
-            Set(text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
-                .split { !$0.isLetter && !$0.isNumber }.map(String.init).filter { !["official", "audio", "video", "lyrics"].contains($0) })
-        }
-        let versions: Set<String> = ["live", "remix", "cover", "instrumental", "sped", "slowed", "nightcore", "acoustic", "edit", "remaster"]
-        func titleWords(_ song: Song) -> Set<String> {
-            let parts = song.title.replacingOccurrences(of: " – ", with: " - ").replacingOccurrences(of: " — ", with: " - ").components(separatedBy: " - ")
-            let title = parts.count > 1 && words(parts[0]) == words(song.artistLine) ? parts.dropFirst().joined(separator: " - ") : song.title
-            return Set(words(title).map { $0 == "remastered" ? "remaster" : $0 })
-        }
-        let title = titleWords(original), artist = words(original.artistLine)
-        return candidates.filter { candidate in
-            let candidateTitle = titleWords(candidate), candidateArtist = words(candidate.artistLine)
-            guard !title.isEmpty, !artist.isEmpty,
-                  title.intersection(versions) == candidateTitle.intersection(versions),
-                  Double(title.intersection(candidateTitle).count) / Double(title.count) >= 0.85,
-                  Double(artist.intersection(candidateArtist).count) / Double(artist.count) >= 0.7 else { return false }
-            if let a = original.duration, let b = candidate.duration, a > 0, b > 0 { return abs(a - b) <= max(4, a * 0.03) }
-            return false
+        candidates.filter {
+            fallbackTextMatches(original: original, candidate: $0)
+                && fallbackDurationMatches(original: original.duration, candidate: $0.duration)
         }.min { abs(($0.duration ?? 0) - (original.duration ?? 0)) < abs(($1.duration ?? 0) - (original.duration ?? 0)) }
     }
 }
@@ -445,12 +429,11 @@ public actor SoundCloudClient {
         do { return try await stream(for: song, quality: quality) }
         catch is CancellationError { throw CancellationError() }
         catch {
-            let found = try await youtube.search("\(song.artistLine) \(song.title)", filter: .songs)
-            guard let match = SoundCloudRules.fallbackMatch(original: song, candidates: found.songs + found.videos) else { throw SoundCloudError.noMatch }
-            var stream = try await youtube.stream(for: match.id, quality: quality)
-            // The cache and queue remain the original SoundCloud upload, including its artwork.
-            stream.videoId = song.id
-            return stream
+            return try await SoundCloudFallback.resolve(original: song, search: { query, filter in
+                try await youtube.search(query, filter: filter)
+            }, stream: { id in
+                try await youtube.stream(for: id, quality: quality)
+            })
         }
     }
 }
