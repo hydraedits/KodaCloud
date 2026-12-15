@@ -53,14 +53,6 @@ struct LibraryCollectionsView: View {
             case .playlists:
                 // As Music lists them: one list, a larger cover and the name, no sections. New
                 // Playlist is the + beside the sort button.
-                if app.roster.active.isSignedIn, matches == nil {
-                    NavigationLink { YouTubeAccountPlaylistsView() } label: {
-                        playlistRow(title: "YouTube Playlists") {
-                            RoundedRectangle(cornerRadius: 6).fill(.quaternary)
-                                .overlay { Image(systemName: "play.rectangle.fill").font(.title2).foregroundStyle(.tint) }
-                        }
-                    }
-                }
                 let local = ordered(matches?.userPlaylists ?? library.userPlaylists, title: { $0.name }, artist: { $0.name })
                 let saved = ordered(matches?.playlists ?? library.playlists, title: { $0.title }, artist: { $0.subtitle ?? "" })
                 if local.isEmpty && saved.isEmpty { empty(symbol: "music.note.list") }
