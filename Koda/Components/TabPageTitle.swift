@@ -92,23 +92,28 @@ private struct StatusBarEdge: ViewModifier {
     }
 }
 
-/// A soft edge as tall as the status bar: content blurs and dims behind the clock, clearing at
-/// the status bar's foot. It sits under the bar, so the header in the large-title slot is untouched.
+/// A soft edge as tall as the status bar, matched to Music: a lens-like blur that deepens steadily
+/// towards the top of the screen, over a gentle dim. It sits under the bar, so the header in the
+/// large-title slot is untouched.
 struct StatusBarEdgeEffect: View {
     var body: some View {
-        // Measured against Music on device: fully blurred to the island's foot, clear just above the
-        // status bar's own bottom, and dimmed to about half.
         VStack(spacing: 0) {
-            // One fade for both, so the dimming covers the grey the material lends a black page.
             ZStack {
-                Rectangle().fill(.ultraThinMaterial)
-                Color(.systemBackground).opacity(0.55)
+                // The filter never quite reaches no blur at its foot, so the last stretch fades
+                // out rather than ending on a line.
+                ProgressiveBlur(maxRadius: 14)
+                    .mask(LinearGradient(stops: [.init(color: .black, location: 0),
+                                                 .init(color: .black, location: 0.55),
+                                                 .init(color: .clear, location: 1)],
+                                         startPoint: .top, endPoint: .bottom))
+                // Music dims the very top to a little under half, easing off with the blur.
+                LinearGradient(stops: [.init(color: Color(.systemBackground).opacity(0.5), location: 0),
+                                       .init(color: Color(.systemBackground).opacity(0.3), location: 0.35),
+                                       .init(color: Color(.systemBackground).opacity(0.1), location: 0.7),
+                                       .init(color: .clear, location: 1)],
+                               startPoint: .top, endPoint: .bottom)
             }
-            .mask(LinearGradient(stops: [.init(color: .black, location: 0),
-                                         .init(color: .black, location: 0.6),
-                                         .init(color: .clear, location: 0.85)],
-                                 startPoint: .top, endPoint: .bottom))
-            .frame(height: Self.statusBarHeight)
+            .frame(height: Self.statusBarHeight + 6)
             Spacer(minLength: 0)
         }
         .ignoresSafeArea(edges: .top)
@@ -120,6 +125,84 @@ struct StatusBarEdgeEffect: View {
         UIApplication.shared.connectedScenes.lazy
             .compactMap { ($0 as? UIWindowScene)?.keyWindow?.safeAreaInsets.top }
             .first ?? 54
+    }
+}
+
+/// A blur whose radius runs from `maxRadius` at the top to nothing at the bottom.
+///
+/// The owner's one approved exception to "no hacks": public materials only blur evenly (with a
+/// tint), and fading one out reads as a hard band. This is the private Core Animation
+/// `variableBlur` filter the system's own scroll edge effect is drawn with, set on a plain blur
+/// view's backdrop. Every private step is checked: if iOS stops providing it, nothing is drawn,
+/// rather than a crash or a flat blur.
+private struct ProgressiveBlur: UIViewRepresentable {
+    let maxRadius: CGFloat
+
+    func makeUIView(context: Context) -> VariableBlurView { VariableBlurView(maxRadius: maxRadius) }
+    func updateUIView(_ view: VariableBlurView, context: Context) {}
+}
+
+final class VariableBlurView: UIVisualEffectView {
+    private let filter: NSObject?
+
+    init(maxRadius: CGFloat) {
+        filter = Self.makeFilter(radius: maxRadius)
+        super.init(effect: UIBlurEffect(style: .regular))
+        isUserInteractionEnabled = false
+        if filter == nil { isHidden = true }
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        apply()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        apply()
+    }
+
+    /// UIKit can rebuild the backdrop's filters (trait changes), so this is reapplied as needed.
+    private func apply() {
+        guard let filter else { return }
+        guard let backdrop = subviews.first,
+              String(describing: type(of: backdrop.layer)).contains("Backdrop") else {
+            isHidden = true
+            return
+        }
+        if (backdrop.layer.filters?.first as? NSObject) !== filter { backdrop.layer.filters = [filter] }
+        // The blur view's own tint and content layers would add the grey a material has.
+        for view in subviews.dropFirst() where !view.isHidden { view.isHidden = true }
+    }
+
+    private static func makeFilter(radius: CGFloat) -> NSObject? {
+        let make = NSSelectorFromString("filterWithType:")
+        guard let type = NSClassFromString("CAFilter") as? NSObject.Type, type.responds(to: make),
+              let filter = type.perform(make, with: "variableBlur")?.takeUnretainedValue() as? NSObject,
+              let mask = gradientMask() else { return nil }
+        filter.setValue(radius, forKey: "inputRadius")
+        filter.setValue(mask, forKey: "inputMaskImage")
+        filter.setValue(true, forKey: "inputNormalizeEdges")
+        return filter
+    }
+
+    /// How strongly each row is blurred: full at the top of the view, falling away quickly so the
+    /// lower half is only lightly softened.
+    private static func gradientMask() -> CGImage? {
+        let rows = 64
+        var pixels = [UInt8](repeating: 0, count: rows * 4)
+        for row in 0..<rows {
+            let t = Double(row) / Double(rows - 1)
+            let eased = (1 - t) * (1 - t)
+            pixels[row * 4 + 3] = UInt8((eased * 255).rounded())
+        }
+        guard let provider = CGDataProvider(data: Data(pixels) as CFData) else { return nil }
+        return CGImage(width: 1, height: rows, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 4,
+                       space: CGColorSpaceCreateDeviceRGB(),
+                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                       provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
     }
 }
 
