@@ -64,12 +64,65 @@ extension View {
                     header().frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
+            // The bar is empty once the header scrolls away, so its edge effect would only blur a
+            // band of nothing. Like Music, the blur covers the status bar and ends under the island.
+            .modifier(StatusBarEdge())
     }
 
     /// Browsing has no compact replacement title. Selection keeps its actionable count.
     func libraryPageTitle(_ title: String, expanded: Bool = true) -> some View {
         navigationTitle(expanded ? "" : title)
             .toolbarTitleDisplayMode(.inline)
+    }
+}
+
+/// Swaps the bar's tall edge effect for one as tall as the status bar, shown once content is under it.
+private struct StatusBarEdge: ViewModifier {
+    @State private var scrolled = false
+
+    func body(content: Content) -> some View {
+        content
+            .scrollEdgeEffectHidden(true, for: .top)
+            .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 1 } action: { _, now in
+                scrolled = now
+            }
+            .overlay(alignment: .top) {
+                StatusBarEdgeEffect().opacity(scrolled ? 1 : 0).animation(.easeOut(duration: 0.2), value: scrolled)
+            }
+    }
+}
+
+/// A soft edge as tall as the status bar: content blurs and dims behind the clock, clearing just
+/// below the Dynamic Island. It sits under the bar, so the header in the large-title slot is untouched.
+struct StatusBarEdgeEffect: View {
+    /// How far past the status bar the blur takes to clear.
+    private static let fade: CGFloat = 14
+
+    var body: some View {
+        let height = Self.statusBarHeight + Self.fade
+        let solid = Self.statusBarHeight * 0.6 / height
+        VStack(spacing: 0) {
+            ZStack {
+                Rectangle().fill(.ultraThinMaterial)
+                    .mask(LinearGradient(stops: [.init(color: .black, location: 0),
+                                                 .init(color: .black, location: solid),
+                                                 .init(color: .clear, location: 1)],
+                                         startPoint: .top, endPoint: .bottom))
+                LinearGradient(colors: [Color(.systemBackground).opacity(0.7), .clear],
+                               startPoint: .top, endPoint: .bottom)
+            }
+            .frame(height: height)
+            Spacer(minLength: 0)
+        }
+        .ignoresSafeArea(edges: .top)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private static var statusBarHeight: CGFloat {
+        UIApplication.shared.connectedScenes.lazy
+            .compactMap { ($0 as? UIWindowScene)?.keyWindow?.safeAreaInsets.top }
+            .first ?? 54
     }
 }
 
