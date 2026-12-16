@@ -87,7 +87,10 @@ final class HeaderSearchUITests: XCTestCase {
         XCTAssertGreaterThan(sharpness, 1, "The initial heading must be visibly rendered")
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.47))
-        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
+        // A 250 pt/s “slow” flick can coast past the header after release. This is
+        // a partial-position image check, so move slowly enough to stop in that position.
+        start.press(forDuration: 0.05, thenDragTo: end,
+                    withVelocity: XCUIGestureVelocity(rawValue: 45), thenHoldForDuration: 0.6)
         screenshot(name)
         let scrolled = lowerTitleSharpness(title)
         XCTAssertGreaterThan(scrolled, sharpness * 0.6,
@@ -117,6 +120,7 @@ final class HeaderSearchUITests: XCTestCase {
         let profile = app.buttons["home.profile"]
         profile.press(forDuration: 1.2)
         XCTAssertTrue(app.buttons["Add Profile…"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.navigationBars["Profile"].exists, "A hold must open the menu, not run the primary tap")
         screenshot("profile-hold-preview")
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.3)).tap()
         profile.tap()
@@ -236,6 +240,15 @@ final class HeaderSearchUITests: XCTestCase {
             assertSelectedFilterLabelVisible(filter, in: app)
         }
         screenshot("search-before-cancel")
+        let resultFieldFrame = fieldBar.frame
+        let resultFilterFrame = filters.frame
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -120)),
+                    withVelocity: XCUIGestureVelocity(rawValue: 45), thenHoldForDuration: 0.6)
+        XCTAssertEqual(fieldBar.frame.minY, resultFieldFrame.minY, accuracy: 0.5)
+        XCTAssertEqual(filters.frame.minY, resultFilterFrame.minY, accuracy: 0.5)
+        assertSelectedFilterLabelVisible(filters.buttons["All"], in: app)
+        screenshot("search-filter-backdrop-scrolled")
         cancel.tap()
         XCTAssertTrue(app.descendants(matching: .any)["root.title.Search"].firstMatch.waitForExistence(timeout: 5))
         XCTAssertFalse((field.value as? String ?? "").localizedCaseInsensitiveContains("zedd clarity"))

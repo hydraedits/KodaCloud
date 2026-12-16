@@ -232,6 +232,24 @@ struct SearchView: View {
                     .accessibilityHidden(searchActive || headerTravel >= titleHeight)
                 searchControls.padding(.bottom, 6)
             }
+            .background {
+                if searchActive {
+                    // One native bar material backs the field and the whole scope/filter row.
+                    // Fade its foot so results blur underneath without an opaque hard band.
+                    Rectangle().fill(.bar)
+                        .mask {
+                            VStack(spacing: 0) {
+                                Color.black
+                                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                                    .frame(height: 16)
+                            }
+                        }
+                        .padding(.bottom, -16)
+                        .ignoresSafeArea(edges: .top)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
             .offset(y: -headerTravel)
             .frame(maxHeight: .infinity, alignment: .top)
