@@ -739,7 +739,6 @@ private struct SearchCollectionCard: View {
     let width: CGFloat
     @Environment(AppModel.self) private var app
     @Environment(\.routeZoom) private var zoom
-    @Environment(\.routeZoomState) private var zoomState
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -751,7 +750,6 @@ private struct SearchCollectionCard: View {
         #if os(iOS)
         SearchCardHost(content: AnyView(card.appEnvironment(app)
             .environment(\.routeZoom, zoom)
-            .environment(\.routeZoomState, zoomState)
             .environment(\.colorScheme, colorScheme)
             .environment(\.dynamicTypeSize, dynamicTypeSize)), width: cardWidth,
                        item: item, app: app, preview: AnyView(CollectionPreview(item: item)

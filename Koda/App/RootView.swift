@@ -64,7 +64,9 @@ struct RootView: View {
                 }
                 Tab(value: AppTab.search, role: .search) {
                     NavigationStack(path: $searchPath) {
-                        SearchView().routeDestinations()
+                        // SwiftUI zoom can retain gesture ownership after an interrupted return.
+                        // Keep Search on the native push/edge-pop path; holds keep their previews.
+                        SearchView().routeDestinations(zoomCollections: false)
                     }.scrollIndicatorPriority(revision: searchPath.hashValue)
                 }
             } else {
