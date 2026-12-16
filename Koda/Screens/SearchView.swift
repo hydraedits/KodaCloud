@@ -56,21 +56,22 @@ final class SearchModel {
         suggestions = Array(found.prefix(8))
     }
 
-    func search(_ text: String, music: YouTubeMusic) async {
+    func search(_ text: String, music: YouTubeMusic, library: Library) async {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         query = trimmed
         submitted = trimmed
         suggestions = []
-        await run(music: music)
+        await run(music: music, library: library)
     }
 
     private enum ProviderResult: Sendable {
         case youtube(SearchResults?)
+        case youtubeSongs(SearchResults?)
         case soundcloud([Song]?)
     }
 
-    func run(music: YouTubeMusic) async {
+    func run(music: YouTubeMusic, library: Library) async {
         guard let submitted, query.trimmingCharacters(in: .whitespacesAndNewlines) == submitted else { return }
         let request = MusicSearchRequest(query: submitted, scope: scope, filter: filter)
         let token = UUID()
@@ -78,10 +79,20 @@ final class SearchModel {
         results = request.searchesYouTube ? .loading : nil
         soundCloudResults = request.searchesSoundCloud ? .loading : nil
         let soundCloud = guestSoundCloud
-        // Each provider can finish independently; a slow or failed one must not hold up the other.
+        let stats = library.songStats.values.sorted { $0.lastPlayed > $1.lastPlayed }
+        let personal = SearchPersonalization(liked: library.liked, history: library.recent + stats.map(\.song),
+                                             playCounts: library.songStats.mapValues(\.plays))
+        let needsSongs = request.searchesYouTube && request.filter == .all && request.query.split(whereSeparator: \.isWhitespace).count >= 2
+        var youtubeBase: SearchResults?
+        var youtubeSongs: SearchResults?
+        var youtubeFinished = false
+        var songsFinished = !needsSongs
+        // Provider responses remain independent. A Songs request can find an exact recording
+        // omitted from All's initial card, without waiting for either provider's other results.
         await withTaskGroup(of: ProviderResult.self) { group in
             if request.searchesYouTube {
                 group.addTask { .youtube(try? await music.search(request.query, filter: request.filter)) }
+                if needsSongs { group.addTask { .youtubeSongs(try? await music.search(request.query, filter: .songs)) } }
             }
             if request.searchesSoundCloud {
                 group.addTask { .soundcloud(try? await soundCloud.search(request.query)) }
@@ -90,9 +101,22 @@ final class SearchModel {
                 guard generation == token, !Task.isCancelled else { group.cancelAll(); return }
                 switch response {
                 case .youtube(let found):
-                    results = found.map { .loaded($0) } ?? .failed("YouTube could not be reached. Try again.")
+                    youtubeBase = found
+                    youtubeFinished = true
+                case .youtubeSongs(let found):
+                    youtubeSongs = found
+                    songsFinished = true
                 case .soundcloud(let found):
-                    soundCloudResults = found.map { .loaded($0) } ?? .failed("SoundCloud could not be reached. Try again.")
+                    soundCloudResults = found.map { .loaded(SearchRanking.songs($0, query: request.query, personal: personal, source: .soundcloud)) }
+                        ?? .failed("SoundCloud could not be reached. Try again.")
+                }
+                if request.searchesYouTube {
+                    if youtubeBase != nil || youtubeSongs != nil {
+                        let found = SearchRanking.combining(youtubeBase, songs: youtubeSongs)
+                        results = .loaded(SearchRanking.results(found, query: request.query, filter: request.filter, personal: personal))
+                    } else if youtubeFinished && songsFinished {
+                        results = .failed("YouTube could not be reached. Try again.")
+                    }
                 }
             }
         }
@@ -181,10 +205,19 @@ struct SearchView: View {
             withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { searchActive = true; showsSearch = true }
         }
         .onChange(of: [model.scope.rawValue, model.filter.rawValue]) {
-            Task { await model.run(music: app.music) }
+            Task { await model.run(music: app.music, library: library) }
         }
         .onChange(of: model.scope) { _, scope in if scope != .soundcloud { returnScope = nil } }
         .onChange(of: model.query) { _, text in if text.isEmpty { model.clear() } }
+        .onChange(of: app.roster.activeID) {
+            // Discard the previous profile's results and preference snapshot immediately.
+            fieldFocused = false
+            searchActive = false
+            showsSearch = false
+            returnScope = nil
+            model.query = ""
+            model.clear()
+        }
         .task(id: [model.query, model.scope.rawValue]) { await model.suggest(music: app.music) }
         .task { await model.loadMoods(music: app.music) }
     }
@@ -306,7 +339,7 @@ struct SearchView: View {
         searchActive = true
         showsSearch = true
         if app.settings.savesSearchHistory { library.recordSearch(text) }
-        Task { await model.search(text, music: app.music) }
+        Task { await model.search(text, music: app.music, library: library) }
     }
 
     private var suggestionsRows: some View {
@@ -442,6 +475,7 @@ struct MoodTile: View {
 
 struct SearchResultsView: View {
     @Bindable var model: SearchModel
+    @Environment(Library.self) private var library
     var showSoundCloud: (() -> Void)? = nil
     @Environment(AppModel.self) private var app
     @Environment(Player.self) private var player
@@ -450,7 +484,7 @@ struct SearchResultsView: View {
         Group {
             if let results = model.results {
                 if model.scope == .catalog { SectionHeader(title: "YouTube Music").padding(.bottom, 6).listRowSeparator(.hidden) }
-                AsyncContent(state: results, retry: { await model.run(music: app.music) }) { found in
+                AsyncContent(state: results, retry: { await model.run(music: app.music, library: library) }) { found in
                     if found.isEmpty { ContentUnavailableView.search(text: model.submitted ?? "") }
                     else { content(found) }
                 }
@@ -468,7 +502,7 @@ struct SearchResultsView: View {
                     .foregroundStyle(.primary).accessibilityLabel("Show all SoundCloud results")
                     .listRowSeparator(.hidden)
                 }
-                AsyncContent(state: uploads, retry: { await model.run(music: app.music) }) { songs in
+                AsyncContent(state: uploads, retry: { await model.run(music: app.music, library: library) }) { songs in
                     if songs.isEmpty { Text("No SoundCloud tracks found.").foregroundStyle(.secondary) }
                     ForEach(Array(songs.prefix(model.scope == .soundcloud ? 40 : 5))) { song in
                         SongRow(song: song) { player.play([song]) }

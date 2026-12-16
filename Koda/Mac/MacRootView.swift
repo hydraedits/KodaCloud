@@ -213,6 +213,8 @@ struct MacRootView: View {
         // Pages opened in another profile (its playlists, its liked songs) aren't this one's.
         .onChange(of: model.roster.activeID) {
             closeNowPlaying()
+            search.query = ""
+            search.clear()
             paths = [:]
             if case .userPlaylist = section { section = .home }
             if case .pinned = section { section = .home }
@@ -686,7 +688,7 @@ struct MacRootView: View {
         paths[.search] = []
         closeNowPlaying()
         section = .search
-        Task { await search.search(text, music: model.music) }
+        Task { await search.search(text, music: model.music, library: model.library) }
     }
 }
 

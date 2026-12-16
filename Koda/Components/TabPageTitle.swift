@@ -54,25 +54,68 @@ extension View {
 
 #if os(iOS)
 extension View {
-    /// The native bar stays present across navigation; the whole root row scrolls in its large-title slot.
+    /// Keep controls in the interactive toolbar host, with the whole row following scroll.
     func tabRootHeader<Header: View>(@ViewBuilder header: () -> Header) -> some View {
-        navigationTitle("")
-            .toolbarTitleDisplayMode(.inlineLarge)
-            .toolbar(.visible, for: .navigationBar)
-            .toolbar {
-                ToolbarItem(placement: .largeTitle) {
-                    header().frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-            // The bar is empty once the header scrolls away, so its edge effect would only blur a
-            // band of nothing. Like Music, the blur covers the status bar and ends under the island.
-            .modifier(StatusBarEdge())
+        modifier(InteractiveTabRootHeader(header: header()))
     }
 
     /// Browsing has no compact replacement title. Selection keeps its actionable count.
     func libraryPageTitle(_ title: String, expanded: Bool = true) -> some View {
         navigationTitle(expanded ? "" : title)
             .toolbarTitleDisplayMode(.inline)
+    }
+}
+
+/// The large-title toolbar slot can render controls without receiving their touches.
+/// A principal item is interactive; moving/clipping its entire row preserves the scrolling
+/// title/profile/Edit layout and leaves the native bar present across push and Back.
+private struct InteractiveTabRootHeader<Header: View>: ViewModifier {
+    let header: Header
+    @State private var scrollOffset: CGFloat = 0
+    @State private var restingOffset: CGFloat?
+    @State private var hasInteracted = false
+    @State private var rowHeight: CGFloat = 44
+    @State private var pageWidth: CGFloat = 390
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pageWidth = max(44, $0) }
+            .navigationTitle("")
+            .toolbarTitleDisplayMode(.inline)
+            .toolbar(.visible, for: .navigationBar)
+            .toolbarBackground(.hidden, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    header
+                        .frame(width: max(44, pageWidth - 40), alignment: .leading)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { rowHeight = max(44, $0) }
+                        .offset(y: -min(max(0, scrollOffset), rowHeight))
+                        .frame(height: rowHeight, alignment: .top)
+                        .clipped()
+                        .allowsHitTesting(scrollOffset < rowHeight)
+                        .accessibilityHidden(scrollOffset >= rowHeight)
+                }
+            }
+            .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, value in
+                // The first resting offset includes this container's native bar insets.
+                // Only movement away from that resting position should move the header.
+                if restingOffset == nil || !hasInteracted { restingOffset = value }
+                scrollOffset = max(0, value - (restingOffset ?? value))
+            }
+            .onScrollPhaseChange { _, phase in
+                if phase == .tracking || phase == .interacting { hasInteracted = true }
+            }
+            .onChange(of: pageWidth, initial: true) { _, _ in diagnoseHeader() }
+            .onChange(of: scrollOffset >= rowHeight) { _, _ in diagnoseHeader() }
+            .modifier(StatusBarEdge())
+    }
+
+    private func diagnoseHeader() {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["KODA_PROFILE_DIAGNOSTICS"] == "1" {
+            print("ROOT_HEADER width=\(pageWidth) height=\(rowHeight) offset=\(scrollOffset) visible=\(scrollOffset < rowHeight)")
+        }
+        #endif
     }
 }
 

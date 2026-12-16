@@ -138,7 +138,21 @@ struct ProfileToolbarButton: View {
     @State private var switches = 0
 
     var body: some View {
-        Menu {
+        Button {
+            #if DEBUG
+            if ProcessInfo.processInfo.environment["KODA_PROFILE_DIAGNOSTICS"] == "1" { print("PROFILE_TAP") }
+            #endif
+            open()
+        } label: {
+            AvatarView(size: 32)
+                .clipShape(.circle)
+                .frame(width: 44, height: 44)
+        }
+        .buttonStyle(.plain)
+        .frame(width: 44, height: 44)
+        .glassEffect(.regular.interactive(), in: .circle)
+        .contentShape(.circle)
+        .contextMenu {
             if let back = app.quickSwitchTarget {
                 Button("Switch to \(back.displayName)", systemImage: "arrow.left.arrow.right") {
                     switches += 1
@@ -162,18 +176,7 @@ struct ProfileToolbarButton: View {
                 }
             }
             Button("Add Profile…", systemImage: "person.badge.plus") { app.isAddingProfile = true }
-        } label: {
-            AvatarView(size: 32)
-                .clipShape(.circle)
-                .frame(width: 44, height: 44)
-        } primaryAction: {
-            open()
         }
-        .menuIndicator(.hidden)
-        .buttonStyle(.plain)
-        .frame(width: 44, height: 44)
-        .glassEffect(.regular.interactive(), in: .circle)
-        .contentShape(.circle)
         .sensoryFeedback(.selection, trigger: switches)
         .accessibilityLabel("Profile and Settings, \(app.roster.active.displayName)")
         .accessibilityHint("Touch and hold to switch profile")

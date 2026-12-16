@@ -116,6 +116,7 @@ struct FlowLayout: Layout {
 /// beside its songs, then albums, artists and playlists as shelves.
 struct MacSearchResultsView: View {
     @Bindable var model: SearchModel
+    @Environment(Library.self) private var library
     @Environment(AppModel.self) private var app
     @Environment(Player.self) private var player
     @State private var width: CGFloat = 1000
@@ -144,7 +145,7 @@ struct MacSearchResultsView: View {
                 MacLibrarySearchResults(query: model.submitted ?? model.query)
             } else {
                 if let results = model.results {
-                AsyncContent(state: results, retry: { await model.run(music: app.music) }) { found in
+                AsyncContent(state: results, retry: { await model.run(music: app.music, library: library) }) { found in
                     if found.isEmpty {
                         ContentUnavailableView.search(text: model.submitted ?? "")
                             .frame(maxWidth: .infinity, minHeight: 300)
@@ -162,7 +163,7 @@ struct MacSearchResultsView: View {
                             }
                             .buttonStyle(.plain)
                         }
-                        AsyncContent(state: uploads, retry: { await model.run(music: app.music) }) { songs in
+                        AsyncContent(state: uploads, retry: { await model.run(music: app.music, library: library) }) { songs in
                             if songs.isEmpty {
                                 Text("No SoundCloud tracks found.").foregroundStyle(.secondary)
                             } else {
@@ -177,7 +178,7 @@ struct MacSearchResultsView: View {
         .navigationTitle("Search")
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .onChange(of: [model.scope.rawValue, model.filter.rawValue]) {
-            Task { await model.run(music: app.music) }
+            Task { await model.run(music: app.music, library: library) }
         }
     }
 
