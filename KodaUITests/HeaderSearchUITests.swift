@@ -212,12 +212,23 @@ final class HeaderSearchUITests: XCTestCase {
         XCTAssertTrue(filters.waitForExistence(timeout: 10))
         XCTAssertEqual(filters.frame.minY - fieldBar.frame.maxY, 16, accuracy: 2,
                        "Result filters should match the measured 16 pt field gap")
+        let filterTitles = ["All", "Songs", "Albums", "Artists", "Playlists"]
+        let initialFrames = Dictionary(uniqueKeysWithValues: filterTitles.map { ($0, filters.buttons[$0].frame) })
         for title in ["Songs", "Albums", "Artists", "Playlists", "All"] {
             let filter = filters.buttons[title]
             if !filter.isHittable { filters.swipeLeft(velocity: .slow) }
             if !filter.isHittable { filters.swipeRight(velocity: .slow) }
             filter.tap()
             XCTAssertTrue(filter.isSelected, "Result selection did not update: " + title)
+            for name in filterTitles {
+                let frame = filters.buttons[name].frame
+                XCTAssertEqual(frame.minX, initialFrames[name]!.minX, accuracy: 0.5,
+                               "Selecting a filter must not move neighboring labels")
+                XCTAssertEqual(frame.width, initialFrames[name]!.width, accuracy: 0.5)
+                XCTAssertEqual(frame.height, 36, accuracy: 0.5,
+                               "Result pills must match Music's 36 pt height")
+            }
+            assertSelectedFilterLabelVisible(filter, in: app)
             // Native glass keeps morphing after XCTest considers the app idle.
             // Compare its settled state, as with the Apple Music reference captures.
             Thread.sleep(forTimeInterval: 0.8)
