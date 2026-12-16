@@ -1,46 +1,54 @@
 import SwiftUI
 
 #if os(iOS)
-/// Submitted results use native glass buttons; editing sources keep their segmented bar.
+import UIKit
+
+/// Result categories keep their labels in place while one glass selection moves beneath them.
 struct SearchResultFilters: View {
     let titles: [String]
     @Binding var selection: Int
+    @ScaledMetric(relativeTo: .body) private var fontSize: CGFloat = 17
+    @ScaledMetric(relativeTo: .body) private var height: CGFloat = 36
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Namespace private var glass
+
+    // Music reserves the same title+24 pt segment width in both selection states.
+    // Changing button style or intrinsic size on selection makes the whole row jump.
+    private func width(_ index: Int) -> CGFloat {
+        ceil((titles[index] as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: fontSize)]).width) + 24
+    }
 
     var body: some View {
         ScrollView(.horizontal) {
-            GlassEffectContainer(spacing: 0) {
+            ZStack(alignment: .leading) {
+                if titles.indices.contains(selection) {
+                    Color.clear
+                        .frame(width: width(selection), height: height)
+                        .glassEffect(.regular.tint(.accentColor).interactive(), in: .capsule)
+                        .offset(x: titles.indices.prefix(selection).reduce(0) { $0 + width($1) })
+                        .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: selection)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
                 HStack(spacing: 0) {
                     ForEach(titles.indices, id: \.self) { index in
-                        filter(index)
-                            .accessibilityAddTraits(index == selection ? .isSelected : [])
+                        Button { selection = index } label: {
+                            Text(titles[index])
+                                .font(.system(size: fontSize, weight: index == selection ? .semibold : .regular))
+                                .foregroundStyle(index == selection ? Color.white : .primary)
+                                .lineLimit(1).fixedSize()
+                                .frame(width: width(index), height: height)
+                                .contentShape(.capsule)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(index == selection ? .isSelected : [])
                     }
                 }
             }
         }
+        .contentMargins(.horizontal, 20, for: .scrollContent)
         .scrollIndicators(.hidden)
-        .frame(height: 36)
-        .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: selection)
-    }
-
-    @ViewBuilder private func filter(_ index: Int) -> some View {
-        if index == selection {
-            Button { selection = index } label: {
-                Text(titles[index]).font(.scaled(.body).weight(.semibold)).lineLimit(1).fixedSize()
-            }
-            .buttonStyle(.glassProminent).tint(.accentColor)
-            .buttonBorderShape(.capsule).controlSize(.small)
-            .frame(height: 36)
-            .glassEffectID(index, in: glass)
-        } else {
-            Button { selection = index } label: {
-                Text(titles[index]).font(.scaled(.body)).foregroundStyle(.primary)
-                    .lineLimit(1).fixedSize()
-                    .padding(.horizontal, 12).frame(height: 36).contentShape(.capsule)
-            }
-            .buttonStyle(.plain)
-        }
+        .scrollClipDisabled()
+        .frame(height: height)
     }
 }
 #endif
