@@ -186,7 +186,7 @@ struct SearchView: View {
         }
         .overlay(alignment: .top) {
             VStack(spacing: 0) {
-                TabPageHeader(title: "Search") { EmptyView() }
+                TabPageHeader(title: "Search", topPadding: 0) { EmptyView() }
                     .frame(height: searchActive ? 0 : nil, alignment: .top)
                     .clipped().opacity(searchActive ? 0 : 1)
                     .allowsHitTesting(false)
@@ -196,7 +196,7 @@ struct SearchView: View {
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
             .offset(y: -min(max(0, showsSearch ? searchOffset : landingOffset), titleHeight))
-            .frame(maxHeight: .infinity, alignment: .top).clipped()
+            .frame(maxHeight: .infinity, alignment: .top)
         }
         .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: searchActive)
         .scrollingTabRoot()

@@ -5,6 +5,7 @@ struct TabPageHeader<Controls: View>: View {
     var title = ""
     var showsModeSelector = false
     var inNavigationBar = false
+    var topPadding: CGFloat = 4
     @ViewBuilder var controls: () -> Controls
 
     var body: some View {
@@ -20,7 +21,7 @@ struct TabPageHeader<Controls: View>: View {
         }
         .frame(minHeight: 44)
         .padding(.horizontal, inNavigationBar ? 0 : 20)
-        .padding(.top, inNavigationBar ? 0 : 4)
+        .padding(.top, inNavigationBar ? 0 : topPadding)
         .padding(.bottom, inNavigationBar ? 0 : 8)
     }
 }
@@ -79,7 +80,7 @@ private struct InteractiveTabRootHeader<Header: View>: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pageWidth = max(44, $0) }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { if $0 > 80 { pageWidth = $0 } }
             .navigationTitle("")
             .toolbarTitleDisplayMode(.inline)
             .toolbar(.visible, for: .navigationBar)
@@ -91,7 +92,9 @@ private struct InteractiveTabRootHeader<Header: View>: ViewModifier {
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { rowHeight = max(44, $0) }
                         .offset(y: -min(max(0, scrollOffset), rowHeight))
                         .frame(height: rowHeight, alignment: .top)
-                        .clipped()
+                        // Glass press/lift effects extend outside the resting layout bounds.
+                        // Hide the row only once it has moved out, rather than cropping them.
+                        .opacity(scrollOffset < rowHeight ? 1 : 0)
                         .allowsHitTesting(scrollOffset < rowHeight)
                         .accessibilityHidden(scrollOffset >= rowHeight)
                 }
