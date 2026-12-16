@@ -234,17 +234,11 @@ struct SearchView: View {
             }
             .background {
                 if searchActive {
-                    // One native bar material backs the field and the whole scope/filter row.
-                    // Fade its foot so results blur underneath without an opaque hard band.
-                    Rectangle().fill(.bar)
-                        .mask {
-                            VStack(spacing: 0) {
-                                Color.black
-                                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
-                                    .frame(height: 16)
-                            }
-                        }
-                        .padding(.bottom, -16)
+                    // A dark Liquid Glass pane backs the whole active header. Clip only
+                    // this decorative pane so its bottom edge stays hard; controls remain free.
+                    Color.clear
+                        .glassEffect(.clear.tint(.black.opacity(0.45)), in: Rectangle())
+                        .clipped()
                         .ignoresSafeArea(edges: .top)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
