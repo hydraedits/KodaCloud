@@ -329,6 +329,17 @@ final class HeaderSearchUITests: XCTestCase {
             XCTAssertTrue(app.buttons["Share"].firstMatch.waitForExistence(timeout: 5))
             screenshot("search-individual-menu-" + item.replacingOccurrences(of: ":", with: "-"))
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.18)).tap()
+            if item.hasPrefix("r:") {
+                card.tap()
+                XCTAssertTrue(app.staticTexts["Test Artist 2"].firstMatch.waitForExistence(timeout: 5))
+                let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
+                edge.press(forDuration: 0.05,
+                           thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)),
+                           withVelocity: XCUIGestureVelocity(rawValue: 120), thenHoldForDuration: 0.5)
+                XCTAssertTrue(filters.waitForExistence(timeout: 5))
+                XCTAssertTrue(filters.buttons["All"].isSelected)
+                screenshot("search-all-artist-after-interactive-back")
+            }
         }
     }
 

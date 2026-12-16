@@ -206,21 +206,45 @@ private struct NavigationBarTransitionFade: View {
             view = UIView()
             view.isUserInteractionEnabled = false
         }
+        private var needsAppearanceFade = true
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            if parent != nil { fadeInIfNeeded() }
+        }
         override func viewWillAppear(_ animated: Bool) {
             super.viewWillAppear(animated)
-            fade(appearing: true, animated: animated)
+            fadeInIfNeeded()
+        }
+        override func viewIsAppearing(_ animated: Bool) {
+            super.viewIsAppearing(animated)
+            fadeInIfNeeded()
+        }
+        override func viewWillLayoutSubviews() {
+            super.viewWillLayoutSubviews()
+            fadeInIfNeeded()
+        }
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            needsAppearanceFade = false
         }
         override func viewWillDisappear(_ animated: Bool) {
             super.viewWillDisappear(animated)
-            fade(appearing: false, animated: animated)
+            needsAppearanceFade = true
+            _ = fade(appearing: false)
         }
-        private func fade(appearing: Bool, animated: Bool) {
-            guard let nav = navigationController, animated,
-                  let coordinator = transitionCoordinator ?? nav.transitionCoordinator else { return }
+        private func fadeInIfNeeded() {
+            if needsAppearanceFade, fade(appearing: true) { needsAppearanceFade = false }
+        }
+        private func fade(appearing: Bool) -> Bool {
+            // SwiftUI can forward an unanimated child appearance during an animated
+            // navigation transition. Use the actual coordinator, once parented.
+            guard let nav = navigationController,
+                  let coordinator = transitionCoordinator ?? nav.transitionCoordinator,
+                  coordinator.isAnimated else { return false }
             // Between detail pages the navigation controller already transitions its items.
             let root = nav.viewControllers.first
             let other = coordinator.viewController(forKey: appearing ? .from : .to)
-            guard other === root else { return }
+            guard other === root else { return false }
             let bar = nav.navigationBar
             if appearing { bar.alpha = 0 }
             coordinator.animate(alongsideTransition: { _ in
@@ -234,6 +258,7 @@ private struct NavigationBarTransitionFade: View {
                 print("NAV_BAR_FADE appearing=\(appearing) interactive=\(coordinator.isInteractive) duration=\(coordinator.transitionDuration)")
             }
             #endif
+            return true
         }
     }
     #endif
