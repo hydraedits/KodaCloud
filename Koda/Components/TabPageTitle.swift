@@ -15,6 +15,7 @@ struct TabPageHeader<Controls: View>: View {
             #endif
             if !showsModeSelector && !title.isEmpty {
                 Text(title).font(.scaled(.largeTitle).bold()).accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("root.title.\(title)")
             }
             Spacer(minLength: 0)
             controls()
@@ -39,6 +40,7 @@ struct RoundHeaderButton: View {
         .glassEffect(.regular.interactive(), in: .circle)
         .contentShape(.circle)
         .accessibilityLabel(title)
+        .accessibilityIdentifier("header.action.\(title)")
     }
 }
 
@@ -68,7 +70,7 @@ extension View {
 }
 
 /// The large-title toolbar slot can render controls without receiving their touches.
-/// A principal item is interactive; moving/clipping its entire row preserves the scrolling
+/// A principal item is interactive; moving its entire row preserves the scrolling
 /// title/profile/Edit layout and leaves the native bar present across push and Back.
 private struct InteractiveTabRootHeader<Header: View>: ViewModifier {
     let header: Header
@@ -87,9 +89,19 @@ private struct InteractiveTabRootHeader<Header: View>: ViewModifier {
             .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .principal) {
-                    header
+                    Group {
+                        if scrollOffset < rowHeight {
+                            header
+                        } else {
+                            // UIKit's toolbar can retain hidden SwiftUI descendants in its
+                            // accessibility tree. Remove the row once it has left the page,
+                            // preserving its slot so returning to the top cannot jump.
+                            Color.clear.frame(height: rowHeight).accessibilityHidden(true)
+                        }
+                    }
                         .frame(width: max(44, pageWidth - 40), alignment: .leading)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { rowHeight = max(44, $0) }
+                        .blur(radius: min(8, 8 * max(0, scrollOffset) / rowHeight))
                         .offset(y: -min(max(0, scrollOffset), rowHeight))
                         .frame(height: rowHeight, alignment: .top)
                         // Glass press/lift effects extend outside the resting layout bounds.
@@ -110,7 +122,7 @@ private struct InteractiveTabRootHeader<Header: View>: ViewModifier {
             }
             .onChange(of: pageWidth, initial: true) { _, _ in diagnoseHeader() }
             .onChange(of: scrollOffset >= rowHeight) { _, _ in diagnoseHeader() }
-            .modifier(StatusBarEdge())
+            .modifier(StatusBarEdge(progress: min(1, max(0, scrollOffset) / 32)))
     }
 
     private func diagnoseHeader() {
@@ -124,16 +136,14 @@ private struct InteractiveTabRootHeader<Header: View>: ViewModifier {
 
 /// Swaps the bar's tall edge effect for one as tall as the status bar, shown once content is under it.
 private struct StatusBarEdge: ViewModifier {
-    @State private var scrolled = false
+    let progress: CGFloat
 
     func body(content: Content) -> some View {
         content
             .scrollEdgeEffectHidden(true, for: .top)
-            .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 1 } action: { _, now in
-                scrolled = now
-            }
             .overlay(alignment: .top) {
-                StatusBarEdgeEffect().opacity(scrolled ? 1 : 0).animation(.easeOut(duration: 0.2), value: scrolled)
+                // Track scroll distance instead of switching a black dim on in one frame.
+                StatusBarEdgeEffect().opacity(progress)
             }
     }
 }

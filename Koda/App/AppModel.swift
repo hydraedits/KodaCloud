@@ -138,6 +138,16 @@ final class AppModel {
         home = HomeModel(profile: roster.activeID)
         sleepTimer = SleepTimer(player: player)
         let settings = settings
+        #if DEBUG
+        if UITestConfiguration.enabled {
+            settings.hasSeenOnboarding = true
+            settings.videoModeEnabled = true
+            settings.mode = .music
+            if library.userPlaylists.isEmpty {
+                for index in 1...20 { _ = library.createPlaylist(named: "UI Fixture \(index)") }
+            }
+        }
+        #endif
         // Songs can be gigabytes; they come back from YouTube, so they stay out of iCloud backups.
         var audioDirectory = directory.appending(path: "Audio")
         try? FileManager.default.createDirectory(at: audioDirectory, withIntermediateDirectories: true)
@@ -216,7 +226,7 @@ final class AppModel {
         }
         widgetBridge = WidgetBridge(player: player, library: library)
         updates.beforeRelaunch = { [weak self] in self?.saveState() }
-        updates.start()
+        if !UITestConfiguration.enabled { updates.start() }
         #if os(iOS)
         downloadActivity = DownloadActivityController(downloads: downloads)
         #endif

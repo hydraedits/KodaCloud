@@ -178,6 +178,7 @@ struct ProfileToolbarButton: View {
             Button("Add Profile…", systemImage: "person.badge.plus") { app.isAddingProfile = true }
         }
         .sensoryFeedback(.selection, trigger: switches)
+        .accessibilityIdentifier("home.profile")
         .accessibilityLabel("Profile and Settings, \(app.roster.active.displayName)")
         .accessibilityHint("Touch and hold to switch profile")
     }

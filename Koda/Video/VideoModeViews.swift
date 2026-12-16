@@ -40,6 +40,7 @@ struct ModeToggle: View {
                 }
                 .buttonStyle(.plain)
                 .menuIndicator(.hidden)
+                .accessibilityIdentifier("home.mode")
                 .accessibilityLabel("Mode")
                 .accessibilityValue(app.settings.mode.title)
                 .accessibilityHint("Switches between music and videos")

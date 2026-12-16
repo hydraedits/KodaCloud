@@ -34,6 +34,15 @@ final class SearchModel {
 
     private static let launchMoods = Snapshot.load([Mood].self, "moods") ?? []
 
+    init() {
+        #if DEBUG
+        if UITestConfiguration.enabled {
+            moods = (0..<24).map { Mood(title: "Category \($0 + 1)", browseId: "ui-category-\($0)", params: nil) }
+            moodsFresh = true
+        }
+        #endif
+    }
+
     func loadMoods(music: YouTubeMusic) async {
         guard !moodsFresh, let explore = try? await music.explore() else { return }
         let fresh = BrowseCategories.visible(explore.moods)
@@ -136,6 +145,7 @@ struct SearchView: View {
     @Environment(Library.self) private var library
     @State private var model = SearchModel()
     @State private var searchActive = false
+    @State private var isClosingSearch = false
     @FocusState private var fieldFocused: Bool
     @State private var headerHeight: CGFloat = 112
     @State private var landingOffset: CGFloat = 0
@@ -146,6 +156,10 @@ struct SearchView: View {
     /// The search layer (recent searches, suggestions, results) shows over the categories.
     @State private var showsSearch = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var headerTravel: CGFloat {
+        min(max(0, showsSearch ? searchOffset : landingOffset), searchActive ? 0 : titleHeight)
+    }
 
     var body: some View {
         @Bindable var model = model
@@ -186,22 +200,40 @@ struct SearchView: View {
         }
         .overlay(alignment: .top) {
             VStack(spacing: 0) {
-                TabPageHeader(title: "Search", topPadding: 0) { EmptyView() }
+                Group {
+                    if !searchActive && headerTravel < titleHeight {
+                        TabPageHeader(title: "Search", topPadding: 0) { EmptyView() }
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                                if $0 > 0 { titleHeight = $0 }
+                            }
+                    } else {
+                        // Keep the measured space while removing the outgoing title from
+                        // both rendering and accessibility; the field stays mounted.
+                        Color.clear.frame(height: titleHeight).accessibilityHidden(true)
+                    }
+                }
                     .frame(height: searchActive ? 0 : nil, alignment: .top)
                     .clipped().opacity(searchActive ? 0 : 1)
+                    .blur(radius: titleHeight > 0 ? 8 * headerTravel / titleHeight : 0)
+                    // Only the non-interactive title is masked at the top boundary.
+                    // The field and X stay free to draw their glass press effects.
+                    .mask { Rectangle().padding(.top, headerTravel) }
                     .allowsHitTesting(false)
-                    .accessibilityHidden(searchActive)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { titleHeight = $0 }
+                    .accessibilityHidden(searchActive || headerTravel >= titleHeight)
                 searchControls.padding(.top, searchActive ? 6 : 0).padding(.bottom, 8)
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
-            .offset(y: -min(max(0, showsSearch ? searchOffset : landingOffset), titleHeight))
+            .offset(y: -headerTravel)
             .frame(maxHeight: .infinity, alignment: .top)
         }
         .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: searchActive)
         .scrollingTabRoot()
         .onChange(of: fieldFocused) { _, focused in
             guard focused else { return }
+            // Reopening before dismissal completes starts an empty search too.
+            // Otherwise unmasking the field could briefly restore the outgoing query.
+            if isClosingSearch { model.query = ""; model.clear() }
+            isClosingSearch = false
             withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { searchActive = true; showsSearch = true }
         }
         .onChange(of: [model.scope.rawValue, model.filter.rawValue]) {
@@ -212,6 +244,7 @@ struct SearchView: View {
         .onChange(of: app.roster.activeID) {
             // Discard the previous profile's results and preference snapshot immediately.
             fieldFocused = false
+            isClosingSearch = false
             searchActive = false
             showsSearch = false
             returnScope = nil
@@ -234,7 +267,7 @@ struct SearchView: View {
             HStack(spacing: 0) {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField(model.scope == .library ? "Your Library" : "Songs, artists, albums or a link", text: $model.query)
+                    TextField(model.scope == .library ? "Your Library" : "Songs, artists, albums or a link", text: Binding(get: { isClosingSearch ? "" : model.query }, set: { isClosingSearch = false; model.query = $0 }))
                         .font(.scaled(.body))
                         .focused($fieldFocused)
                         .autocorrectionDisabled()
@@ -244,7 +277,7 @@ struct SearchView: View {
                         .submitLabel(.search)
                         .onSubmit { submit(model.query) }
                         .accessibilityLabel("Search")
-                    if !model.query.isEmpty {
+                    if !isClosingSearch && !model.query.isEmpty {
                         Button { model.query = ""; fieldFocused = true } label: {
                             Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                         }
@@ -294,13 +327,16 @@ struct SearchView: View {
     }
 
     /// Leaving search: the field and title move back while the search layer fades into the
-    /// categories under it. The query clears once it can't be seen.
+    /// categories under it. The field clears immediately; outgoing results survive their fade.
     private func cancelSearch() {
+        // Empty the field immediately, retaining the outgoing results until their fade ends.
+        isClosingSearch = true
         fieldFocused = false
         returnScope = nil
         guard !reduceMotion else {
             searchActive = false; showsSearch = false
             model.query = ""; model.clear()
+            isClosingSearch = false
             return
         }
         // Explicitly animated, so the scope bar and the round X leave with the field.
@@ -309,7 +345,7 @@ struct SearchView: View {
             guard !searchActive else { return }
             var quiet = Transaction()
             quiet.disablesAnimations = true
-            withTransaction(quiet) { model.query = ""; model.clear() }
+            withTransaction(quiet) { model.query = ""; model.clear(); isClosingSearch = false }
         }
     }
 
@@ -327,6 +363,7 @@ struct SearchView: View {
     }
 
     private func submit(_ text: String) {
+        isClosingSearch = false
         if let link = YouTubeLink(text: text) { model.query = ""; app.openLink(link); return }
         // A recent search or suggestion fills the field, so Library's live filter shows its matches too.
         if model.query != text { model.query = text }
