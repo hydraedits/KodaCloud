@@ -323,6 +323,9 @@ public enum SearchFilter: String, CaseIterable, Sendable, Identifiable {
 
     public var id: String { rawValue }
 
+    /// A separate community query lets Playlists prefer listener-curated results.
+    static let communityPlaylistsParams = "EgeKAQQoAEABagwQDhAKEAMQBBAJEAU%3D"
+
     /// The `params` the YouTube Music search chips send. [verified October 2026]
     var params: String? {
         switch self {
@@ -330,7 +333,7 @@ public enum SearchFilter: String, CaseIterable, Sendable, Identifiable {
         case .songs: "EgWKAQIIAWoSEAUQCRADEAoQBBAQEBUQDhAR"
         case .albums: "EgWKAQIYAWoSEAUQCRADEAoQBBAQEBUQDhAR"
         case .artists: "EgWKAQIgAWoSEAUQCRADEAoQBBAQEBUQDhAR"
-        case .playlists: "EgeKAQQoADgBahIQBRAJEAMQChAEEBAQFRAOEBE%3D"
+        case .playlists: "Eg-KAQwIABAAGAAgACgBMABqChAEEAMQCRAFEAo%3D"
         }
     }
 }

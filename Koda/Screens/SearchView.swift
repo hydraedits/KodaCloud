@@ -82,6 +82,18 @@ final class SearchModel {
 
     func run(music: YouTubeMusic, library: Library) async {
         guard let submitted, query.trimmingCharacters(in: .whitespacesAndNewlines) == submitted else { return }
+        #if DEBUG
+        if UITestConfiguration.enabled, submitted == "ui navigation", scope == .youtube {
+            generation = UUID()
+            var fixture = SearchResults.empty
+            fixture.albums = (1...3).map { AlbumSummary(id: "ui-album-\($0)", title: "Test Album \($0)", artistLine: "Test Artist") }
+            fixture.artists = (1...3).map { ArtistSummary(id: "ui-artist-\($0)", name: "Test Artist \($0)") }
+            fixture.playlists = (1...3).map { PlaylistSummary(id: "ui-playlist-\($0)", title: "Test Playlist \($0)") }
+            results = .loaded(fixture)
+            soundCloudResults = nil
+            return
+        }
+        #endif
         let request = MusicSearchRequest(query: submitted, scope: scope, filter: filter)
         let token = UUID()
         generation = token
@@ -606,7 +618,7 @@ struct SearchResultsView: View {
         switch model.filter {
         case .all: allResults(found)
         case .songs: songList(found.songs + found.videos)
-        case .albums: grid(found.albums.map(MusicItem.album))
+        case .albums: grid(found.albums)
         case .artists: artistList(found.artists)
         case .playlists: playlistList(found.playlists)
         }
@@ -625,21 +637,21 @@ struct SearchResultsView: View {
         }
         if !found.albums.isEmpty {
             ShelfView(title: "Albums") {
-                ForEach(found.albums) { album in ItemCard(item: .album(album), width: 140) { _ in } }
+                ForEach(found.albums) { album in SearchCollectionCard(item: .album(album), width: 140) }
             }
             .padding(.top, 20).padding(.bottom, 8)
             .listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
         }
         if !found.artists.isEmpty {
             ShelfView(title: "Artists") {
-                ForEach(found.artists) { artist in ItemCard(item: .artist(artist), width: 125) { _ in } }
+                ForEach(found.artists) { artist in SearchCollectionCard(item: .artist(artist), width: 125) }
             }
             .padding(.top, 20).padding(.bottom, 8)
             .listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
         }
         if !found.playlists.isEmpty {
             ShelfView(title: "Playlists") {
-                ForEach(found.playlists) { playlist in ItemCard(item: .playlist(playlist), width: 140) { _ in } }
+                ForEach(found.playlists) { playlist in SearchCollectionCard(item: .playlist(playlist), width: 140) }
             }
             .padding(.top, 20).padding(.bottom, 8)
             .listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
@@ -661,7 +673,7 @@ struct SearchResultsView: View {
     private func artistList(_ artists: [ArtistSummary]) -> some View {
         LazyVStack(spacing: 0) {
             ForEach(artists) { artist in
-                NavigationLink(value: Route.artist(artist)) {
+                Button { app.open(.artist(artist)) } label: {
                     HStack(spacing: 14) {
                         ArtworkView(artwork: artist.artwork, size: 56, circle: true)
                         VStack(alignment: .leading, spacing: 2) {
@@ -676,6 +688,7 @@ struct SearchResultsView: View {
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("search.artist." + artist.id)
             }
         }
         .padding(.horizontal, 20)
@@ -683,13 +696,15 @@ struct SearchResultsView: View {
 
     /// Two columns, centred, with the same margin on each side; the cards open without a
     /// disclosure arrow beside them.
-    private func grid(_ items: [MusicItem]) -> some View {
+    private func grid(_ albums: [AlbumSummary]) -> some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16, alignment: .top), count: 2), spacing: 20) {
-            ForEach(items) { item in
-                ItemCard(item: item, width: 160) { player.startRadio(from: $0) }
+            ForEach(albums) { album in
+                SearchCollectionCard(item: .album(album), width: 160)
+                    .accessibilityIdentifier("search.album." + album.id)
             }
         }
         .padding(.horizontal, 20)
+        .padding(.top, 12)
         .listRowInsets(EdgeInsets())
         .listRowSeparator(.hidden)
     }
@@ -714,6 +729,38 @@ struct SearchResultsView: View {
             .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] + 68 }
         }
+    }
+}
+
+/// A Menu owns its own button interaction inside a List row. Ordinary contextMenu
+/// modifiers on shelf children are promoted to the whole row and pick its first item.
+private struct SearchCollectionCard: View {
+    let item: MusicItem
+    let width: CGFloat
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        Menu {
+            CollectionMenuItems(item: item)
+        } label: {
+            switch item {
+            case .artist(let artist):
+                ArtistCard(artist: artist, width: width * 0.8)
+            case .album(let album):
+                CoverCard(artwork: album.artwork, title: album.title, subtitle: album.cardSubtitle,
+                          width: width, zoom: .album(album))
+            case .playlist(let playlist):
+                CoverCard(artwork: playlist.artwork, title: playlist.title, subtitle: playlist.subtitle,
+                          width: width, zoom: .playlist(playlist))
+            case .song:
+                EmptyView()
+            }
+        } primaryAction: {
+            if let route = Route(item) { app.open(route) }
+        }
+        .menuIndicator(.hidden)
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("search.collection." + item.id)
     }
 }
 

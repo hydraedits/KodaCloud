@@ -276,6 +276,62 @@ final class HeaderSearchUITests: XCTestCase {
         screenshot("youtube-results-after-top-pull")
         // The retained recording includes the held overscroll, for separator/edge review.
     }
+    @MainActor func testSearchCardsOpenOnlyOneDestination() throws {
+        let app = launch()
+        select("Search", in: app)
+        let field = app.textFields["Search"]
+        field.tap()
+        let sources = app.descendants(matching: .any)["search.source-scopes"].firstMatch
+        XCTAssertTrue(sources.waitForExistence(timeout: 5))
+        sources.buttons["YouTube"].tap()
+        field.typeText("ui navigation\n")
+        let filters = app.descendants(matching: .any)["search.result-filters"].firstMatch
+        XCTAssertTrue(filters.waitForExistence(timeout: 5))
+        for (category, prefix, title) in [("Albums", "search.album.", "Test Album "),
+                                          ("Artists", "search.artist.", "Test Artist ")] {
+            filters.buttons[category].tap()
+            let cards = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix))
+            XCTAssertTrue(cards.element(boundBy: 1).waitForExistence(timeout: 5))
+            screenshot("search-" + category.lowercased() + "-before-opening")
+            for index in 0...1 {
+                cards.element(boundBy: index).tap()
+                let back = app.navigationBars.buttons["Back"].firstMatch
+                XCTAssertTrue(back.waitForExistence(timeout: 5))
+                XCTAssertTrue(app.staticTexts[title + String(index + 1)].firstMatch.waitForExistence(timeout: 5),
+                              "Only the selected result should open")
+                screenshot("search-" + category.lowercased() + "-opened-" + String(index))
+                if category == "Artists" {
+                    let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
+                    let end = app.coordinate(withNormalizedOffset: CGVector(dx: index == 0 ? 0.22 : 0.85, dy: 0.5))
+                    edge.press(forDuration: 0.05, thenDragTo: end,
+                               withVelocity: XCUIGestureVelocity(rawValue: 120), thenHoldForDuration: 0.5)
+                    if index == 0 {
+                        XCTAssertTrue(back.waitForExistence(timeout: 5), "A cancelled swipe must keep the artist page")
+                        screenshot("artist-after-cancelled-back")
+                        back.tap()
+                    }
+                } else { back.tap() }
+                XCTAssertTrue(filters.waitForExistence(timeout: 5),
+                              "One Back must return to Search, without stacked sibling results")
+                XCTAssertTrue(filters.buttons[category].isSelected)
+                XCTAssertTrue(cards.element(boundBy: index).isHittable)
+            }
+        }
+        filters.buttons["All"].tap()
+        for item in ["a:ui-album-2", "r:ui-artist-2", "p:ui-playlist-2"] {
+            let card = app.buttons["search.collection." + item]
+            for _ in 0..<4 {
+                if card.exists && card.isHittable { break }
+                app.swipeUp(velocity: .slow)
+            }
+            XCTAssertTrue(card.isHittable)
+            card.press(forDuration: 1.2)
+            XCTAssertTrue(app.buttons["Share"].firstMatch.waitForExistence(timeout: 5))
+            screenshot("search-individual-menu-" + item.replacingOccurrences(of: ":", with: "-"))
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.18)).tap()
+        }
+    }
+
     /// A toolbar row is still on screen after it leaves the navigation bar.
     /// Sample its ink under the status bar, beyond the old one-row removal threshold.
     @MainActor func testHeadersContinueDrawingThroughStatusBar() throws {

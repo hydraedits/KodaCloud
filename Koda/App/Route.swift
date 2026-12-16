@@ -73,6 +73,7 @@ private struct RouteDestinations: ViewModifier {
             .environment(\.routeZoom, zoom)
             .navigationDestination(for: Route.self) { route in
                 destination(route)
+                    .background { NavigationBarTransitionFade() }
                     .zoomTransition(route.zooms ? route : nil, in: zoom)
                     // Set again here: a pushed page doesn't always take the stack's root environment.
                     .environment(\.routeZoom, zoom)
@@ -181,4 +182,59 @@ struct NowPlayingPage: View {
 extension EnvironmentValues {
     /// The namespace the player bar's cover is marked in, for Now Playing to zoom out of.
     @Entry var nowPlayingZoom: Namespace.ID? = nil
+}
+
+/// Coordinate the complete native bar, including Back, with the actual navigation
+/// transition. An interactive pop drives the same animation in either direction.
+private struct NavigationBarTransitionFade: View {
+    var body: some View {
+        #if os(iOS)
+        Observer().frame(width: 0, height: 0).allowsHitTesting(false).accessibilityHidden(true)
+        #else
+        EmptyView()
+        #endif
+    }
+
+    #if os(iOS)
+    private struct Observer: UIViewControllerRepresentable {
+        func makeUIViewController(context: Context) -> Controller { Controller() }
+        func updateUIViewController(_ controller: Controller, context: Context) {}
+    }
+
+    private final class Controller: UIViewController {
+        override func loadView() {
+            view = UIView()
+            view.isUserInteractionEnabled = false
+        }
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            fade(appearing: true, animated: animated)
+        }
+        override func viewWillDisappear(_ animated: Bool) {
+            super.viewWillDisappear(animated)
+            fade(appearing: false, animated: animated)
+        }
+        private func fade(appearing: Bool, animated: Bool) {
+            guard let nav = navigationController, animated,
+                  let coordinator = transitionCoordinator ?? nav.transitionCoordinator else { return }
+            // Between detail pages the navigation controller already transitions its items.
+            let root = nav.viewControllers.first
+            let other = coordinator.viewController(forKey: appearing ? .from : .to)
+            guard other === root else { return }
+            let bar = nav.navigationBar
+            if appearing { bar.alpha = 0 }
+            coordinator.animate(alongsideTransition: { _ in
+                bar.alpha = appearing ? 1 : 0
+            }, completion: { _ in
+                // Restore after both completion and cancellation; Search owns its visibility.
+                bar.alpha = 1
+            })
+            #if DEBUG
+            if ProcessInfo.processInfo.environment["KODA_UI_SMOKE"] == "1" {
+                print("NAV_BAR_FADE appearing=\(appearing) interactive=\(coordinator.isInteractive) duration=\(coordinator.transitionDuration)")
+            }
+            #endif
+        }
+    }
+    #endif
 }

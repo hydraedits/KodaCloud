@@ -33,14 +33,11 @@ struct RootView: View {
     }
 
 #if os(iOS)
-    // Root headers live in a native navigation bar. The edge must sit above that bar,
-    // not inside its scrolling child, so only the part passing under the status bar blurs.
-    private var showsRootScrollEdge: Bool {
+    // Keep the edge above the stack throughout push and interactive pop. Removing it
+    // when the path changes makes a quick swipe-back lose the blur and then snap it on.
+    private var showsMusicScrollEdge: Bool {
         switch model.selectedTab {
-        case .home: homePath.isEmpty
-        case .radio: radioPath.isEmpty
-        case .library: libraryPath.isEmpty
-        case .search: searchPath.isEmpty
+        case .home, .radio, .library, .search: true
         default: false
         }
     }
@@ -105,7 +102,7 @@ struct RootView: View {
         // blurs content progressively instead. It applies to every scroll view below here.
         .scrollEdgeEffectStyle(.soft, for: .all)
         .overlay(alignment: .top) {
-            if showsRootScrollEdge { StatusBarEdgeEffect() }
+            StatusBarEdgeEffect().opacity(showsMusicScrollEdge ? 1 : 0)
         }
         // One bar under the tabs: a video left playing away from its page (in video mode, or
         // still playing in music mode, so it can always be stopped), else the songs' player,
