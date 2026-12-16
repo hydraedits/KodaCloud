@@ -287,7 +287,7 @@ final class HeaderSearchUITests: XCTestCase {
         field.typeText("ui navigation\n")
         let filters = app.descendants(matching: .any)["search.result-filters"].firstMatch
         XCTAssertTrue(filters.waitForExistence(timeout: 5))
-        for (category, prefix, title) in [("Albums", "search.album.", "Test Album "),
+        for (category, prefix, title) in [("Albums", "search.collection.a:ui-album-", "Test Album "),
                                           ("Artists", "search.artist.", "Test Artist ")] {
             filters.buttons[category].tap()
             let cards = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix))
@@ -315,6 +315,17 @@ final class HeaderSearchUITests: XCTestCase {
                               "One Back must return to Search, without stacked sibling results")
                 XCTAssertTrue(filters.buttons[category].isSelected)
                 XCTAssertTrue(cards.element(boundBy: index).isHittable)
+                // The first gesture after return must scroll, without another tap to
+                // clear a menu button’s retained tracking/highlight state.
+                let anchor = cards.element(boundBy: 2)
+                let restingY = anchor.frame.midY
+                let drag = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
+                drag.press(forDuration: 0.01, thenDragTo: drag.withOffset(CGVector(dx: 0, dy: -80)),
+                           withVelocity: XCUIGestureVelocity(rawValue: 500), thenHoldForDuration: 0.1)
+                XCTAssertTrue(anchor.exists)
+                XCTAssertLessThan(anchor.frame.midY, restingY - 20, "The first return gesture must scroll")
+                screenshot("search-first-scroll-after-" + category.lowercased() + String(index))
+                returnToTop(anchor, expectedY: restingY, in: app)
             }
         }
         filters.buttons["All"].tap()
@@ -327,6 +338,9 @@ final class HeaderSearchUITests: XCTestCase {
             XCTAssertTrue(card.isHittable)
             card.press(forDuration: 1.2)
             XCTAssertTrue(app.buttons["Share"].firstMatch.waitForExistence(timeout: 5))
+            let preview = app.descendants(matching: .any)["search.collection.preview." + item].firstMatch
+            XCTAssertTrue(preview.waitForExistence(timeout: 5), "Show the held card’s native preview")
+            XCTAssertLessThan(preview.frame.width, app.frame.width * 0.9, "A shelf must not become the preview")
             screenshot("search-individual-menu-" + item.replacingOccurrences(of: ":", with: "-"))
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.18)).tap()
             if item.hasPrefix("r:") {

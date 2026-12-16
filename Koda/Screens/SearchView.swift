@@ -86,8 +86,8 @@ final class SearchModel {
         if UITestConfiguration.enabled, submitted == "ui navigation", scope == .youtube {
             generation = UUID()
             var fixture = SearchResults.empty
-            fixture.albums = (1...3).map { AlbumSummary(id: "ui-album-\($0)", title: "Test Album \($0)", artistLine: "Test Artist") }
-            fixture.artists = (1...3).map { ArtistSummary(id: "ui-artist-\($0)", name: "Test Artist \($0)") }
+            fixture.albums = (1...12).map { AlbumSummary(id: "ui-album-\($0)", title: "Test Album \($0)", artistLine: "Test Artist") }
+            fixture.artists = (1...20).map { ArtistSummary(id: "ui-artist-\($0)", name: "Test Artist \($0)") }
             fixture.playlists = (1...3).map { PlaylistSummary(id: "ui-playlist-\($0)", title: "Test Playlist \($0)") }
             results = .loaded(fixture)
             soundCloudResults = nil
@@ -671,27 +671,27 @@ struct SearchResultsView: View {
     }
 
     private func artistList(_ artists: [ArtistSummary]) -> some View {
-        LazyVStack(spacing: 0) {
-            ForEach(artists) { artist in
-                Button { app.open(.artist(artist)) } label: {
-                    HStack(spacing: 14) {
-                        ArtworkView(artwork: artist.artwork, size: 56, circle: true)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(artist.name).font(.scaled(.body)).foregroundStyle(.primary)
-                            if let subtitle = artist.subtitle {
-                                Text(subtitle).font(.scaled(.subheadline)).foregroundStyle(.secondary)
-                            }
+        ForEach(artists) { artist in
+            NavigationLink(value: Route.artist(artist)) {
+                HStack(spacing: 14) {
+                    ArtworkView(artwork: artist.artwork, size: 56, circle: true)
+                        .zoomSource(.artist(artist), shape: RoundedRectangle(cornerRadius: 28))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(artist.name).font(.scaled(.body)).foregroundStyle(.primary)
+                        if let subtitle = artist.subtitle {
+                            Text(subtitle).font(.scaled(.subheadline)).foregroundStyle(.secondary)
                         }
-                        Spacer()
                     }
-                    .padding(.vertical, 6)
-                    .contentShape(.rect)
+                    Spacer()
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("search.artist." + artist.id)
+                .padding(.vertical, 6)
+                .contentShape(.rect)
             }
+            .buttonStyle(.plain)
+            .contextMenu { CollectionMenuItems(item: .artist(artist)) } preview: { CollectionPreview(item: .artist(artist)) }
+            .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
+            .accessibilityIdentifier("search.artist." + artist.id)
         }
-        .padding(.horizontal, 20)
     }
 
     /// Two columns, centred, with the same margin on each side; the cards open without a
@@ -732,20 +732,47 @@ struct SearchResultsView: View {
     }
 }
 
-/// A Menu owns its own button interaction inside a List row. Ordinary contextMenu
-/// modifiers on shelf children are promoted to the whole row and pick its first item.
+/// Give each card its own hosting boundary so List cannot promote its native
+/// context preview to the entire shelf. The button/preview match Home’s cards.
 private struct SearchCollectionCard: View {
     let item: MusicItem
     let width: CGFloat
     @Environment(AppModel.self) private var app
+    @Environment(\.routeZoom) private var zoom
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private var cardWidth: CGFloat {
+        if case .artist = item { width * 0.8 } else { width }
+    }
 
     var body: some View {
-        Menu {
-            CollectionMenuItems(item: item)
+        #if os(iOS)
+        SearchCardHost(content: AnyView(card.appEnvironment(app)
+            .environment(\.routeZoom, zoom)
+            .environment(\.colorScheme, colorScheme)
+            .environment(\.dynamicTypeSize, dynamicTypeSize)), width: cardWidth,
+                       item: item, app: app, preview: AnyView(CollectionPreview(item: item)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("search.collection.preview." + item.id)
+                        .appEnvironment(app).environment(\.colorScheme, colorScheme)
+                        .environment(\.dynamicTypeSize, dynamicTypeSize)))
+            .frame(width: cardWidth)
+        #else
+        card.contextMenu { CollectionMenuItems(item: item) } preview: { CollectionPreview(item: item) }
+        #endif
+    }
+
+    private var card: some View {
+        Button {
+            if let route = Route(item) {
+                // Finish the button’s release before the zoom snapshots its source.
+                DispatchQueue.main.async { [app] in app.open(route) }
+            }
         } label: {
             switch item {
             case .artist(let artist):
-                ArtistCard(artist: artist, width: width * 0.8)
+                ArtistCard(artist: artist, width: cardWidth)
             case .album(let album):
                 CoverCard(artwork: album.artwork, title: album.title, subtitle: album.cardSubtitle,
                           width: width, zoom: .album(album))
@@ -755,14 +782,132 @@ private struct SearchCollectionCard: View {
             case .song:
                 EmptyView()
             }
-        } primaryAction: {
-            if let route = Route(item) { app.open(route) }
         }
-        .menuIndicator(.hidden)
         .buttonStyle(.plain)
         .accessibilityIdentifier("search.collection." + item.id)
     }
 }
+
+#if os(iOS)
+private struct SearchCardHost: UIViewControllerRepresentable {
+    let content: AnyView
+    let width: CGFloat
+    let item: MusicItem
+    let app: AppModel
+    let preview: AnyView
+
+    func makeUIViewController(context: Context) -> SearchCardController {
+        let controller = SearchCardController(content: content, item: item, app: app, preview: preview)
+        controller.safeAreaRegions = []
+        controller.sizingOptions = .intrinsicContentSize
+        controller.view.backgroundColor = .clear
+        return controller
+    }
+
+    func updateUIViewController(_ controller: SearchCardController, context: Context) {
+        controller.rootView = content
+        controller.item = item
+        controller.preview = preview
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiViewController: SearchCardController, context: Context) -> CGSize? {
+        uiViewController.sizeThatFits(in: CGSize(width: width, height: 10_000))
+    }
+}
+
+/// The interaction belongs to this card’s view, never to the List cell. UIKit
+/// supplies the preview lift, haptic and touch cancellation used by native menus.
+private final class SearchCardController: UIHostingController<AnyView>, UIContextMenuInteractionDelegate {
+    var item: MusicItem
+    let app: AppModel
+    var preview: AnyView
+
+    init(content: AnyView, item: MusicItem, app: AppModel, preview: AnyView) {
+        self.item = item
+        self.app = app
+        self.preview = preview
+        super.init(rootView: content)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.addInteraction(UIContextMenuInteraction(delegate: self))
+    }
+
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
+        UIContextMenuConfiguration(identifier: item.id as NSString, previewProvider: { [weak self] in
+            guard let self else { return nil }
+            let controller = UIHostingController(rootView: preview)
+            controller.preferredContentSize = controller.sizeThatFits(in: CGSize(width: 292, height: 10_000))
+            return controller
+        }, actionProvider: { [weak self] _ in self?.menu() })
+    }
+
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction, previewForHighlightingMenuWithConfiguration configuration: UIContextMenuConfiguration) -> UITargetedPreview? {
+        targetedPreview()
+    }
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction, previewForDismissingMenuWithConfiguration configuration: UIContextMenuConfiguration) -> UITargetedPreview? {
+        targetedPreview()
+    }
+    private func targetedPreview() -> UITargetedPreview {
+        let parameters = UIPreviewParameters()
+        parameters.backgroundColor = .clear
+        return UITargetedPreview(view: view, parameters: parameters)
+    }
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction, willPerformPreviewActionForMenuWith configuration: UIContextMenuConfiguration, animator: any UIContextMenuInteractionCommitAnimating) {
+        guard let route = Route(item) else { return }
+        animator.addCompletion { [weak self] in self?.app.open(route) }
+    }
+
+    private func menu() -> UIMenu {
+        let library = app.library
+        let pin: Pin
+        let url: URL
+        let saved: Bool
+        let toggleSave: () -> Void
+        var playback: [UIMenuElement] = []
+        switch item {
+        case .album(let album):
+            pin = .album(album)
+            url = URL(string: "https://music.youtube.com/browse/\(album.id)")!
+            saved = library.isSaved(album: album.id)
+            toggleSave = { library.toggleSave(album) }
+            playback = [UIAction(title: "Play", image: UIImage(systemName: "play")) { [app] _ in app.playCollection(.album(album)) },
+                        UIAction(title: "Shuffle", image: UIImage(systemName: "shuffle")) { [app] _ in app.playCollection(.album(album), shuffled: true) }]
+        case .playlist(let playlist):
+            pin = .playlist(playlist)
+            url = URL(string: "https://music.youtube.com/playlist?list=\(playlist.id)")!
+            saved = library.isSaved(playlist: playlist.id)
+            toggleSave = { library.toggleSave(playlist) }
+            playback = [UIAction(title: "Play", image: UIImage(systemName: "play")) { [app] _ in app.playCollection(.playlist(playlist)) },
+                        UIAction(title: "Shuffle", image: UIImage(systemName: "shuffle")) { [app] _ in app.playCollection(.playlist(playlist), shuffled: true) }]
+        case .artist(let artist):
+            pin = .artist(artist)
+            url = URL(string: "https://music.youtube.com/channel/\(artist.id)")!
+            saved = library.isSaved(artist: artist.id)
+            toggleSave = { library.toggleSave(artist) }
+        case .song: return UIMenu(children: [])
+        }
+        let pinned = library.isPinned(pin)
+        let actions = [
+            UIAction(title: saved ? "Remove from Library" : "Add to Library", image: UIImage(systemName: saved ? "minus.circle" : "plus")) { _ in toggleSave() },
+            UIAction(title: pinned ? "Unpin" : "Pin", image: UIImage(systemName: pinned ? "pin.slash" : "pin")) { _ in library.togglePin(pin) },
+            UIAction(title: "Share", image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in
+                guard let self else { return }
+                let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+                sheet.popoverPresentationController?.sourceView = view
+                sheet.popoverPresentationController?.sourceRect = view.bounds
+                present(sheet, animated: true)
+            }
+        ]
+        var groups: [UIMenuElement] = []
+        if !playback.isEmpty { groups.append(UIMenu(options: .displayInline, children: playback)) }
+        groups.append(UIMenu(options: .displayInline, children: actions))
+        return UIMenu(children: groups)
+    }
+}
+#endif
 
 struct SearchSourcePicker: View {
     @Binding var selection: SearchScope
@@ -850,6 +995,7 @@ private struct TopResultCard: View {
             if let route = Route(item) {
                 NavigationLink(value: route) { header }
                     .buttonStyle(.plain)
+                    .contextMenu { CollectionMenuItems(item: item) } preview: { CollectionPreview(item: item) }
             } else if case .song(let song) = item {
                 Button { player.startRadio(from: song) } label: { header }
                     .buttonStyle(.plain)
