@@ -304,13 +304,19 @@ final class HeaderSearchUITests: XCTestCase {
                     let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
                     let end = app.coordinate(withNormalizedOffset: CGVector(dx: index == 0 ? 0.22 : 0.85, dy: 0.5))
                     edge.press(forDuration: 0.05, thenDragTo: end,
-                               withVelocity: XCUIGestureVelocity(rawValue: 120), thenHoldForDuration: 0.5)
+                               withVelocity: XCUIGestureVelocity(rawValue: index == 0 ? 120 : 1600), thenHoldForDuration: index == 0 ? 0.5 : 0)
                     if index == 0 {
                         XCTAssertTrue(back.waitForExistence(timeout: 5), "A cancelled swipe must keep the artist page")
                         screenshot("artist-after-cancelled-back")
                         back.tap()
                     }
-                } else { back.tap() }
+                } else if index == 0 { back.tap() }
+                else {
+                    let cover = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+                    cover.press(forDuration: 0.01,
+                                thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.88)),
+                                withVelocity: XCUIGestureVelocity(rawValue: 1600), thenHoldForDuration: 0)
+                }
                 XCTAssertTrue(filters.waitForExistence(timeout: 5),
                               "One Back must return to Search, without stacked sibling results")
                 XCTAssertTrue(filters.buttons[category].isSelected)
@@ -346,10 +352,10 @@ final class HeaderSearchUITests: XCTestCase {
             if item.hasPrefix("r:") {
                 card.tap()
                 XCTAssertTrue(app.staticTexts["Test Artist 2"].firstMatch.waitForExistence(timeout: 5))
-                let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
-                edge.press(forDuration: 0.05,
-                           thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)),
-                           withVelocity: XCUIGestureVelocity(rawValue: 120), thenHoldForDuration: 0.5)
+                let cover = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+                cover.press(forDuration: 0.01,
+                            thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.88)),
+                            withVelocity: XCUIGestureVelocity(rawValue: 1600), thenHoldForDuration: 0)
                 XCTAssertTrue(filters.waitForExistence(timeout: 5))
                 XCTAssertTrue(filters.buttons["All"].isSelected)
                 screenshot("search-all-artist-after-interactive-back")

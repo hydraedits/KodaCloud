@@ -67,16 +67,21 @@ extension View {
 private struct RouteDestinations: ViewModifier {
     /// One per stack: a cover marked in it is found by the page pushed onto the same stack.
     @Namespace private var zoom
+    @State private var zoomState = RouteZoomState()
 
     func body(content: Content) -> some View {
         content
             .environment(\.routeZoom, zoom)
+            .environment(\.routeZoomState, zoomState)
             .navigationDestination(for: Route.self) { route in
                 destination(route)
-                    .background { NavigationBarTransitionFade() }
-                    .zoomTransition(route.zooms ? route : nil, in: zoom)
+                    .background { NavigationBarTransitionFade(completedSwipe: {
+                        if route.zooms { zoomState.completedSwipe(from: route) }
+                    }) }
+                    .zoomTransition(route.zooms ? zoomState.sourceID(for: route) : nil, in: zoom)
                     // Set again here: a pushed page doesn't always take the stack's root environment.
                     .environment(\.routeZoom, zoom)
+                    .environment(\.routeZoomState, zoomState)
             }
     }
 
@@ -116,17 +121,42 @@ extension Route {
     }
 }
 
+/// Transient transition identity, independent of card/content identity. A completed
+/// interactive pop can leave SwiftUI’s matched source attached to its old animator.
+/// Renew only that association; never recreate the List, card or artwork pipeline.
+@MainActor @Observable
+final class RouteZoomState {
+    private var revisions: [Route: Int] = [:]
+
+    func sourceID(for route: Route) -> RouteZoomID {
+        RouteZoomID(route: route, revision: revisions[route, default: 0])
+    }
+
+    func completedSwipe(from route: Route) {
+        revisions[route, default: 0] += 1
+        #if DEBUG
+        if UITestConfiguration.enabled { print("ZOOM_SOURCE_REARM revision=\(revisions[route, default: 0])") }
+        #endif
+    }
+}
+
+struct RouteZoomID: Hashable {
+    let route: Route
+    let revision: Int
+}
+
 private struct ZoomSource: ViewModifier {
     let route: Route?
     /// The cover's own corners, which the page keeps as it grows out of them (a circle is a
     /// square rounded by half its side).
     let shape: RoundedRectangle
     @Environment(\.routeZoom) private var zoom
+    @Environment(\.routeZoomState) private var zoomState
 
     func body(content: Content) -> some View {
         #if os(iOS)
         if let route, route.zooms, let zoom {
-            content.matchedTransitionSource(id: route, in: zoom) { $0.clipShape(shape) }
+            content.matchedTransitionSource(id: zoomState?.sourceID(for: route) ?? RouteZoomID(route: route, revision: 0), in: zoom) { $0.clipShape(shape) }
         } else {
             content
         }
@@ -138,7 +168,7 @@ private struct ZoomSource: ViewModifier {
 
 private extension View {
     @ViewBuilder
-    func zoomTransition(_ route: Route?, in zoom: Namespace.ID) -> some View {
+    func zoomTransition(_ route: RouteZoomID?, in zoom: Namespace.ID) -> some View {
         #if os(iOS)
         if let route {
             navigationTransition(.zoom(sourceID: route, in: zoom))
@@ -154,6 +184,7 @@ private extension View {
 extension EnvironmentValues {
     /// The stack's namespace for zoom transitions; nil outside a stack.
     @Entry var routeZoom: Namespace.ID? = nil
+    @Entry var routeZoomState: RouteZoomState? = nil
 }
 
 /// Now Playing pushed onto a page's stack, with the system's zoom out of the player bar's cover
@@ -187,9 +218,11 @@ extension EnvironmentValues {
 /// Coordinate the complete native bar, including Back, with the actual navigation
 /// transition. An interactive pop drives the same animation in either direction.
 private struct NavigationBarTransitionFade: View {
+    var completedSwipe: () -> Void
+
     var body: some View {
         #if os(iOS)
-        Observer().frame(width: 0, height: 0).allowsHitTesting(false).accessibilityHidden(true)
+        Observer(completedSwipe: completedSwipe).frame(width: 0, height: 0).allowsHitTesting(false).accessibilityHidden(true)
         #else
         EmptyView()
         #endif
@@ -197,8 +230,15 @@ private struct NavigationBarTransitionFade: View {
 
     #if os(iOS)
     private struct Observer: UIViewControllerRepresentable {
-        func makeUIViewController(context: Context) -> Controller { Controller() }
-        func updateUIViewController(_ controller: Controller, context: Context) {}
+        let completedSwipe: () -> Void
+        func makeUIViewController(context: Context) -> Controller {
+            let controller = Controller()
+            controller.completedSwipe = completedSwipe
+            return controller
+        }
+        func updateUIViewController(_ controller: Controller, context: Context) {
+            controller.completedSwipe = completedSwipe
+        }
     }
 
     private final class Controller: UIViewController {
@@ -206,6 +246,7 @@ private struct NavigationBarTransitionFade: View {
             view = UIView()
             view.isUserInteractionEnabled = false
         }
+        var completedSwipe: () -> Void = {}
         private var needsAppearanceFade = true
         override func didMove(toParent parent: UIViewController?) {
             super.didMove(toParent: parent)
@@ -231,6 +272,21 @@ private struct NavigationBarTransitionFade: View {
             super.viewWillDisappear(animated)
             needsAppearanceFade = true
             _ = fade(appearing: false)
+            releaseCompletedSwipe()
+        }
+        private func releaseCompletedSwipe() {
+            guard let nav = navigationController,
+                  let coordinator = transitionCoordinator ?? nav.transitionCoordinator,
+                  coordinator.initiallyInteractive,
+                  let from = coordinator.viewController(forKey: .from) else { return }
+            let finished = completedSwipe
+            coordinator.animate(alongsideTransition: nil) { context in
+                // A cancelled gesture or a push must keep its current source binding.
+                guard !context.isCancelled,
+                      !nav.viewControllers.contains(where: { $0 === from }),
+                      nav.topViewController === context.viewController(forKey: .to) else { return }
+                finished()
+            }
         }
         private func fadeInIfNeeded() {
             if needsAppearanceFade, fade(appearing: true) { needsAppearanceFade = false }
