@@ -151,6 +151,14 @@ struct SearchView: View {
     @State private var landingOffset: CGFloat = 0
     @State private var searchOffset: CGFloat = 0
     @State private var titleHeight: CGFloat = 58
+    /// The header keeps drawing until it has crossed the status bar too (phone only; the Mac has none).
+    private var statusBarHeight: CGFloat {
+        #if os(iOS)
+        StatusBarEdgeEffect.statusBarHeight
+        #else
+        0
+        #endif
+    }
     @State private var returnScope: SearchScope?
     @State private var returnFilter: SearchFilter = .all
     /// The search layer (recent searches, suggestions, results) shows over the categories.
@@ -201,7 +209,7 @@ struct SearchView: View {
         .overlay(alignment: .top) {
             VStack(spacing: 0) {
                 Group {
-                    if !searchActive && landingOffset < titleHeight + StatusBarEdgeEffect.statusBarHeight {
+                    if !searchActive && landingOffset < titleHeight + statusBarHeight {
                         TabPageHeader(title: "Search", topPadding: 0) { EmptyView() }
                             .padding(.bottom, 2)
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
@@ -707,7 +715,7 @@ private struct SearchCategoryPicker: View {
             get: { filters.firstIndex(of: selection) ?? 0 },
             set: { if filters.indices.contains($0) { selection = filters[$0] } }
         ))
-        .padding(.horizontal, 20).accessibilityElement(children: .contain)
+        .accessibilityElement(children: .contain)
         .accessibilityLabel("Result Type").accessibilityIdentifier("search.result-filters")
         #else
         SearchPills(items: filters, selection: $selection, title: { $0.title }).accessibilityLabel("Result Type")
