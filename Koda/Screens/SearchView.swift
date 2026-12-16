@@ -230,7 +230,7 @@ struct SearchView: View {
                     // status bar. A local mask here would cut it off before it can blur.
                     .allowsHitTesting(false)
                     .accessibilityHidden(searchActive || headerTravel >= titleHeight)
-                searchControls.padding(.bottom, 6)
+                searchControls.padding(.bottom, searchActive ? 10 : 6)
             }
             .background {
                 if searchActive {
@@ -238,6 +238,7 @@ struct SearchView: View {
                     // this decorative pane so its bottom edge stays hard; controls remain free.
                     Color.clear
                         .glassEffect(.clear.tint(.black.opacity(0.45)), in: Rectangle())
+                        .overlay { Color.black.opacity(0.2) }
                         .clipped()
                         .ignoresSafeArea(edges: .top)
                         .allowsHitTesting(false)
@@ -333,7 +334,7 @@ struct SearchView: View {
             }
             if showsCategories {
                 SearchCategoryPicker(selection: $model.filter, filters: model.scope.filters)
-                    .padding(.top, 16).transition(.opacity)
+                    .padding(.top, 10).transition(.opacity)
             } else {
                 // Folded away under the field rather than removed, so it leaves with the field.
                 SearchSourcePicker(selection: $model.scope)

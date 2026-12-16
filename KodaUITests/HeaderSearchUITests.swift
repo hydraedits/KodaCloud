@@ -206,6 +206,7 @@ final class HeaderSearchUITests: XCTestCase {
             XCTAssertTrue(source.isSelected, "Source selection did not update: " + title)
         }
         screenshot("search-editing-source-scopes")
+        let sourceRowFrame = sources.frame
         field.typeText("zedd clarity\n")
         let cancel = app.buttons["header.action.Cancel Search"]
         XCTAssertTrue(cancel.waitForExistence(timeout: 5))
@@ -214,8 +215,13 @@ final class HeaderSearchUITests: XCTestCase {
         XCTAssertEqual(cancel.frame.minX - fieldBar.frame.maxX, 11, accuracy: 1)
         let filters = app.descendants(matching: .any)["search.result-filters"].firstMatch
         XCTAssertTrue(filters.waitForExistence(timeout: 10))
-        XCTAssertEqual(filters.frame.minY - fieldBar.frame.maxY, 16, accuracy: 2,
-                       "Result filters should match the measured 16 pt field gap")
+        XCTAssertEqual(filters.frame.minY - fieldBar.frame.maxY, 10, accuracy: 2)
+        XCTAssertEqual(filters.frame.minY, sourceRowFrame.minY, accuracy: 0.5,
+                       "Result and source filters must stay on the same row")
+        XCTAssertEqual(filters.frame.height, sourceRowFrame.height, accuracy: 0.5)
+        XCTAssertEqual(filters.buttons["All"].frame.minX, fieldBar.frame.minX, accuracy: 0.5)
+        XCTAssertEqual(filters.buttons["Playlists"].frame.maxX, cancel.frame.maxX, accuracy: 0.5,
+                       "Both outer margins must match the source bar")
         let filterTitles = ["All", "Songs", "Albums", "Artists", "Playlists"]
         let initialFrames = Dictionary(uniqueKeysWithValues: filterTitles.map { ($0, filters.buttons[$0].frame) })
         for title in ["Songs", "Albums", "Artists", "Playlists", "All"] {
