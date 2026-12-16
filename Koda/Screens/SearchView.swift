@@ -203,6 +203,7 @@ struct SearchView: View {
                 Group {
                     if !searchActive && headerTravel < titleHeight {
                         TabPageHeader(title: "Search", topPadding: 0) { EmptyView() }
+                            .padding(.bottom, 2)
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
                                 if $0 > 0 { titleHeight = $0 }
                             }
@@ -214,13 +215,11 @@ struct SearchView: View {
                 }
                     .frame(height: searchActive ? 0 : nil, alignment: .top)
                     .clipped().opacity(searchActive ? 0 : 1)
-                    .blur(radius: titleHeight > 0 ? 8 * headerTravel / titleHeight : 0)
-                    // Only the non-interactive title is masked at the top boundary.
-                    // The field and X stay free to draw their glass press effects.
-                    .mask { Rectangle().padding(.top, headerTravel) }
+                    // The shared edge sits above this title as it travels under the
+                    // status bar. A local mask here would cut it off before it can blur.
                     .allowsHitTesting(false)
                     .accessibilityHidden(searchActive || headerTravel >= titleHeight)
-                searchControls.padding(.top, searchActive ? 6 : 0).padding(.bottom, 8)
+                searchControls.padding(.bottom, 6)
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
             .offset(y: -headerTravel)
@@ -228,6 +227,7 @@ struct SearchView: View {
         }
         .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: searchActive)
         .scrollingTabRoot()
+        .scrollEdgeEffectHidden(true, for: .top)
         .onChange(of: fieldFocused) { _, focused in
             guard focused else { return }
             // Reopening before dismissal completes starts an empty search too.
@@ -286,13 +286,15 @@ struct SearchView: View {
                 }
                 .padding(.horizontal, 12).frame(height: 44)
                 .glassEffect(.regular.interactive(), in: .capsule)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("search.field-bar")
                 // Kept in place and shrunk away rather than removed: glass drops out in one frame
                 // when its view leaves, so the X would vanish while the field slides back.
                 RoundHeaderButton(title: "Cancel Search", systemImage: "xmark", action: cancelSearch)
                     .scaleEffect(searchActive ? 1 : 0.01)
                     .opacity(searchActive ? 1 : 0)
                     .frame(width: searchActive ? 44 : 0)
-                    .padding(.leading, searchActive ? 8 : 0)
+                    .padding(.leading, searchActive ? 11 : 0)
                     .allowsHitTesting(searchActive)
                     .accessibilityHidden(!searchActive)
             }
@@ -308,13 +310,13 @@ struct SearchView: View {
             }
             if showsCategories {
                 SearchCategoryPicker(selection: $model.filter, filters: model.scope.filters)
-                    .padding(.top, 8).transition(.opacity)
+                    .padding(.top, 16).transition(.opacity)
             } else {
                 // Folded away under the field rather than removed, so it leaves with the field.
                 SearchSourcePicker(selection: $model.scope)
                     .scaleEffect(y: showsSources ? 1 : 0.6, anchor: .top)
                     .opacity(showsSources ? 1 : 0)
-                    .padding(.top, 8)
+                    .padding(.top, 10)
                     .frame(height: showsSources ? nil : 0, alignment: .top)
                     .clipped()
                     .allowsHitTesting(showsSources)
@@ -479,13 +481,17 @@ struct MoodTile: View {
         return Color(hue: Double(hash % 360) / 360, saturation: 0.65, brightness: 0.7)
     }
 
-    var body: some View {
+    private var label: some View {
         Text(title)
             .font(.scaled(.headline).bold()).foregroundStyle(.white)
             .shadow(color: .black.opacity(0.5), radius: 3, y: 1)
             .lineLimit(2).multilineTextAlignment(.leading)
             .padding(12)
-            .frame(maxWidth: .infinity, minHeight: 112, alignment: .bottomLeading)
+    }
+
+    var body: some View {
+        MoodTileLayout { label }
+            .frame(maxWidth: .infinity)
             .background {
                 ZStack {
                     color
@@ -507,6 +513,21 @@ struct MoodTile: View {
                     PortraitSequence.shared.done(order)
                 }
             }
+    }
+}
+
+/// Resolve the card height from its assigned width in the same layout pass. An unbounded
+/// height inside List's lazy rows can change the row estimate as scrolling starts.
+private struct MoodTileLayout: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? 189
+        let label = subviews.first?.sizeThatFits(ProposedViewSize(width: width, height: nil)) ?? .zero
+        return CGSize(width: width, height: max(width * 9 / 16, label.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: CGPoint(x: bounds.minX, y: bounds.maxY), anchor: .bottomLeading,
+                              proposal: ProposedViewSize(width: bounds.width, height: nil))
     }
 }
 
@@ -668,7 +689,9 @@ struct SearchResultsView: View {
 struct SearchSourcePicker: View {
     @Binding var selection: SearchScope
     var body: some View {
-        SearchPills(items: SearchScope.allCases, selection: $selection, title: { $0.title }).accessibilityLabel("Search In")
+        SearchPills(items: SearchScope.allCases, selection: $selection, title: { $0.title })
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Search In").accessibilityIdentifier("search.source-scopes")
     }
 }
 
@@ -676,7 +699,16 @@ private struct SearchCategoryPicker: View {
     @Binding var selection: SearchFilter
     let filters: [SearchFilter]
     var body: some View {
+        #if os(iOS)
+        SearchResultFilters(titles: filters.map(\.title), selection: Binding(
+            get: { filters.firstIndex(of: selection) ?? 0 },
+            set: { if filters.indices.contains($0) { selection = filters[$0] } }
+        ))
+        .padding(.horizontal, 20).accessibilityElement(children: .contain)
+        .accessibilityLabel("Result Type").accessibilityIdentifier("search.result-filters")
+        #else
         SearchPills(items: filters, selection: $selection, title: { $0.title }).accessibilityLabel("Result Type")
+        #endif
     }
 }
 

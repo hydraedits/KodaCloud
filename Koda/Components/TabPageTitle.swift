@@ -101,7 +101,6 @@ private struct InteractiveTabRootHeader<Header: View>: ViewModifier {
                     }
                         .frame(width: max(44, pageWidth - 40), alignment: .leading)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { rowHeight = max(44, $0) }
-                        .blur(radius: min(8, 8 * max(0, scrollOffset) / rowHeight))
                         .offset(y: -min(max(0, scrollOffset), rowHeight))
                         .frame(height: rowHeight, alignment: .top)
                         // Glass press/lift effects extend outside the resting layout bounds.
@@ -122,7 +121,7 @@ private struct InteractiveTabRootHeader<Header: View>: ViewModifier {
             }
             .onChange(of: pageWidth, initial: true) { _, _ in diagnoseHeader() }
             .onChange(of: scrollOffset >= rowHeight) { _, _ in diagnoseHeader() }
-            .modifier(StatusBarEdge(progress: min(1, max(0, scrollOffset) / 32)))
+            .scrollEdgeEffectHidden(true, for: .top)
     }
 
     private func diagnoseHeader() {
@@ -134,23 +133,8 @@ private struct InteractiveTabRootHeader<Header: View>: ViewModifier {
     }
 }
 
-/// Swaps the bar's tall edge effect for one as tall as the status bar, shown once content is under it.
-private struct StatusBarEdge: ViewModifier {
-    let progress: CGFloat
-
-    func body(content: Content) -> some View {
-        content
-            .scrollEdgeEffectHidden(true, for: .top)
-            .overlay(alignment: .top) {
-                // Track scroll distance instead of switching a black dim on in one frame.
-                StatusBarEdgeEffect().opacity(progress)
-            }
-    }
-}
-
-/// A soft edge as tall as the status bar, matched to Music: a lens-like blur that deepens steadily
-/// towards the top of the screen, over a gentle dim. It sits under the bar, so the header in the
-/// large-title slot is untouched.
+/// A status-bar-height edge, hosted above the root navigation stacks. Titles and artwork
+/// blur only where they pass beneath it; the rest of each heading stays sharp.
 struct StatusBarEdgeEffect: View {
     var body: some View {
         VStack(spacing: 0) {

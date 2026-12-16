@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 
 final class HeaderSearchUITests: XCTestCase {
     override func setUpWithError() throws { continueAfterFailure = false }
@@ -30,12 +31,79 @@ final class HeaderSearchUITests: XCTestCase {
         add(attachment)
     }
 
-    @MainActor private func capturePartialScroll(_ name: String, in app: XCUIApplication) {
+    /// Contrast at letter edges in the bottom third must survive a small scroll.
+    /// A uniform blur over the entire heading passes existence tests but fails this check.
+    @MainActor private func lowerTitleSharpness(_ title: XCUIElement) -> Double {
+        let frame = title.frame
+        let screenshot = XCUIScreen.main.screenshot().image
+        guard let image = screenshot.cgImage else { XCTFail("Missing screenshot pixels"); return 0 }
+        let scale = CGFloat(image.width) / screenshot.size.width
+        let rect = CGRect(x: frame.minX, y: frame.minY + frame.height * 0.67,
+                          width: frame.width, height: frame.height * 0.33)
+            .applying(CGAffineTransform(scaleX: scale, y: scale)).integral
+        guard let crop = image.cropping(to: rect),
+              let context = CGContext(data: nil, width: crop.width, height: crop.height,
+                                      bitsPerComponent: 8, bytesPerRow: crop.width,
+                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0),
+              let data = context.data else { XCTFail("Cannot measure title screenshot"); return 0 }
+        context.draw(crop, in: CGRect(x: 0, y: 0, width: crop.width, height: crop.height))
+        let pixels = data.assumingMemoryBound(to: UInt8.self)
+        var energy = 0.0
+        for y in 0..<crop.height {
+            for x in 1..<crop.width {
+                let index = y * crop.width + x
+                energy += abs(Double(pixels[index]) - Double(pixels[index - 1]))
+            }
+        }
+        return energy / Double(crop.width * crop.height)
+    }
+
+    /// Accessibility can still find a label that glass paints over. Inspect the visible ink too.
+    @MainActor private func assertSelectedFilterLabelVisible(_ button: XCUIElement, in app: XCUIApplication) {
+        let screenshot = XCUIScreen.main.screenshot().image
+        guard let image = screenshot.cgImage else { XCTFail("Missing filter pixels"); return }
+        let scale = CGFloat(image.width) / app.frame.width
+        let rect = button.frame.insetBy(dx: 10, dy: 7)
+            .applying(CGAffineTransform(scaleX: scale, y: scale)).integral
+        guard let crop = image.cropping(to: rect),
+              let context = CGContext(data: nil, width: crop.width, height: crop.height,
+                                      bitsPerComponent: 8, bytesPerRow: crop.width * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue),
+              let data = context.data else { XCTFail("Cannot inspect selected filter"); return }
+        context.draw(crop, in: CGRect(x: 0, y: 0, width: crop.width, height: crop.height))
+        let pixels = data.assumingMemoryBound(to: UInt8.self)
+        var whitePixels = 0
+        for pixel in 0..<(crop.width * crop.height) {
+            let offset = pixel * 4
+            if pixels[offset] > 230 && pixels[offset + 1] > 230 && pixels[offset + 2] > 230 { whitePixels += 1 }
+        }
+        XCTAssertGreaterThan(Double(whitePixels), Double(crop.width * crop.height) * 0.005,
+                             "Selected filter text must remain visible above its glass")
+    }
+
+    @MainActor private func capturePartialScroll(_ name: String, title: XCUIElement, in app: XCUIApplication) {
+        let sharpness = lowerTitleSharpness(title)
+        XCTAssertGreaterThan(sharpness, 1, "The initial heading must be visibly rendered")
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.47))
         start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
         screenshot(name)
+        let scrolled = lowerTitleSharpness(title)
+        XCTAssertGreaterThan(scrolled, sharpness * 0.6,
+                             "The heading below the status-bar edge must stay sharp, not blur as a whole")
         app.swipeDown(velocity: .slow)
+    }
+
+    @MainActor private func returnToTop(_ title: XCUIElement, expectedY: CGFloat, in app: XCUIApplication) {
+        // A full swipe is not its own inverse on a different viewport/inertial state.
+        // Verify the actual resting heading, not a fixed gesture count.
+        for _ in 0..<4 {
+            if title.exists && abs(title.frame.midY - expectedY) < 2 { return }
+            app.swipeDown(velocity: .slow)
+        }
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertEqual(title.frame.midY, expectedY, accuracy: 2)
     }
 
     @MainActor func testTopControlsActuallyOpenTheirDestinations() throws {
@@ -47,7 +115,7 @@ final class HeaderSearchUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["Video"].firstMatch.waitForExistence(timeout: 5))
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.3)).tap()
         let profile = app.buttons["home.profile"]
-        profile.press(forDuration: 0.7)
+        profile.press(forDuration: 1.2)
         XCTAssertTrue(app.buttons["Add Profile…"].waitForExistence(timeout: 5))
         screenshot("profile-hold-preview")
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.3)).tap()
@@ -92,36 +160,70 @@ final class HeaderSearchUITests: XCTestCase {
         let library = app.descendants(matching: .any)["root.title.Library"].firstMatch
         XCTAssertTrue(library.waitForExistence(timeout: 5))
         XCTAssertEqual(library.frame.midY, homeY, accuracy: 2)
-        capturePartialScroll("library-partial-scroll-blur", in: app)
+        capturePartialScroll("library-partial-scroll-blur", title: library, in: app)
         app.swipeUp(velocity: .slow)
         let hidden = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: library)
         wait(for: [hidden], timeout: 5)
         screenshot("library-scrolled-header")
-        app.swipeDown(velocity: .slow)
-        XCTAssertTrue(library.waitForExistence(timeout: 5))
+        returnToTop(library, expectedY: homeY, in: app)
         select("Search", in: app)
         let search = app.descendants(matching: .any)["root.title.Search"].firstMatch
         XCTAssertTrue(search.waitForExistence(timeout: 5))
         XCTAssertEqual(search.frame.midY, homeY, accuracy: 2)
         screenshot("search-header-alignment")
-        capturePartialScroll("search-partial-scroll-blur", in: app)
+        let category = app.buttons["Category 1"]
+        XCTAssertTrue(category.exists)
+        XCTAssertEqual(category.frame.width / category.frame.height, 16.0 / 9.0, accuracy: 0.02,
+                       "Category cards should retain the measured Music reference proportions")
+        capturePartialScroll("search-partial-scroll-blur", title: search, in: app)
         app.swipeUp(velocity: .slow)
         let searchHidden = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: search)
         wait(for: [searchHidden], timeout: 5)
         screenshot("search-categories-scrolled")
-        app.swipeDown(velocity: .slow)
-        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        returnToTop(search, expectedY: homeY, in: app)
     }
 
     @MainActor func testSearchCancelDoesNotRetainTheQuery() throws {
         let app = launch()
+        let homeControl = app.buttons["home.profile"].frame
         select("Search", in: app)
         let field = app.textFields["Search"]
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.tap()
+        let fieldBar = app.descendants(matching: .any)["search.field-bar"].firstMatch
+        XCTAssertTrue(fieldBar.exists)
+        XCTAssertEqual(fieldBar.frame.minY, homeControl.minY, accuracy: 2,
+                       "Active Search should align with the root header control row")
+        let sources = app.descendants(matching: .any)["search.source-scopes"].firstMatch
+        XCTAssertTrue(sources.waitForExistence(timeout: 5))
+        for title in ["YouTube", "SoundCloud", "Library", "All"] {
+            let source = sources.buttons[title]
+            source.tap()
+            XCTAssertTrue(source.isSelected, "Source selection did not update: " + title)
+        }
+        screenshot("search-editing-source-scopes")
         field.typeText("zedd clarity\n")
         let cancel = app.buttons["header.action.Cancel Search"]
         XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        XCTAssertEqual(cancel.frame.minY, homeControl.minY, accuracy: 2)
+        XCTAssertEqual(cancel.frame.width, homeControl.width, accuracy: 1)
+        XCTAssertEqual(cancel.frame.minX - fieldBar.frame.maxX, 11, accuracy: 1)
+        let filters = app.descendants(matching: .any)["search.result-filters"].firstMatch
+        XCTAssertTrue(filters.waitForExistence(timeout: 10))
+        XCTAssertEqual(filters.frame.minY - fieldBar.frame.maxY, 16, accuracy: 2,
+                       "Result filters should match the measured 16 pt field gap")
+        for title in ["Songs", "Albums", "Artists", "Playlists", "All"] {
+            let filter = filters.buttons[title]
+            if !filter.isHittable { filters.swipeLeft(velocity: .slow) }
+            if !filter.isHittable { filters.swipeRight(velocity: .slow) }
+            filter.tap()
+            XCTAssertTrue(filter.isSelected, "Result selection did not update: " + title)
+            // Native glass keeps morphing after XCTest considers the app idle.
+            // Compare its settled state, as with the Apple Music reference captures.
+            Thread.sleep(forTimeInterval: 0.8)
+            screenshot("search-filter-" + title.lowercased())
+            assertSelectedFilterLabelVisible(filter, in: app)
+        }
         screenshot("search-before-cancel")
         cancel.tap()
         XCTAssertTrue(app.descendants(matching: .any)["root.title.Search"].firstMatch.waitForExistence(timeout: 5))

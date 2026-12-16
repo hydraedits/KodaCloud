@@ -33,6 +33,18 @@ struct RootView: View {
     }
 
 #if os(iOS)
+    // Root headers live in a native navigation bar. The edge must sit above that bar,
+    // not inside its scrolling child, so only the part passing under the status bar blurs.
+    private var showsRootScrollEdge: Bool {
+        switch model.selectedTab {
+        case .home: homePath.isEmpty
+        case .radio: radioPath.isEmpty
+        case .library: libraryPath.isEmpty
+        case .search: searchPath.isEmpty
+        default: false
+        }
+    }
+
     private var phone: some View {
         @Bindable var model = model
         return TabView(selection: $model.selectedTab) {
@@ -92,6 +104,9 @@ struct RootView: View {
         // iOS 27 made the automatic edge effect hard: an opaque band under the bars. A soft one
         // blurs content progressively instead. It applies to every scroll view below here.
         .scrollEdgeEffectStyle(.soft, for: .all)
+        .overlay(alignment: .top) {
+            if showsRootScrollEdge { StatusBarEdgeEffect() }
+        }
         // One bar under the tabs: a video left playing away from its page (in video mode, or
         // still playing in music mode, so it can always be stopped), else the songs' player,
         // which belongs to music mode.
