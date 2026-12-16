@@ -261,6 +261,20 @@ final class HeaderSearchUITests: XCTestCase {
         screenshot("search-after-cancel")
         field.tap()
         XCTAssertFalse((field.value as? String ?? "").localizedCaseInsensitiveContains("zedd clarity"))
+        let editingSources = app.descendants(matching: .any)["search.source-scopes"].firstMatch
+        XCTAssertTrue(editingSources.waitForExistence(timeout: 5))
+        editingSources.buttons["YouTube"].tap()
+        field.typeText("zedd clarity\n")
+        XCTAssertTrue(app.staticTexts["Top result"].firstMatch.waitForExistence(timeout: 15))
+        let filterY = filters.frame.minY
+        screenshot("youtube-results-before-top-pull")
+        let pull = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+        pull.press(forDuration: 0.05, thenDragTo: pull.withOffset(CGVector(dx: 0, dy: 90)),
+                   withVelocity: XCUIGestureVelocity(rawValue: 45), thenHoldForDuration: 1)
+        XCTAssertEqual(filters.frame.minY, filterY, accuracy: 0.5)
+        XCTAssertEqual(fieldBar.frame.minY, homeControl.minY, accuracy: 0.5)
+        screenshot("youtube-results-after-top-pull")
+        // The retained recording includes the held overscroll, for separator/edge review.
     }
     /// A toolbar row is still on screen after it leaves the navigation bar.
     /// Sample its ink under the status bar, beyond the old one-row removal threshold.

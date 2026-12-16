@@ -191,12 +191,19 @@ struct SearchView: View {
             List {
                 if model.scope == .library, !model.query.isEmpty {
                     LibrarySearchResults(query: model.query)
-                } else if model.submitted != nil, model.query == model.submitted {
-                    SearchResultsView(model: model, showSoundCloud: showSoundCloud)
-                } else if !model.query.isEmpty {
-                    suggestionsRows
                 } else {
-                    SearchLanding(model: model, active: true, submit: submit)
+                    Section {
+                        if model.submitted != nil, model.query == model.submitted {
+                            SearchResultsView(model: model, showSoundCloud: showSoundCloud)
+                        } else if !model.query.isEmpty {
+                            suggestionsRows
+                        } else {
+                            SearchLanding(model: model, active: true, submit: submit)
+                        }
+                    }
+                    // The implicit plain-List section exposed a top hairline on overscroll.
+                    // Hide that decoration; dividers between actual results remain native.
+                    .listSectionSeparator(.hidden, edges: .top)
                 }
             }
             .modifier(SearchPageList(headerHeight: headerHeight) { searchOffset = $0 })
@@ -790,7 +797,9 @@ private struct TopResultCard: View {
 
     var body: some View {
         Group {
-            if showsHeading { SectionHeader(title: "Top result") }
+            if showsHeading {
+                SectionHeader(title: "Top result").listRowSeparator(.hidden, edges: .top)
+            }
             if let route = Route(item) {
                 NavigationLink(value: route) { header }
                     .buttonStyle(.plain)
