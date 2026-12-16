@@ -201,7 +201,7 @@ struct SearchView: View {
         .overlay(alignment: .top) {
             VStack(spacing: 0) {
                 Group {
-                    if !searchActive && headerTravel < titleHeight {
+                    if !searchActive && landingOffset < titleHeight + StatusBarEdgeEffect.statusBarHeight {
                         TabPageHeader(title: "Search", topPadding: 0) { EmptyView() }
                             .padding(.bottom, 2)
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
@@ -215,6 +215,9 @@ struct SearchView: View {
                 }
                     .frame(height: searchActive ? 0 : nil, alignment: .top)
                     .clipped().opacity(searchActive ? 0 : 1)
+                    // The field docks after the title slot passes, while the title itself
+                    // must keep moving through the status bar until it leaves the screen.
+                    .offset(y: searchActive ? 0 : -max(0, landingOffset - titleHeight))
                     // The shared edge sits above this title as it travels under the
                     // status bar. A local mask here would cut it off before it can blur.
                     .allowsHitTesting(false)

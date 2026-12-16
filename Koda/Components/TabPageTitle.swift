@@ -90,22 +90,20 @@ private struct InteractiveTabRootHeader<Header: View>: ViewModifier {
             .toolbar {
                 ToolbarItem(placement: .principal) {
                     Group {
-                        if scrollOffset < rowHeight {
+                        if scrollOffset < rowHeight + StatusBarEdgeEffect.statusBarHeight {
                             header
                         } else {
-                            // UIKit's toolbar can retain hidden SwiftUI descendants in its
-                            // accessibility tree. Remove the row once it has left the page,
-                            // preserving its slot so returning to the top cannot jump.
+                            // Keep drawing while the row crosses the status bar. Moving one
+                            // row height only leaves the navigation bar, not the screen.
                             Color.clear.frame(height: rowHeight).accessibilityHidden(true)
                         }
                     }
                         .frame(width: max(44, pageWidth - 40), alignment: .leading)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { rowHeight = max(44, $0) }
-                        .offset(y: -min(max(0, scrollOffset), rowHeight))
+                        .offset(y: -min(max(0, scrollOffset), rowHeight + StatusBarEdgeEffect.statusBarHeight))
                         .frame(height: rowHeight, alignment: .top)
-                        // Glass press/lift effects extend outside the resting layout bounds.
-                        // Hide the row only once it has moved out, rather than cropping them.
-                        .opacity(scrollOffset < rowHeight ? 1 : 0)
+                        // Drawing continues above the navigation bar; its controls stop
+                        // receiving touches/accessibility once they leave that bar.
                         .allowsHitTesting(scrollOffset < rowHeight)
                         .accessibilityHidden(scrollOffset >= rowHeight)
                 }
@@ -161,7 +159,7 @@ struct StatusBarEdgeEffect: View {
         .accessibilityHidden(true)
     }
 
-    private static var statusBarHeight: CGFloat {
+    static var statusBarHeight: CGFloat {
         UIApplication.shared.connectedScenes.lazy
             .compactMap { ($0 as? UIWindowScene)?.keyWindow?.safeAreaInsets.top }
             .first ?? 54

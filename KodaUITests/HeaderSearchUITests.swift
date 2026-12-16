@@ -232,4 +232,50 @@ final class HeaderSearchUITests: XCTestCase {
         field.tap()
         XCTAssertFalse((field.value as? String ?? "").localizedCaseInsensitiveContains("zedd clarity"))
     }
+    /// A toolbar row is still on screen after it leaves the navigation bar.
+    /// Sample its ink under the status bar, beyond the old one-row removal threshold.
+    @MainActor func testHeadersContinueDrawingThroughStatusBar() throws {
+        let app = launch()
+        for (tab, titleID, anchorName) in [("Library", "root.title.Library", "Liked Songs"),
+                                           ("Search", "root.title.Search", "Category 1")] {
+            select(tab, in: app)
+            let title = app.descendants(matching: .any)[titleID].firstMatch
+            XCTAssertTrue(title.waitForExistence(timeout: 5))
+            let frame = title.frame
+            let anchor = app.buttons[anchorName].firstMatch
+            XCTAssertTrue(anchor.exists)
+            let initialY = anchor.frame.minY
+            // This left-hand strip excludes the clock, island and network indicators.
+            let strip = CGRect(x: frame.minX, y: 20, width: 20, height: frame.minY - 24)
+            let before = meanLuminance(XCUIScreen.main.screenshot(), in: strip)
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
+            let end = start.withOffset(CGVector(dx: 0, dy: -76))
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.4)
+            let displacement = initialY - anchor.frame.minY
+            XCTAssertGreaterThan(displacement, 54, "Gesture must cross the previous removal boundary")
+            XCTAssertLessThan(displacement, 80, "Heading must still be physically on screen")
+            let shot = XCUIScreen.main.screenshot()
+            let attachment = XCTAttachment(screenshot: shot)
+            attachment.name = tab.lowercased() + "-crossing-status-bar"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            XCTAssertGreaterThan(meanLuminance(shot, in: strip), before + 2,
+                                 "Outgoing heading vanished while still inside the screen")
+        }
+    }
+
+    @MainActor private func meanLuminance(_ screenshot: XCUIScreenshot, in rect: CGRect) -> Double {
+        let source = screenshot.image
+        guard let image = source.cgImage else { XCTFail("Missing pixels"); return 0 }
+        let scale = CGFloat(image.width) / source.size.width
+        guard let crop = image.cropping(to: rect.applying(CGAffineTransform(scaleX: scale, y: scale)).integral),
+              let context = CGContext(data: nil, width: crop.width, height: crop.height,
+                                      bitsPerComponent: 8, bytesPerRow: crop.width,
+                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0),
+              let data = context.data else { XCTFail("Missing title crop"); return 0 }
+        context.draw(crop, in: CGRect(x: 0, y: 0, width: crop.width, height: crop.height))
+        let pixels = data.assumingMemoryBound(to: UInt8.self)
+        return (0..<(crop.width * crop.height)).reduce(0.0) { $0 + Double(pixels[$1]) } / Double(crop.width * crop.height)
+    }
+
 }
