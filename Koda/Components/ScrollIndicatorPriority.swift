@@ -17,6 +17,7 @@ private struct ScrollEdgeScrubber: UIViewRepresentable {
 private final class EdgeScrollHandle: UIView, UIGestureRecognizerDelegate {
     private let thumb = UIView()
     private weak var scrollView: UIScrollView?
+    private var findingScrollCandidate = false
     private var observations: [NSKeyValueObservation] = []
     private var originalIndicatorVisibility = true
     private var isPressed = false
@@ -81,7 +82,7 @@ private final class EdgeScrollHandle: UIView, UIGestureRecognizerDelegate {
         refreshBinding()
     }
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        guard bounds.contains(point), let scroll = candidate(at: point) else { return false }
+        guard !findingScrollCandidate, bounds.contains(point), let scroll = candidate(at: point) else { return false }
         guard thumb.alpha > 0.05, !thumb.isHidden else { return false }
         return scroll.contentSize.height + scroll.adjustedContentInset.top + scroll.adjustedContentInset.bottom > scroll.bounds.height + 1
     }
@@ -396,19 +397,32 @@ private final class EdgeScrollHandle: UIView, UIGestureRecognizerDelegate {
     }
 
     private func candidate(at point: CGPoint) -> UIScrollView? {
-        guard let window else { return nil }
+        guard let window, !findingScrollCandidate else { return nil }
+        // Ask UIKit which content actually owns this point. A window-wide subtree
+        // search can select the retained, transformed list of a departed zoom page.
+        // Exclude only this handle during the query, so its overlay does not recurse.
+        findingScrollCandidate = true
+        defer { findingScrollCandidate = false }
         let location = convert(point, to: window)
-        func visit(_ view: UIView) -> UIScrollView? {
-            guard !view.isHidden, view.alpha > 0.01, view !== self else { return nil }
-            for child in view.subviews.reversed() {
-                if let found = visit(child) { return found }
-            }
+        guard let hit = window.hitTest(location, with: nil) else { return nil }
+        var responder: UIResponder? = self
+        var owner: UIViewController?
+        while let current = responder {
+            if let controller = current as? UIViewController { owner = controller; break }
+            responder = current.next
+        }
+        // A sheet/player above this page has its own scroll handling. Never hide
+        // that page's native indicator from an overlay underneath its presentation.
+        guard let scope = owner?.view, hit.isDescendant(of: scope) else { return nil }
+        var ancestor: UIView? = hit
+        while let view = ancestor {
             if let scroll = view as? UIScrollView, scroll.isScrollEnabled,
                (scroll.alwaysBounceVertical || scroll.contentSize.height + scroll.adjustedContentInset.top + scroll.adjustedContentInset.bottom > scroll.bounds.height + 1),
-               scroll.bounds.height > 140, scroll.bounds.width > 100, scroll.convert(scroll.bounds, to: window).contains(location) { return scroll }
-            return nil
+               scroll.bounds.height > 140, scroll.bounds.width > 100 { return scroll }
+            if view === scope { break }
+            ancestor = view.superview
         }
-        return visit(window)
+        return nil
     }
 
     @objc private func scrub(_ gesture: UILongPressGestureRecognizer) {

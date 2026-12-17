@@ -72,9 +72,11 @@ private struct RouteDestinations: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .navigationPageInteractionBoundary()
             .environment(\.routeZoom, zoomCollections ? zoom : nil)
             .navigationDestination(for: Route.self) { route in
                 destination(route)
+                    .navigationPageInteractionBoundary()
                     .background {
                         // A shared-bar fade also hides the root's incoming title/controls.
                         // UIKit already transitions these items when the root owns a toolbar.

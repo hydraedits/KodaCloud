@@ -326,11 +326,7 @@ final class HeaderSearchUITests: XCTestCase {
                     cover.press(forDuration: 0.01,
                                 thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.88)),
                                 withVelocity: XCUIGestureVelocity(rawValue: 1600), thenHoldForDuration: 0)
-                    XCTAssertTrue(back.exists, "A downward drag scrolls the pushed detail; it must not zoom-dismiss")
-                    let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
-                    edge.press(forDuration: 0.01,
-                               thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)),
-                               withVelocity: XCUIGestureVelocity(rawValue: 1600), thenHoldForDuration: 0)
+                    XCTAssertFalse(back.exists, "A downward swipe must zoom-dismiss the album")
                 }
                 XCTAssertTrue(filters.waitForExistence(timeout: 5),
                               "One Back must return to Search, without stacked sibling results")
