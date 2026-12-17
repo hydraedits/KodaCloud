@@ -49,17 +49,17 @@ struct RootView: View {
                 Tab("Home", systemImage: "house.fill", value: AppTab.home) {
                     NavigationStack(path: $homePath) {
                         // A fresh Home for each profile: its own mix, picks and snapshot.
-                        HomeView().id(model.roster.activeID).routeDestinations()
+                        HomeView().id(model.roster.activeID).routeDestinations(rootHeaderInNavigationBar: true)
                     }.scrollIndicatorPriority(revision: homePath.hashValue)
                 }
                 Tab("Radio", systemImage: "dot.radiowaves.left.and.right", value: AppTab.radio) {
                     NavigationStack(path: $radioPath) {
-                        RadioView().routeDestinations()
+                        RadioView().routeDestinations(rootHeaderInNavigationBar: true)
                     }.scrollIndicatorPriority(revision: radioPath.hashValue)
                 }
                 Tab("Library", systemImage: "square.stack.fill", value: AppTab.library) {
                     NavigationStack(path: $libraryPath) {
-                        LibraryView().routeDestinations()
+                        LibraryView().routeDestinations(rootHeaderInNavigationBar: true)
                     }.scrollIndicatorPriority(revision: libraryPath.hashValue)
                 }
                 Tab(value: AppTab.search, role: .search) {

@@ -368,6 +368,34 @@ final class HeaderSearchUITests: XCTestCase {
         }
     }
 
+    /// Retain held interactive-return frames, not only a settled Back screenshot.
+    /// The incoming large root heading must travel with its controls throughout the pop.
+    @MainActor func testRootTitleReturnsDuringInteractivePop() throws {
+        let app = launch()
+        select("Library", in: app)
+        let title = app.descendants(matching: .any)["root.title.Library"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        screenshot("root-return-library-before-push")
+        for (index, section) in ["Liked Songs", "Artists"].enumerated() {
+            app.buttons[section].firstMatch.tap()
+            let back = app.navigationBars.buttons["Back"].firstMatch
+            XCTAssertTrue(back.waitForExistence(timeout: 5))
+            screenshot("root-return-" + section + "-detail")
+            let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
+            edge.press(forDuration: 0.05,
+                       thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: index == 0 ? 0.8 : 0.22, dy: 0.5)),
+                       withVelocity: XCUIGestureVelocity(rawValue: 100), thenHoldForDuration: 1)
+            if index == 1 {
+                XCTAssertTrue(back.exists, "Cancelled return keeps the detail page")
+                screenshot("root-return-cancelled")
+                back.tap()
+            }
+            XCTAssertTrue(title.waitForExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["header.action.Edit"].isHittable)
+            screenshot("root-return-library-restored-" + String(index))
+        }
+    }
+
     /// A toolbar row is still on screen after it leaves the navigation bar.
     /// Sample its ink under the status bar, beyond the old one-row removal threshold.
     @MainActor func testHeadersContinueDrawingThroughStatusBar() throws {

@@ -53,8 +53,8 @@ enum Route: Hashable {
 
 extension View {
     /// The destinations every tab's stack can reach.
-    func routeDestinations(zoomCollections: Bool = true) -> some View {
-        modifier(RouteDestinations(zoomCollections: zoomCollections))
+    func routeDestinations(zoomCollections: Bool = true, rootHeaderInNavigationBar: Bool = false) -> some View {
+        modifier(RouteDestinations(zoomCollections: zoomCollections, rootHeaderInNavigationBar: rootHeaderInNavigationBar))
     }
 
     /// Marks the cover a page opens from, so the page zooms out of it (iPhone): the system's
@@ -66,6 +66,7 @@ extension View {
 
 private struct RouteDestinations: ViewModifier {
     let zoomCollections: Bool
+    let rootHeaderInNavigationBar: Bool
     /// One per stack: a cover marked in it is found by the page pushed onto the same stack.
     @Namespace private var zoom
 
@@ -74,7 +75,11 @@ private struct RouteDestinations: ViewModifier {
             .environment(\.routeZoom, zoomCollections ? zoom : nil)
             .navigationDestination(for: Route.self) { route in
                 destination(route)
-                    .background { NavigationBarTransitionFade() }
+                    .background {
+                        // A shared-bar fade also hides the root's incoming title/controls.
+                        // UIKit already transitions these items when the root owns a toolbar.
+                        if !rootHeaderInNavigationBar { NavigationBarTransitionFade() }
+                    }
                     .zoomTransition(zoomCollections && route.zooms ? route : nil, in: zoom)
                     // Set again here: a pushed page doesn't always take the stack's root environment.
                     .environment(\.routeZoom, zoomCollections ? zoom : nil)
