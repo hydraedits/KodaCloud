@@ -166,7 +166,10 @@ final class HeaderSearchUITests: XCTestCase {
         XCTAssertEqual(library.frame.midY, homeY, accuracy: 2)
         capturePartialScroll("library-partial-scroll-blur", title: library, in: app)
         app.swipeUp(velocity: .slow)
-        let hidden = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: library)
+        // Native toolbar accessibility can retain an offscreen label after its drawing
+        // has scrolled away (CI166). Existence alone is not screen visibility.
+        screenshot("library-after-scroll-gesture")
+        let hidden = expectation(for: NSPredicate(format: "exists == false OR hittable == false"), evaluatedWith: library)
         wait(for: [hidden], timeout: 5)
         screenshot("library-scrolled-header")
         returnToTop(library, expectedY: homeY, in: app)
@@ -181,7 +184,8 @@ final class HeaderSearchUITests: XCTestCase {
                        "Category cards should retain the measured Music reference proportions")
         capturePartialScroll("search-partial-scroll-blur", title: search, in: app)
         app.swipeUp(velocity: .slow)
-        let searchHidden = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: search)
+        screenshot("search-after-scroll-gesture")
+        let searchHidden = expectation(for: NSPredicate(format: "exists == false OR hittable == false"), evaluatedWith: search)
         wait(for: [searchHidden], timeout: 5)
         screenshot("search-categories-scrolled")
         returnToTop(search, expectedY: homeY, in: app)
