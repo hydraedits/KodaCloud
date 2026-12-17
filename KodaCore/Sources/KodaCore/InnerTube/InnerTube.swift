@@ -267,8 +267,27 @@ public final class YouTubeMusic: Sendable {
     }
 
     private func search(_ query: String, filter: SearchFilter, signing: InnerTube.Signing) async throws -> SearchResults {
+        if filter == .playlists {
+            // The old filter requested featured playlists only. Keep the mixed catalogue
+            // reachable, but put community results first without guessing from author names.
+            async let community = try? searchPage(query, params: SearchFilter.communityPlaylistsParams, signing: signing)
+            do {
+                var found = try await searchPage(query, params: filter.params, signing: signing)
+                let preferred = await community
+                var seen = Set<String>()
+                found.playlists = ((preferred?.playlists ?? []) + found.playlists).filter { seen.insert($0.id).inserted }
+                return found
+            } catch {
+                if let preferred = await community { return preferred }
+                throw error
+            }
+        }
+        return try await searchPage(query, params: filter.params, signing: signing)
+    }
+
+    private func searchPage(_ query: String, params: String?, signing: InnerTube.Signing) async throws -> SearchResults {
         var payload: [String: Any] = ["query": query]
-        if let params = filter.params { payload["params"] = params }
+        if let params { payload["params"] = params }
         return Pages.search(try await api.music("search", payload, signing: signing))
     }
 

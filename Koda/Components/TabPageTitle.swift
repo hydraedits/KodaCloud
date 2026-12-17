@@ -5,6 +5,7 @@ struct TabPageHeader<Controls: View>: View {
     var title = ""
     var showsModeSelector = false
     var inNavigationBar = false
+    var topPadding: CGFloat = 4
     @ViewBuilder var controls: () -> Controls
 
     var body: some View {
@@ -14,13 +15,14 @@ struct TabPageHeader<Controls: View>: View {
             #endif
             if !showsModeSelector && !title.isEmpty {
                 Text(title).font(.scaled(.largeTitle).bold()).accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("root.title.\(title)")
             }
             Spacer(minLength: 0)
             controls()
         }
         .frame(minHeight: 44)
         .padding(.horizontal, inNavigationBar ? 0 : 20)
-        .padding(.top, inNavigationBar ? 0 : 4)
+        .padding(.top, inNavigationBar ? 0 : topPadding)
         .padding(.bottom, inNavigationBar ? 0 : 8)
     }
 }
@@ -38,6 +40,7 @@ struct RoundHeaderButton: View {
         .glassEffect(.regular.interactive(), in: .circle)
         .contentShape(.circle)
         .accessibilityLabel(title)
+        .accessibilityIdentifier("header.action.\(title)")
     }
 }
 
@@ -54,19 +57,9 @@ extension View {
 
 #if os(iOS)
 extension View {
-    /// The native bar stays present across navigation; the whole root row scrolls in its large-title slot.
+    /// Keep controls in the interactive toolbar host, with the whole row following scroll.
     func tabRootHeader<Header: View>(@ViewBuilder header: () -> Header) -> some View {
-        navigationTitle("")
-            .toolbarTitleDisplayMode(.inlineLarge)
-            .toolbar(.visible, for: .navigationBar)
-            .toolbar {
-                ToolbarItem(placement: .largeTitle) {
-                    header().frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-            // The bar is empty once the header scrolls away, so its edge effect would only blur a
-            // band of nothing. Like Music, the blur covers the status bar and ends under the island.
-            .modifier(StatusBarEdge())
+        modifier(InteractiveTabRootHeader(header: header()))
     }
 
     /// Browsing has no compact replacement title. Selection keeps its actionable count.
@@ -76,25 +69,70 @@ extension View {
     }
 }
 
-/// Swaps the bar's tall edge effect for one as tall as the status bar, shown once content is under it.
-private struct StatusBarEdge: ViewModifier {
-    @State private var scrolled = false
+/// The large-title toolbar slot can render controls without receiving their touches.
+/// A principal item is interactive; moving its entire row preserves the scrolling
+/// title/profile/Edit layout and leaves the native bar present across push and Back.
+private struct InteractiveTabRootHeader<Header: View>: ViewModifier {
+    let header: Header
+    @State private var scrollOffset: CGFloat = 0
+    @State private var restingOffset: CGFloat?
+    @State private var hasInteracted = false
+    @State private var rowHeight: CGFloat = 44
+    @State private var pageWidth: CGFloat = 390
 
     func body(content: Content) -> some View {
         content
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { if $0 > 80 { pageWidth = $0 } }
+            .navigationTitle("")
+            .toolbarTitleDisplayMode(.inline)
+            .toolbar(.visible, for: .navigationBar)
+            .toolbarBackground(.hidden, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    Group {
+                        if scrollOffset < rowHeight + StatusBarEdgeEffect.statusBarHeight {
+                            header
+                        } else {
+                            // Keep drawing while the row crosses the status bar. Moving one
+                            // row height only leaves the navigation bar, not the screen.
+                            Color.clear.frame(height: rowHeight).accessibilityHidden(true)
+                        }
+                    }
+                        .frame(width: max(44, pageWidth - 40), alignment: .leading)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { rowHeight = max(44, $0) }
+                        .offset(y: -min(max(0, scrollOffset), rowHeight + StatusBarEdgeEffect.statusBarHeight))
+                        .frame(height: rowHeight, alignment: .top)
+                        // Drawing continues above the navigation bar; its controls stop
+                        // receiving touches/accessibility once they leave that bar.
+                        .allowsHitTesting(scrollOffset < rowHeight)
+                        .accessibilityHidden(scrollOffset >= rowHeight)
+                }
+            }
+            .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, value in
+                // The first resting offset includes this container's native bar insets.
+                // Only movement away from that resting position should move the header.
+                if restingOffset == nil || !hasInteracted { restingOffset = value }
+                scrollOffset = max(0, value - (restingOffset ?? value))
+            }
+            .onScrollPhaseChange { _, phase in
+                if phase == .tracking || phase == .interacting { hasInteracted = true }
+            }
+            .onChange(of: pageWidth, initial: true) { _, _ in diagnoseHeader() }
+            .onChange(of: scrollOffset >= rowHeight) { _, _ in diagnoseHeader() }
             .scrollEdgeEffectHidden(true, for: .top)
-            .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 1 } action: { _, now in
-                scrolled = now
-            }
-            .overlay(alignment: .top) {
-                StatusBarEdgeEffect().opacity(scrolled ? 1 : 0).animation(.easeOut(duration: 0.2), value: scrolled)
-            }
+    }
+
+    private func diagnoseHeader() {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["KODA_PROFILE_DIAGNOSTICS"] == "1" {
+            print("ROOT_HEADER width=\(pageWidth) height=\(rowHeight) offset=\(scrollOffset) visible=\(scrollOffset < rowHeight)")
+        }
+        #endif
     }
 }
 
-/// A soft edge as tall as the status bar, matched to Music: a lens-like blur that deepens steadily
-/// towards the top of the screen, over a gentle dim. It sits under the bar, so the header in the
-/// large-title slot is untouched.
+/// A status-bar-height edge, hosted above the root navigation stacks. Titles and artwork
+/// blur only where they pass beneath it; the rest of each heading stays sharp.
 struct StatusBarEdgeEffect: View {
     var body: some View {
         VStack(spacing: 0) {
@@ -121,7 +159,7 @@ struct StatusBarEdgeEffect: View {
         .accessibilityHidden(true)
     }
 
-    private static var statusBarHeight: CGFloat {
+    static var statusBarHeight: CGFloat {
         UIApplication.shared.connectedScenes.lazy
             .compactMap { ($0 as? UIWindowScene)?.keyWindow?.safeAreaInsets.top }
             .first ?? 54

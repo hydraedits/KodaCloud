@@ -28,6 +28,28 @@ jobs:
         working-directory: KodaCore
         run: swift test
 
+      - name: Test phone UI before packaging
+        env:
+          KODA_UI_RESULT_ROOT: ${{ runner.temp }}/koda-ui-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          ui_runtime=$(xcrun simctl list runtimes -j | python3 -c 'import json,re,sys; rows=[x for x in json.load(sys.stdin)["runtimes"] if x.get("isAvailable") and re.fullmatch(r"com\.apple\.CoreSimulator\.SimRuntime\.iOS-\d+(?:-\d+)*",x["identifier"])]; rows.sort(key=lambda x:tuple(map(int,x["version"].split(".")))); assert rows,"An available iOS simulator runtime is required for UI preflight"; print(rows[-1]["identifier"])')
+          ui_type=$(xcrun simctl list devicetypes -j | python3 -c 'import json,re,sys; rows=[x for x in json.load(sys.stdin)["devicetypes"] if re.match(r"iPhone \d+ Pro",x["name"])]; rows.sort(key=lambda x:int(re.search(r"\d+",x["name"]).group())); assert rows,"An iPhone Pro simulator type is required"; print(rows[-1]["identifier"])')
+          ui_device=$(xcrun simctl create "Koda UI $GITHUB_RUN_ID" "$ui_type" "$ui_runtime")
+          trap 'xcrun simctl shutdown "$ui_device" >/dev/null 2>&1 || true; xcrun simctl delete "$ui_device" >/dev/null 2>&1 || true' EXIT
+          KODA_UI_DEVICE_ID="$ui_device" bash Packaging/check-phone-ui.sh
+
+      - name: Upload UI preflight evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: KodaCloud-UI-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/koda-ui-${{ github.run_id }}-${{ github.run_attempt }}/test.log
+            ${{ runner.temp }}/koda-ui-${{ github.run_id }}-${{ github.run_attempt }}/results.xcresult
+            ${{ runner.temp }}/koda-ui-${{ github.run_id }}-${{ github.run_attempt }}/screenshots
+          retention-days: 7
+
       - name: Build unsigned app
         run: |
           # Without pipefail the job passes on tail's exit status even when the build fails.
@@ -83,7 +105,8 @@ jobs:
   # is nothing better to sign with. Same bundle id as the Catalyst app it replaced, so it opens
   # the same library, settings and Keychain items.
   mac:
-    runs-on: macos-26
+    # Match the allocated iOS toolchain pool; macos-26 repeatedly exhausted hosted capacity.
+    runs-on: xcode-27
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7

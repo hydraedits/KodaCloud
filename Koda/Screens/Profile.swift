@@ -138,6 +138,8 @@ struct ProfileToolbarButton: View {
     @State private var switches = 0
 
     var body: some View {
+        // Menu arbitrates its primary tap and secondary hold as one native control.
+        // A separate Button.contextMenu could fire the tap when a hold ended in CI.
         Menu {
             if let back = app.quickSwitchTarget {
                 Button("Switch to \(back.displayName)", systemImage: "arrow.left.arrow.right") {
@@ -167,6 +169,9 @@ struct ProfileToolbarButton: View {
                 .clipShape(.circle)
                 .frame(width: 44, height: 44)
         } primaryAction: {
+            #if DEBUG
+            if ProcessInfo.processInfo.environment["KODA_PROFILE_DIAGNOSTICS"] == "1" { print("PROFILE_TAP") }
+            #endif
             open()
         }
         .menuIndicator(.hidden)
@@ -175,6 +180,7 @@ struct ProfileToolbarButton: View {
         .glassEffect(.regular.interactive(), in: .circle)
         .contentShape(.circle)
         .sensoryFeedback(.selection, trigger: switches)
+        .accessibilityIdentifier("home.profile")
         .accessibilityLabel("Profile and Settings, \(app.roster.active.displayName)")
         .accessibilityHint("Touch and hold to switch profile")
     }

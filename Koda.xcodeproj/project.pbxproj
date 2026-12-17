@@ -36,6 +36,7 @@
 			remoteGlobalIDString = 4B1D000000000000000C0005;
 			remoteInfo = KodaShare;
 		};
+		7A9400000000000000000008 = {isa = PBXContainerItemProxy; containerPortal = 1FA79F9C307FF22C0099A7C2; proxyType = 1; remoteGlobalIDString = 1FA79FA3307FF22C0099A7C2; remoteInfo = Koda; };
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -70,6 +71,7 @@
 		4B1D000000000000000A0000 /* KodaWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = KodaWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		4B1D000000000000000C0000 /* KodaShare.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = KodaShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		4B1D000000000000000B0000 /* Koda.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Koda.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		7A9400000000000000000001 /* KodaUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = KodaUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -93,6 +95,7 @@
 			path = KodaShare;
 			sourceTree = "<group>";
 		};
+		7A9400000000000000000002 /* KodaUITests */ = {isa = PBXFileSystemSynchronizedRootGroup; path = KodaUITests; sourceTree = "<group>"; };
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -133,12 +136,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		7A9400000000000000000005 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
 		1FA79F9B307FF22C0099A7C2 = {
 			isa = PBXGroup;
 			children = (
+				7A9400000000000000000002 /* KodaUITests */,
 				1FA79FA6307FF22C0099A7C2 /* Koda */,
 				4B1D000000000000000A000A /* Shared */,
 				4B1D000000000000000A0009 /* KodaWidgets */,
@@ -150,6 +155,7 @@
 		1FA79FA5307FF22C0099A7C2 /* Products */ = {
 			isa = PBXGroup;
 			children = (
+				7A9400000000000000000001 /* KodaUITests.xctest */,
 				1FA79FA4307FF22C0099A7C2 /* Koda.app */,
 				4B1D000000000000000A0000 /* KodaWidgets.appex */,
 				4B1D000000000000000D0000 /* KodaMacWidgets.appex */,
@@ -277,6 +283,18 @@
 			productReference = 4B1D000000000000000C0000 /* KodaShare.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		7A9400000000000000000003 /* KodaUITests */ = {
+            isa = PBXNativeTarget;
+            buildConfigurationList = 7A940000000000000000000B;
+            buildPhases = (7A9400000000000000000004, 7A9400000000000000000005, 7A9400000000000000000006);
+            buildRules = ();
+            dependencies = (7A9400000000000000000007);
+            fileSystemSynchronizedGroups = (7A9400000000000000000002);
+            name = KodaUITests;
+            productName = KodaUITests;
+            productReference = 7A9400000000000000000001;
+            productType = "com.apple.product-type.bundle.ui-testing";
+        };
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -287,6 +305,7 @@
 				LastSwiftUpdateCheck = 2650;
 				LastUpgradeCheck = 2650;
 				TargetAttributes = {
+					7A9400000000000000000003 = {CreatedOnToolsVersion = 27.2; TestTargetID = 1FA79FA3307FF22C0099A7C2; };
 					1FA79FA3307FF22C0099A7C2 = {
 						CreatedOnToolsVersion = 26.5;
 					};
@@ -321,6 +340,7 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
+				7A9400000000000000000003 /* KodaUITests */,
 				1FA79FA3307FF22C0099A7C2 /* Koda */,
 				4B1D000000000000000A0005 /* KodaWidgets */,
 				4B1D000000000000000C0005 /* KodaShare */,
@@ -366,6 +386,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		7A9400000000000000000006 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -404,6 +425,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		7A9400000000000000000004 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -423,6 +445,7 @@
 			target = 4B1D000000000000000C0005 /* KodaShare */;
 			targetProxy = 4B1D000000000000000C0003 /* PBXContainerItemProxy */;
 		};
+		7A9400000000000000000007 = {isa = PBXTargetDependency; target = 1FA79FA3307FF22C0099A7C2; targetProxy = 7A9400000000000000000008; };
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
@@ -433,7 +456,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 87;
+				CURRENT_PROJECT_VERSION = 107;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = NO;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -467,7 +490,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 87;
+				CURRENT_PROJECT_VERSION = 107;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = NO;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -502,7 +525,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 87;
+				CURRENT_PROJECT_VERSION = 107;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = NO;
@@ -535,7 +558,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 87;
+				CURRENT_PROJECT_VERSION = 107;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = NO;
@@ -682,7 +705,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 87;
+				CURRENT_PROJECT_VERSION = 107;
 				DEVELOPMENT_TEAM = 8VC8P8Y34N;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -727,7 +750,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 87;
+				CURRENT_PROJECT_VERSION = 107;
 				DEVELOPMENT_TEAM = 8VC8P8Y34N;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -770,7 +793,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 87;
+				CURRENT_PROJECT_VERSION = 107;
 				DEVELOPMENT_TEAM = 8VC8P8Y34N;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "KodaWidgets-Info.plist";
@@ -804,7 +827,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 87;
+				CURRENT_PROJECT_VERSION = 107;
 				DEVELOPMENT_TEAM = 8VC8P8Y34N;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "KodaWidgets-Info.plist";
@@ -838,7 +861,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 87;
+				CURRENT_PROJECT_VERSION = 107;
 				DEVELOPMENT_TEAM = 8VC8P8Y34N;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "KodaShare-Info.plist";
@@ -872,7 +895,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 87;
+				CURRENT_PROJECT_VERSION = 107;
 				DEVELOPMENT_TEAM = 8VC8P8Y34N;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "KodaShare-Info.plist";
@@ -901,6 +924,42 @@
 			};
 			name = Release;
 		};
+        7A9400000000000000000009 = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                CODE_SIGN_STYLE = Automatic;
+                GENERATE_INFOPLIST_FILE = YES;
+                IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+                PRODUCT_BUNDLE_IDENTIFIER = ivors.Koda.UITests;
+                PRODUCT_NAME = "$(TARGET_NAME)";
+                SDKROOT = iphoneos;
+                SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+                SWIFT_VERSION = 6.0;
+                TARGETED_DEVICE_FAMILY = "1,2";
+                TEST_TARGET_NAME = Koda;
+                ENABLE_TESTING_SEARCH_PATHS = YES;
+                LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@loader_path/Frameworks");
+            };
+            name = Debug;
+        };
+        7A940000000000000000000A = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                CODE_SIGN_STYLE = Automatic;
+                GENERATE_INFOPLIST_FILE = YES;
+                IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+                PRODUCT_BUNDLE_IDENTIFIER = ivors.Koda.UITests;
+                PRODUCT_NAME = "$(TARGET_NAME)";
+                SDKROOT = iphoneos;
+                SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+                SWIFT_VERSION = 6.0;
+                TARGETED_DEVICE_FAMILY = "1,2";
+                TEST_TARGET_NAME = Koda;
+                ENABLE_TESTING_SEARCH_PATHS = YES;
+                LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@loader_path/Frameworks");
+            };
+            name = Release;
+        };
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -958,6 +1017,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+        7A940000000000000000000B = {isa = XCConfigurationList; buildConfigurations = (7A9400000000000000000009, 7A940000000000000000000A); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */

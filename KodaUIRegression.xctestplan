@@ -1,0 +1,25 @@
+{
+  "configurations": [
+    {
+      "id": "F830918F-2554-4D1D-9B21-9D2BD774FD7F",
+      "name": "UI Regression",
+      "options": {}
+    }
+  ],
+  "defaultOptions": {
+    "uiTestingScreenshotsLifetime": "keepAlways",
+    "uiTestingScreenshotsEnabled": true,
+    "preferredScreenCaptureFormat": "screenRecording"
+  },
+  "testTargets": [
+    {
+      "parallelizable": false,
+      "target": {
+        "containerPath": "container:Koda.xcodeproj",
+        "identifier": "7A9400000000000000000003",
+        "name": "KodaUITests"
+      }
+    }
+  ],
+  "version": 1
+}

@@ -34,6 +34,15 @@ final class SearchModel {
 
     private static let launchMoods = Snapshot.load([Mood].self, "moods") ?? []
 
+    init() {
+        #if DEBUG
+        if UITestConfiguration.enabled {
+            moods = (0..<24).map { Mood(title: "Category \($0 + 1)", browseId: "ui-category-\($0)", params: nil) }
+            moodsFresh = true
+        }
+        #endif
+    }
+
     func loadMoods(music: YouTubeMusic) async {
         guard !moodsFresh, let explore = try? await music.explore() else { return }
         let fresh = BrowseCategories.visible(explore.moods)
@@ -56,32 +65,55 @@ final class SearchModel {
         suggestions = Array(found.prefix(8))
     }
 
-    func search(_ text: String, music: YouTubeMusic) async {
+    func search(_ text: String, music: YouTubeMusic, library: Library) async {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         query = trimmed
         submitted = trimmed
         suggestions = []
-        await run(music: music)
+        await run(music: music, library: library)
     }
 
     private enum ProviderResult: Sendable {
         case youtube(SearchResults?)
+        case youtubeSongs(SearchResults?)
         case soundcloud([Song]?)
     }
 
-    func run(music: YouTubeMusic) async {
+    func run(music: YouTubeMusic, library: Library) async {
         guard let submitted, query.trimmingCharacters(in: .whitespacesAndNewlines) == submitted else { return }
+        #if DEBUG
+        if UITestConfiguration.enabled, submitted == "ui navigation", scope == .youtube {
+            generation = UUID()
+            var fixture = SearchResults.empty
+            fixture.albums = (1...12).map { AlbumSummary(id: "ui-album-\($0)", title: "Test Album \($0)", artistLine: "Test Artist") }
+            fixture.artists = (1...20).map { ArtistSummary(id: "ui-artist-\($0)", name: "Test Artist \($0)") }
+            fixture.playlists = (1...3).map { PlaylistSummary(id: "ui-playlist-\($0)", title: "Test Playlist \($0)") }
+            results = .loaded(fixture)
+            soundCloudResults = nil
+            return
+        }
+        #endif
         let request = MusicSearchRequest(query: submitted, scope: scope, filter: filter)
         let token = UUID()
         generation = token
         results = request.searchesYouTube ? .loading : nil
         soundCloudResults = request.searchesSoundCloud ? .loading : nil
         let soundCloud = guestSoundCloud
-        // Each provider can finish independently; a slow or failed one must not hold up the other.
+        let stats = library.songStats.values.sorted { $0.lastPlayed > $1.lastPlayed }
+        let personal = SearchPersonalization(liked: library.liked, history: library.recent + stats.map(\.song),
+                                             playCounts: library.songStats.mapValues(\.plays))
+        let needsSongs = request.searchesYouTube && request.filter == .all && request.query.split(whereSeparator: \.isWhitespace).count >= 2
+        var youtubeBase: SearchResults?
+        var youtubeSongs: SearchResults?
+        var youtubeFinished = false
+        var songsFinished = !needsSongs
+        // Provider responses remain independent. A Songs request can find an exact recording
+        // omitted from All's initial card, without waiting for either provider's other results.
         await withTaskGroup(of: ProviderResult.self) { group in
             if request.searchesYouTube {
                 group.addTask { .youtube(try? await music.search(request.query, filter: request.filter)) }
+                if needsSongs { group.addTask { .youtubeSongs(try? await music.search(request.query, filter: .songs)) } }
             }
             if request.searchesSoundCloud {
                 group.addTask { .soundcloud(try? await soundCloud.search(request.query)) }
@@ -90,9 +122,22 @@ final class SearchModel {
                 guard generation == token, !Task.isCancelled else { group.cancelAll(); return }
                 switch response {
                 case .youtube(let found):
-                    results = found.map { .loaded($0) } ?? .failed("YouTube could not be reached. Try again.")
+                    youtubeBase = found
+                    youtubeFinished = true
+                case .youtubeSongs(let found):
+                    youtubeSongs = found
+                    songsFinished = true
                 case .soundcloud(let found):
-                    soundCloudResults = found.map { .loaded($0) } ?? .failed("SoundCloud could not be reached. Try again.")
+                    soundCloudResults = found.map { .loaded(SearchRanking.songs($0, query: request.query, personal: personal, source: .soundcloud)) }
+                        ?? .failed("SoundCloud could not be reached. Try again.")
+                }
+                if request.searchesYouTube {
+                    if youtubeBase != nil || youtubeSongs != nil {
+                        let found = SearchRanking.combining(youtubeBase, songs: youtubeSongs)
+                        results = .loaded(SearchRanking.results(found, query: request.query, filter: request.filter, personal: personal))
+                    } else if youtubeFinished && songsFinished {
+                        results = .failed("YouTube could not be reached. Try again.")
+                    }
                 }
             }
         }
@@ -112,16 +157,29 @@ struct SearchView: View {
     @Environment(Library.self) private var library
     @State private var model = SearchModel()
     @State private var searchActive = false
+    @State private var isClosingSearch = false
     @FocusState private var fieldFocused: Bool
     @State private var headerHeight: CGFloat = 112
     @State private var landingOffset: CGFloat = 0
     @State private var searchOffset: CGFloat = 0
     @State private var titleHeight: CGFloat = 58
+    /// The header keeps drawing until it has crossed the status bar too (phone only; the Mac has none).
+    private var statusBarHeight: CGFloat {
+        #if os(iOS)
+        StatusBarEdgeEffect.statusBarHeight
+        #else
+        0
+        #endif
+    }
     @State private var returnScope: SearchScope?
     @State private var returnFilter: SearchFilter = .all
     /// The search layer (recent searches, suggestions, results) shows over the categories.
     @State private var showsSearch = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var headerTravel: CGFloat {
+        min(max(0, showsSearch ? searchOffset : landingOffset), searchActive ? 0 : titleHeight)
+    }
 
     var body: some View {
         @Bindable var model = model
@@ -145,12 +203,19 @@ struct SearchView: View {
             List {
                 if model.scope == .library, !model.query.isEmpty {
                     LibrarySearchResults(query: model.query)
-                } else if model.submitted != nil, model.query == model.submitted {
-                    SearchResultsView(model: model, showSoundCloud: showSoundCloud)
-                } else if !model.query.isEmpty {
-                    suggestionsRows
                 } else {
-                    SearchLanding(model: model, active: true, submit: submit)
+                    Section {
+                        if model.submitted != nil, model.query == model.submitted {
+                            SearchResultsView(model: model, showSoundCloud: showSoundCloud)
+                        } else if !model.query.isEmpty {
+                            suggestionsRows
+                        } else {
+                            SearchLanding(model: model, active: true, submit: submit)
+                        }
+                    }
+                    // The implicit plain-List section exposed a top hairline on overscroll.
+                    // Hide that decoration; dividers between actual results remain native.
+                    .listSectionSeparator(.hidden, edges: .top)
                 }
             }
             .modifier(SearchPageList(headerHeight: headerHeight) { searchOffset = $0 })
@@ -162,29 +227,73 @@ struct SearchView: View {
         }
         .overlay(alignment: .top) {
             VStack(spacing: 0) {
-                TabPageHeader(title: "Search") { EmptyView() }
+                Group {
+                    if !searchActive && landingOffset < titleHeight + statusBarHeight {
+                        TabPageHeader(title: "Search", topPadding: 0) { EmptyView() }
+                            .padding(.bottom, 2)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                                if $0 > 0 { titleHeight = $0 }
+                            }
+                    } else {
+                        // Keep the measured space while removing the outgoing title from
+                        // both rendering and accessibility; the field stays mounted.
+                        Color.clear.frame(height: titleHeight).accessibilityHidden(true)
+                    }
+                }
                     .frame(height: searchActive ? 0 : nil, alignment: .top)
                     .clipped().opacity(searchActive ? 0 : 1)
+                    // The field docks after the title slot passes, while the title itself
+                    // must keep moving through the status bar until it leaves the screen.
+                    .offset(y: searchActive ? 0 : -max(0, landingOffset - titleHeight))
+                    // The shared edge sits above this title as it travels under the
+                    // status bar. A local mask here would cut it off before it can blur.
                     .allowsHitTesting(false)
-                    .accessibilityHidden(searchActive)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { titleHeight = $0 }
-                searchControls.padding(.top, searchActive ? 6 : 0).padding(.bottom, 8)
+                    .accessibilityHidden(searchActive || headerTravel >= titleHeight)
+                searchControls.padding(.bottom, searchActive ? 10 : 6)
+            }
+            .background {
+                if searchActive {
+                    // A dark Liquid Glass pane backs the whole active header. Clip only
+                    // this decorative pane so its bottom edge stays hard; controls remain free.
+                    Color.clear
+                        .glassEffect(.clear.tint(.black.opacity(0.45)), in: Rectangle())
+                        .overlay { Color.black.opacity(0.2) }
+                        .clipped()
+                        .ignoresSafeArea(edges: .top)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
-            .offset(y: -min(max(0, showsSearch ? searchOffset : landingOffset), titleHeight))
-            .frame(maxHeight: .infinity, alignment: .top).clipped()
+            .offset(y: -headerTravel)
+            .frame(maxHeight: .infinity, alignment: .top)
         }
         .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: searchActive)
         .scrollingTabRoot()
+        .scrollEdgeEffectHidden(true, for: .top)
         .onChange(of: fieldFocused) { _, focused in
             guard focused else { return }
+            // Reopening before dismissal completes starts an empty search too.
+            // Otherwise unmasking the field could briefly restore the outgoing query.
+            if isClosingSearch { model.query = ""; model.clear() }
+            isClosingSearch = false
             withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { searchActive = true; showsSearch = true }
         }
         .onChange(of: [model.scope.rawValue, model.filter.rawValue]) {
-            Task { await model.run(music: app.music) }
+            Task { await model.run(music: app.music, library: library) }
         }
         .onChange(of: model.scope) { _, scope in if scope != .soundcloud { returnScope = nil } }
         .onChange(of: model.query) { _, text in if text.isEmpty { model.clear() } }
+        .onChange(of: app.roster.activeID) {
+            // Discard the previous profile's results and preference snapshot immediately.
+            fieldFocused = false
+            isClosingSearch = false
+            searchActive = false
+            showsSearch = false
+            returnScope = nil
+            model.query = ""
+            model.clear()
+        }
         .task(id: [model.query, model.scope.rawValue]) { await model.suggest(music: app.music) }
         .task { await model.loadMoods(music: app.music) }
     }
@@ -201,7 +310,7 @@ struct SearchView: View {
             HStack(spacing: 0) {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField(model.scope == .library ? "Your Library" : "Songs, artists, albums or a link", text: $model.query)
+                    TextField(model.scope == .library ? "Your Library" : "Songs, artists, albums or a link", text: Binding(get: { isClosingSearch ? "" : model.query }, set: { isClosingSearch = false; model.query = $0 }))
                         .font(.scaled(.body))
                         .focused($fieldFocused)
                         .autocorrectionDisabled()
@@ -211,7 +320,7 @@ struct SearchView: View {
                         .submitLabel(.search)
                         .onSubmit { submit(model.query) }
                         .accessibilityLabel("Search")
-                    if !model.query.isEmpty {
+                    if !isClosingSearch && !model.query.isEmpty {
                         Button { model.query = ""; fieldFocused = true } label: {
                             Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                         }
@@ -220,13 +329,15 @@ struct SearchView: View {
                 }
                 .padding(.horizontal, 12).frame(height: 44)
                 .glassEffect(.regular.interactive(), in: .capsule)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("search.field-bar")
                 // Kept in place and shrunk away rather than removed: glass drops out in one frame
                 // when its view leaves, so the X would vanish while the field slides back.
                 RoundHeaderButton(title: "Cancel Search", systemImage: "xmark", action: cancelSearch)
                     .scaleEffect(searchActive ? 1 : 0.01)
                     .opacity(searchActive ? 1 : 0)
                     .frame(width: searchActive ? 44 : 0)
-                    .padding(.leading, searchActive ? 8 : 0)
+                    .padding(.leading, searchActive ? 11 : 0)
                     .allowsHitTesting(searchActive)
                     .accessibilityHidden(!searchActive)
             }
@@ -242,13 +353,13 @@ struct SearchView: View {
             }
             if showsCategories {
                 SearchCategoryPicker(selection: $model.filter, filters: model.scope.filters)
-                    .padding(.top, 8).transition(.opacity)
+                    .padding(.top, 10).transition(.opacity)
             } else {
                 // Folded away under the field rather than removed, so it leaves with the field.
                 SearchSourcePicker(selection: $model.scope)
                     .scaleEffect(y: showsSources ? 1 : 0.6, anchor: .top)
                     .opacity(showsSources ? 1 : 0)
-                    .padding(.top, 8)
+                    .padding(.top, 10)
                     .frame(height: showsSources ? nil : 0, alignment: .top)
                     .clipped()
                     .allowsHitTesting(showsSources)
@@ -261,13 +372,16 @@ struct SearchView: View {
     }
 
     /// Leaving search: the field and title move back while the search layer fades into the
-    /// categories under it. The query clears once it can't be seen.
+    /// categories under it. The field clears immediately; outgoing results survive their fade.
     private func cancelSearch() {
+        // Empty the field immediately, retaining the outgoing results until their fade ends.
+        isClosingSearch = true
         fieldFocused = false
         returnScope = nil
         guard !reduceMotion else {
             searchActive = false; showsSearch = false
             model.query = ""; model.clear()
+            isClosingSearch = false
             return
         }
         // Explicitly animated, so the scope bar and the round X leave with the field.
@@ -276,7 +390,7 @@ struct SearchView: View {
             guard !searchActive else { return }
             var quiet = Transaction()
             quiet.disablesAnimations = true
-            withTransaction(quiet) { model.query = ""; model.clear() }
+            withTransaction(quiet) { model.query = ""; model.clear(); isClosingSearch = false }
         }
     }
 
@@ -294,6 +408,7 @@ struct SearchView: View {
     }
 
     private func submit(_ text: String) {
+        isClosingSearch = false
         if let link = YouTubeLink(text: text) { model.query = ""; app.openLink(link); return }
         // A recent search or suggestion fills the field, so Library's live filter shows its matches too.
         if model.query != text { model.query = text }
@@ -306,7 +421,7 @@ struct SearchView: View {
         searchActive = true
         showsSearch = true
         if app.settings.savesSearchHistory { library.recordSearch(text) }
-        Task { await model.search(text, music: app.music) }
+        Task { await model.search(text, music: app.music, library: library) }
     }
 
     private var suggestionsRows: some View {
@@ -409,13 +524,17 @@ struct MoodTile: View {
         return Color(hue: Double(hash % 360) / 360, saturation: 0.65, brightness: 0.7)
     }
 
-    var body: some View {
+    private var label: some View {
         Text(title)
             .font(.scaled(.headline).bold()).foregroundStyle(.white)
             .shadow(color: .black.opacity(0.5), radius: 3, y: 1)
             .lineLimit(2).multilineTextAlignment(.leading)
             .padding(12)
-            .frame(maxWidth: .infinity, minHeight: 112, alignment: .bottomLeading)
+    }
+
+    var body: some View {
+        MoodTileLayout { label }
+            .frame(maxWidth: .infinity)
             .background {
                 ZStack {
                     color
@@ -440,8 +559,24 @@ struct MoodTile: View {
     }
 }
 
+/// Resolve the card height from its assigned width in the same layout pass. An unbounded
+/// height inside List's lazy rows can change the row estimate as scrolling starts.
+private struct MoodTileLayout: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? 189
+        let label = subviews.first?.sizeThatFits(ProposedViewSize(width: width, height: nil)) ?? .zero
+        return CGSize(width: width, height: max(width * 9 / 16, label.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: CGPoint(x: bounds.minX, y: bounds.maxY), anchor: .bottomLeading,
+                              proposal: ProposedViewSize(width: bounds.width, height: nil))
+    }
+}
+
 struct SearchResultsView: View {
     @Bindable var model: SearchModel
+    @Environment(Library.self) private var library
     var showSoundCloud: (() -> Void)? = nil
     @Environment(AppModel.self) private var app
     @Environment(Player.self) private var player
@@ -450,7 +585,7 @@ struct SearchResultsView: View {
         Group {
             if let results = model.results {
                 if model.scope == .catalog { SectionHeader(title: "YouTube Music").padding(.bottom, 6).listRowSeparator(.hidden) }
-                AsyncContent(state: results, retry: { await model.run(music: app.music) }) { found in
+                AsyncContent(state: results, retry: { await model.run(music: app.music, library: library) }) { found in
                     if found.isEmpty { ContentUnavailableView.search(text: model.submitted ?? "") }
                     else { content(found) }
                 }
@@ -468,7 +603,7 @@ struct SearchResultsView: View {
                     .foregroundStyle(.primary).accessibilityLabel("Show all SoundCloud results")
                     .listRowSeparator(.hidden)
                 }
-                AsyncContent(state: uploads, retry: { await model.run(music: app.music) }) { songs in
+                AsyncContent(state: uploads, retry: { await model.run(music: app.music, library: library) }) { songs in
                     if songs.isEmpty { Text("No SoundCloud tracks found.").foregroundStyle(.secondary) }
                     ForEach(Array(songs.prefix(model.scope == .soundcloud ? 40 : 5))) { song in
                         SongRow(song: song) { player.play([song]) }
@@ -483,7 +618,7 @@ struct SearchResultsView: View {
         switch model.filter {
         case .all: allResults(found)
         case .songs: songList(found.songs + found.videos)
-        case .albums: grid(found.albums.map(MusicItem.album))
+        case .albums: grid(found.albums)
         case .artists: artistList(found.artists)
         case .playlists: playlistList(found.playlists)
         }
@@ -502,21 +637,21 @@ struct SearchResultsView: View {
         }
         if !found.albums.isEmpty {
             ShelfView(title: "Albums") {
-                ForEach(found.albums) { album in ItemCard(item: .album(album), width: 140) { _ in } }
+                ForEach(found.albums) { album in SearchCollectionCard(item: .album(album), width: 140) }
             }
             .padding(.top, 20).padding(.bottom, 8)
             .listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
         }
         if !found.artists.isEmpty {
             ShelfView(title: "Artists") {
-                ForEach(found.artists) { artist in ItemCard(item: .artist(artist), width: 125) { _ in } }
+                ForEach(found.artists) { artist in SearchCollectionCard(item: .artist(artist), width: 125) }
             }
             .padding(.top, 20).padding(.bottom, 8)
             .listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
         }
         if !found.playlists.isEmpty {
             ShelfView(title: "Playlists") {
-                ForEach(found.playlists) { playlist in ItemCard(item: .playlist(playlist), width: 140) { _ in } }
+                ForEach(found.playlists) { playlist in SearchCollectionCard(item: .playlist(playlist), width: 140) }
             }
             .padding(.top, 20).padding(.bottom, 8)
             .listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
@@ -536,37 +671,40 @@ struct SearchResultsView: View {
     }
 
     private func artistList(_ artists: [ArtistSummary]) -> some View {
-        LazyVStack(spacing: 0) {
-            ForEach(artists) { artist in
-                NavigationLink(value: Route.artist(artist)) {
-                    HStack(spacing: 14) {
-                        ArtworkView(artwork: artist.artwork, size: 56, circle: true)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(artist.name).font(.scaled(.body)).foregroundStyle(.primary)
-                            if let subtitle = artist.subtitle {
-                                Text(subtitle).font(.scaled(.subheadline)).foregroundStyle(.secondary)
-                            }
+        ForEach(artists) { artist in
+            NavigationLink(value: Route.artist(artist)) {
+                HStack(spacing: 14) {
+                    ArtworkView(artwork: artist.artwork, size: 56, circle: true)
+                        .zoomSource(.artist(artist), shape: RoundedRectangle(cornerRadius: 28))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(artist.name).font(.scaled(.body)).foregroundStyle(.primary)
+                        if let subtitle = artist.subtitle {
+                            Text(subtitle).font(.scaled(.subheadline)).foregroundStyle(.secondary)
                         }
-                        Spacer()
                     }
-                    .padding(.vertical, 6)
-                    .contentShape(.rect)
+                    Spacer()
                 }
-                .buttonStyle(.plain)
+                .padding(.vertical, 6)
+                .contentShape(.rect)
             }
+            .buttonStyle(.plain)
+            .contextMenu { CollectionMenuItems(item: .artist(artist)) } preview: { CollectionPreview(item: .artist(artist)) }
+            .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
+            .accessibilityIdentifier("search.artist." + artist.id)
         }
-        .padding(.horizontal, 20)
     }
 
     /// Two columns, centred, with the same margin on each side; the cards open without a
     /// disclosure arrow beside them.
-    private func grid(_ items: [MusicItem]) -> some View {
+    private func grid(_ albums: [AlbumSummary]) -> some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16, alignment: .top), count: 2), spacing: 20) {
-            ForEach(items) { item in
-                ItemCard(item: item, width: 160) { player.startRadio(from: $0) }
+            ForEach(albums) { album in
+                SearchCollectionCard(item: .album(album), width: 160)
+                    .accessibilityIdentifier("search.album." + album.id)
             }
         }
         .padding(.horizontal, 20)
+        .padding(.top, 12)
         .listRowInsets(EdgeInsets())
         .listRowSeparator(.hidden)
     }
@@ -594,10 +732,189 @@ struct SearchResultsView: View {
     }
 }
 
+/// Give each card its own hosting boundary so List cannot promote its native
+/// context preview to the entire shelf. The button/preview match Home’s cards.
+private struct SearchCollectionCard: View {
+    let item: MusicItem
+    let width: CGFloat
+    @Environment(AppModel.self) private var app
+    @Environment(\.routeZoom) private var zoom
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private var cardWidth: CGFloat {
+        if case .artist = item { width * 0.8 } else { width }
+    }
+
+    var body: some View {
+        #if os(iOS)
+        SearchCardHost(content: AnyView(card.appEnvironment(app)
+            .environment(\.routeZoom, zoom)
+            .environment(\.colorScheme, colorScheme)
+            .environment(\.dynamicTypeSize, dynamicTypeSize)), width: cardWidth,
+                       item: item, app: app, preview: AnyView(CollectionPreview(item: item)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("search.collection.preview." + item.id)
+                        .appEnvironment(app).environment(\.colorScheme, colorScheme)
+                        .environment(\.dynamicTypeSize, dynamicTypeSize)))
+            .frame(width: cardWidth)
+        #else
+        card.contextMenu { CollectionMenuItems(item: item) } preview: { CollectionPreview(item: item) }
+        #endif
+    }
+
+    private var card: some View {
+        Button {
+            if let route = Route(item) {
+                // Finish the button’s release before the zoom snapshots its source.
+                DispatchQueue.main.async { [app] in app.open(route) }
+            }
+        } label: {
+            switch item {
+            case .artist(let artist):
+                ArtistCard(artist: artist, width: cardWidth)
+            case .album(let album):
+                CoverCard(artwork: album.artwork, title: album.title, subtitle: album.cardSubtitle,
+                          width: width, zoom: .album(album))
+            case .playlist(let playlist):
+                CoverCard(artwork: playlist.artwork, title: playlist.title, subtitle: playlist.subtitle,
+                          width: width, zoom: .playlist(playlist))
+            case .song:
+                EmptyView()
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("search.collection." + item.id)
+    }
+}
+
+#if os(iOS)
+private struct SearchCardHost: UIViewControllerRepresentable {
+    let content: AnyView
+    let width: CGFloat
+    let item: MusicItem
+    let app: AppModel
+    let preview: AnyView
+
+    func makeUIViewController(context: Context) -> SearchCardController {
+        let controller = SearchCardController(content: content, item: item, app: app, preview: preview)
+        controller.safeAreaRegions = []
+        controller.sizingOptions = .intrinsicContentSize
+        controller.view.backgroundColor = .clear
+        return controller
+    }
+
+    func updateUIViewController(_ controller: SearchCardController, context: Context) {
+        controller.rootView = content
+        controller.item = item
+        controller.preview = preview
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiViewController: SearchCardController, context: Context) -> CGSize? {
+        uiViewController.sizeThatFits(in: CGSize(width: width, height: 10_000))
+    }
+}
+
+/// The interaction belongs to this card’s view, never to the List cell. UIKit
+/// supplies the preview lift, haptic and touch cancellation used by native menus.
+private final class SearchCardController: UIHostingController<AnyView>, UIContextMenuInteractionDelegate {
+    var item: MusicItem
+    let app: AppModel
+    var preview: AnyView
+
+    init(content: AnyView, item: MusicItem, app: AppModel, preview: AnyView) {
+        self.item = item
+        self.app = app
+        self.preview = preview
+        super.init(rootView: content)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.addInteraction(UIContextMenuInteraction(delegate: self))
+    }
+
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
+        UIContextMenuConfiguration(identifier: item.id as NSString, previewProvider: { [weak self] in
+            guard let self else { return nil }
+            let controller = UIHostingController(rootView: preview)
+            controller.preferredContentSize = controller.sizeThatFits(in: CGSize(width: 292, height: 10_000))
+            return controller
+        }, actionProvider: { [weak self] _ in self?.menu() })
+    }
+
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction, previewForHighlightingMenuWithConfiguration configuration: UIContextMenuConfiguration) -> UITargetedPreview? {
+        targetedPreview()
+    }
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction, previewForDismissingMenuWithConfiguration configuration: UIContextMenuConfiguration) -> UITargetedPreview? {
+        targetedPreview()
+    }
+    private func targetedPreview() -> UITargetedPreview {
+        let parameters = UIPreviewParameters()
+        parameters.backgroundColor = .clear
+        return UITargetedPreview(view: view, parameters: parameters)
+    }
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction, willPerformPreviewActionForMenuWith configuration: UIContextMenuConfiguration, animator: any UIContextMenuInteractionCommitAnimating) {
+        guard let route = Route(item) else { return }
+        animator.addCompletion { [weak self] in self?.app.open(route) }
+    }
+
+    private func menu() -> UIMenu {
+        let library = app.library
+        let pin: Pin
+        let url: URL
+        let saved: Bool
+        let toggleSave: () -> Void
+        var playback: [UIMenuElement] = []
+        switch item {
+        case .album(let album):
+            pin = .album(album)
+            url = URL(string: "https://music.youtube.com/browse/\(album.id)")!
+            saved = library.isSaved(album: album.id)
+            toggleSave = { library.toggleSave(album) }
+            playback = [UIAction(title: "Play", image: UIImage(systemName: "play")) { [app] _ in app.playCollection(.album(album)) },
+                        UIAction(title: "Shuffle", image: UIImage(systemName: "shuffle")) { [app] _ in app.playCollection(.album(album), shuffled: true) }]
+        case .playlist(let playlist):
+            pin = .playlist(playlist)
+            url = URL(string: "https://music.youtube.com/playlist?list=\(playlist.id)")!
+            saved = library.isSaved(playlist: playlist.id)
+            toggleSave = { library.toggleSave(playlist) }
+            playback = [UIAction(title: "Play", image: UIImage(systemName: "play")) { [app] _ in app.playCollection(.playlist(playlist)) },
+                        UIAction(title: "Shuffle", image: UIImage(systemName: "shuffle")) { [app] _ in app.playCollection(.playlist(playlist), shuffled: true) }]
+        case .artist(let artist):
+            pin = .artist(artist)
+            url = URL(string: "https://music.youtube.com/channel/\(artist.id)")!
+            saved = library.isSaved(artist: artist.id)
+            toggleSave = { library.toggleSave(artist) }
+        case .song: return UIMenu(children: [])
+        }
+        let pinned = library.isPinned(pin)
+        let actions = [
+            UIAction(title: saved ? "Remove from Library" : "Add to Library", image: UIImage(systemName: saved ? "minus.circle" : "plus")) { _ in toggleSave() },
+            UIAction(title: pinned ? "Unpin" : "Pin", image: UIImage(systemName: pinned ? "pin.slash" : "pin")) { _ in library.togglePin(pin) },
+            UIAction(title: "Share", image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in
+                guard let self else { return }
+                let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+                sheet.popoverPresentationController?.sourceView = view
+                sheet.popoverPresentationController?.sourceRect = view.bounds
+                present(sheet, animated: true)
+            }
+        ]
+        var groups: [UIMenuElement] = []
+        if !playback.isEmpty { groups.append(UIMenu(options: .displayInline, children: playback)) }
+        groups.append(UIMenu(options: .displayInline, children: actions))
+        return UIMenu(children: groups)
+    }
+}
+#endif
+
 struct SearchSourcePicker: View {
     @Binding var selection: SearchScope
     var body: some View {
-        SearchPills(items: SearchScope.allCases, selection: $selection, title: { $0.title }).accessibilityLabel("Search In")
+        SearchPills(items: SearchScope.allCases, selection: $selection, title: { $0.title })
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Search In").accessibilityIdentifier("search.source-scopes")
     }
 }
 
@@ -605,7 +922,16 @@ private struct SearchCategoryPicker: View {
     @Binding var selection: SearchFilter
     let filters: [SearchFilter]
     var body: some View {
+        #if os(iOS)
+        SearchResultFilters(titles: filters.map(\.title), selection: Binding(
+            get: { filters.firstIndex(of: selection) ?? 0 },
+            set: { if filters.indices.contains($0) { selection = filters[$0] } }
+        ))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Result Type").accessibilityIdentifier("search.result-filters")
+        #else
         SearchPills(items: filters, selection: $selection, title: { $0.title }).accessibilityLabel("Result Type")
+        #endif
     }
 }
 
@@ -663,10 +989,13 @@ private struct TopResultCard: View {
 
     var body: some View {
         Group {
-            if showsHeading { SectionHeader(title: "Top result") }
+            if showsHeading {
+                SectionHeader(title: "Top result").listRowSeparator(.hidden, edges: .top)
+            }
             if let route = Route(item) {
                 NavigationLink(value: route) { header }
                     .buttonStyle(.plain)
+                    .contextMenu { CollectionMenuItems(item: item) } preview: { CollectionPreview(item: item) }
             } else if case .song(let song) = item {
                 Button { player.startRadio(from: song) } label: { header }
                     .buttonStyle(.plain)
