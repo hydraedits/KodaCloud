@@ -32,6 +32,7 @@ struct LibrarySearchResults: View {
                         NavigationLink(value: Route.userPlaylist(playlist.id)) {
                             row(title: playlist.name, subtitle: songCount(playlist.songs.count)) {
                                 PlaylistCover(playlist: playlist, size: 52, cornerRadius: 8)
+                                    .zoomSource(.userPlaylist(playlist.id), shape: RoundedRectangle(cornerRadius: 8, style: .continuous))
                             }
                         }
                     }
@@ -44,6 +45,7 @@ struct LibrarySearchResults: View {
                         NavigationLink(value: Route.album(album)) {
                             row(title: album.title, subtitle: album.cardSubtitle) {
                                 ArtworkView(artwork: album.artwork, size: 52, cornerRadius: 8)
+                                    .zoomSource(.album(album), shape: RoundedRectangle(cornerRadius: 8, style: .continuous))
                             }
                         }
                     }
@@ -56,6 +58,7 @@ struct LibrarySearchResults: View {
                         NavigationLink(value: Route.playlist(playlist)) {
                             row(title: playlist.title, subtitle: playlist.subtitle) {
                                 ArtworkView(artwork: playlist.artwork, size: 52, cornerRadius: 8)
+                                    .zoomSource(.playlist(playlist), shape: RoundedRectangle(cornerRadius: 8, style: .continuous))
                             }
                         }
                     }
@@ -68,6 +71,7 @@ struct LibrarySearchResults: View {
                         NavigationLink(value: Route.artist(artist)) {
                             row(title: artist.name, subtitle: nil) {
                                 ArtworkView(artwork: artist.artwork, size: 52, circle: true)
+                                    .zoomSource(.artist(artist), shape: RoundedRectangle(cornerRadius: 26))
                             }
                         }
                     }

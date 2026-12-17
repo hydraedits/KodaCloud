@@ -14,10 +14,12 @@ xcrun simctl boot "$ui_device" >/dev/null 2>&1 || true
 xcrun simctl bootstatus "$ui_device" -b
 xcrun simctl ui "$ui_device" appearance "${KODA_UI_APPEARANCE:-dark}"
 set +e
+# Loaded hosted simulators previously reached179 seconds for a passing test.
+# Keep assertions intact while allowing the native transition/fixture work to finish.
 xcodebuild -project Koda.xcodeproj -scheme KodaUIRegression -configuration Debug \
   -destination "platform=iOS Simulator,id=$ui_device" -derivedDataPath "$ui_build" \
   -resultBundlePath "$ui_results/results.xcresult" -parallel-testing-enabled NO \
-  -test-timeouts-enabled YES -maximum-test-execution-time-allowance 180 \
+  -test-timeouts-enabled YES -maximum-test-execution-time-allowance 300 \
   CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual \
   test 2>&1 | tee "$ui_results/test.log"
 ui_status=${PIPESTATUS[0]}

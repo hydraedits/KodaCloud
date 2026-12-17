@@ -212,7 +212,7 @@ struct YouTubeAccountPlaylistsView: View {
                 }
             } else {
                 ForEach(app.youtubePlaylists) { playlist in
-                    NavigationLink { PlaylistView(summary: playlist).routeDestinations() } label: { Text(playlist.title) }
+                    NavigationLink { PlaylistView(summary: playlist).routeDestinations(zoomCollections: false) } label: { Text(playlist.title) }
                 }
                 if let message = app.accountSyncMessages[app.roster.activeID] { Text(message).font(.footnote).foregroundStyle(.secondary) }
             }

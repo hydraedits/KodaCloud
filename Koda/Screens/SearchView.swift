@@ -88,7 +88,7 @@ final class SearchModel {
             var fixture = SearchResults.empty
             fixture.albums = (1...12).map { AlbumSummary(id: "ui-album-\($0)", title: "Test Album \($0)", artistLine: "Test Artist") }
             fixture.artists = (1...20).map { ArtistSummary(id: "ui-artist-\($0)", name: "Test Artist \($0)") }
-            fixture.playlists = (1...3).map { PlaylistSummary(id: "ui-playlist-\($0)", title: "Test Playlist \($0)") }
+            fixture.playlists = (1...16).map { PlaylistSummary(id: "ui-playlist-\($0)", title: "Test Playlist \($0)") }
             results = .loaded(fixture)
             soundCloudResults = nil
             return
@@ -715,6 +715,7 @@ struct SearchResultsView: View {
             NavigationLink(value: Route.playlist(playlist)) {
                 HStack(spacing: 12) {
                     ArtworkView(artwork: playlist.artwork, size: 56, cornerRadius: 6)
+                        .zoomSource(.playlist(playlist), shape: RoundedRectangle(cornerRadius: 6, style: .continuous))
                     VStack(alignment: .leading, spacing: 2) {
                         Text(playlist.title).font(.scaled(.body)).foregroundStyle(.primary).lineLimit(1)
                         Text((["Playlist"] + [playlist.subtitle].compactMap { $0 }.filter { !$0.isEmpty }).joined(separator: " · "))

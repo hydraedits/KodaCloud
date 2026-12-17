@@ -197,7 +197,7 @@ final class HeaderSearchUITests: XCTestCase {
         returnToTop(search, expectedY: homeY, in: app)
     }
 
-    @MainActor func testSearchCancelDoesNotRetainTheQuery() throws {
+    @MainActor func testSearchCancelDoesNotRetainTheQuery() async throws {
         let app = launch()
         let homeControl = app.buttons["home.profile"].frame
         select("Search", in: app)
@@ -205,7 +205,12 @@ final class HeaderSearchUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.tap()
         let fieldBar = app.descendants(matching: .any)["search.field-bar"].firstMatch
-        XCTAssertTrue(fieldBar.exists)
+        // The field already exists while its activation animation is moving it.
+        XCTAssertTrue(fieldBar.waitForExistence(timeout: 5))
+        let deadline = ContinuousClock.now + .seconds(5)
+        while abs(fieldBar.frame.minY - homeControl.minY) > 2 && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
         XCTAssertEqual(fieldBar.frame.minY, homeControl.minY, accuracy: 2,
                        "Active Search should align with the root header control row")
         let sources = app.descendants(matching: .any)["search.source-scopes"].firstMatch
@@ -251,7 +256,7 @@ final class HeaderSearchUITests: XCTestCase {
             assertSelectedFilterLabelVisible(filter, in: app)
             // Native glass keeps morphing after XCTest considers the app idle.
             // Compare its settled state, as with the Apple Music reference captures.
-            Thread.sleep(forTimeInterval: 0.8)
+            try await Task.sleep(for: .milliseconds(800))
             screenshot("search-filter-" + title.lowercased())
             assertSelectedFilterLabelVisible(filter, in: app)
         }
@@ -326,11 +331,7 @@ final class HeaderSearchUITests: XCTestCase {
                     cover.press(forDuration: 0.01,
                                 thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.88)),
                                 withVelocity: XCUIGestureVelocity(rawValue: 1600), thenHoldForDuration: 0)
-                    XCTAssertTrue(back.exists, "A downward drag scrolls the pushed detail; it must not zoom-dismiss")
-                    let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
-                    edge.press(forDuration: 0.01,
-                               thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)),
-                               withVelocity: XCUIGestureVelocity(rawValue: 1600), thenHoldForDuration: 0)
+                    XCTAssertFalse(back.exists, "A downward swipe must zoom-dismiss the album")
                 }
                 XCTAssertTrue(filters.waitForExistence(timeout: 5),
                               "One Back must return to Search, without stacked sibling results")

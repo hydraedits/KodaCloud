@@ -224,6 +224,7 @@ struct UserPlaylistView: View {
     private func header(_ playlist: UserPlaylist) -> some View {
         VStack(spacing: 14) {
             PlaylistCover(playlist: playlist, size: 232, cornerRadius: 16)
+                .coverZoomTarget()
                 .shadow(color: .black.opacity(0.25), radius: 24, y: 12)
             VStack(spacing: 4) {
                 Text(playlist.name)

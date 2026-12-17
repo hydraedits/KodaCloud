@@ -189,7 +189,7 @@ struct ArtistView: View {
         List {
             Group {
                 stage.listRowInsets(EdgeInsets())
-                AsyncContent(state: state, retry: load, placeholder: .placeholder(summary)) { page in
+                AsyncContent(state: state, retry: load, collection: .artist) { page in
                     content(page)
                 }
                 .listRowInsets(EdgeInsets(top: 15, leading: 0, bottom: 15, trailing: 0))
@@ -709,6 +709,7 @@ struct ArtistPortrait: View {
             }
             // A hairline keeps the circle's edge where the photo and the colours behind it meet.
             .overlay(Circle().strokeBorder(.white.opacity(colorScheme == .dark ? 0.14 : 0.4), lineWidth: 1))
+            .coverZoomTarget()
             .shadow(color: .black.opacity(colorScheme == .dark ? 0.45 : 0.2), radius: 28, y: 14)
             .accessibilityHidden(true)
     }

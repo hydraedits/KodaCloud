@@ -109,7 +109,7 @@ struct ProfileView: View {
                 } else { phoneContent(summary) }
             }
             .background { ProfileGlow() }
-            .routeDestinations()
+            .routeDestinations(zoomCollections: false, rootHeaderInNavigationBar: true)
             .navigationTitle("Profile")
             .scrollEdgeEffectStyle(.soft, for: .all)
             #if os(iOS)

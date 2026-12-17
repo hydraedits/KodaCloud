@@ -12,11 +12,15 @@ struct SongRow: View {
     let action: () -> Void
 
     @Environment(Player.self) private var player
+    @Environment(\.navigationPageActivity) private var pageActivity
 
     private var isCurrent: Bool { player.current?.id == song.id }
 
     var body: some View {
-        Button(action: action) {
+        Button {
+            guard pageActivity?.acceptsTouches != false else { return }
+            action()
+        } label: {
             HStack(spacing: 12) {
                 leading
                 VStack(alignment: .leading, spacing: 2) {

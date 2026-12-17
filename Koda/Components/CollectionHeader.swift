@@ -46,6 +46,7 @@ struct CollectionHeader: View {
                         MotionLoop(covers: motion, shape: .square)
                             .clipShape(.rect(cornerRadius: 14, style: .continuous))
                     }
+                    .coverZoomTarget()
                     .shadow(color: .black.opacity(0.25), radius: 24, y: 12)
                     .padding(.bottom, 4)
             }
@@ -54,10 +55,13 @@ struct CollectionHeader: View {
                     .font(.scaled(.title2).bold())
                     .multilineTextAlignment(.center)
                     .lineLimit(3)
+                    // A stack shares its height out evenly, and cut a long title to one line for it.
+                    .fixedSize(horizontal: false, vertical: true)
                 if let byline, !byline.isEmpty {
                     let opens = !ArtistRef.linked(bylineArtists).isEmpty
                     ArtistLinks(line: byline, artists: bylineArtists, open: openArtist) {
                         Text(byline).font(.scaled(.title3)).foregroundStyle(opens ? readableAccent : .secondary).lineLimit(1)
+                            .animation(.easeInOut(duration: 0.6), value: accent)
                     }
                 }
                 if let detail, !detail.isEmpty {
@@ -87,6 +91,18 @@ struct CollectionHeader: View {
     }
 }
 
+extension View {
+    /// A page's header as the first row of its list, held to the top of that row. The list gives
+    /// the row another height for a moment as the details arrive or the description opens; centred
+    /// in it, the cover moved off the card that the page was opening from (#67).
+    func collectionHeaderRow() -> some View {
+        frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
+            .listRowInsets(EdgeInsets())
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+    }
+}
+
 /// A wash of the cover's colour behind the top of a page, fading into the background.
 struct ArtworkGlow: View {
     let palette: Palette
@@ -97,6 +113,7 @@ struct ArtworkGlow: View {
             startPoint: .top, endPoint: .bottom)
             .frame(height: 520)
             .frame(maxHeight: .infinity, alignment: .top)
+            .animation(.easeInOut(duration: 0.6), value: palette)
             .ignoresSafeArea()
             .allowsHitTesting(false)
             .accessibilityHidden(true)

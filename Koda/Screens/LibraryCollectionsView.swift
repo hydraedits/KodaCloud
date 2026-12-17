@@ -40,14 +40,14 @@ struct LibraryCollectionsView: View {
                 let albums = ordered(matches?.albums ?? library.albums, title: { $0.title }, artist: { $0.artistLine })
                 if albums.isEmpty { empty(symbol: "square.stack") }
                 ForEach(albums) { album in
-                    NavigationLink(value: Route.album(album)) { collectionRow(title: album.title, subtitle: album.artistLine, artwork: album.artwork) }
+                    NavigationLink(value: Route.album(album)) { collectionRow(.album(album), title: album.title, subtitle: album.artistLine, artwork: album.artwork) }
                         .contextMenu { CollectionMenuItems(item: .album(album)) }
                 }
             case .artists:
                 let artists = ordered(matches?.artists ?? library.artists, title: { $0.name }, artist: { $0.name })
                 if artists.isEmpty { empty(symbol: "music.mic") }
                 ForEach(artists) { artist in
-                    NavigationLink(value: Route.artist(artist)) { collectionRow(title: artist.name, subtitle: nil, artwork: artist.artwork, round: true) }
+                    NavigationLink(value: Route.artist(artist)) { collectionRow(.artist(artist), title: artist.name, subtitle: nil, artwork: artist.artwork, round: true) }
                         .contextMenu { CollectionMenuItems(item: .artist(artist)) }
                 }
             case .playlists:
@@ -58,13 +58,13 @@ struct LibraryCollectionsView: View {
                 if local.isEmpty && saved.isEmpty { empty(symbol: "music.note.list") }
                 ForEach(local) { playlist in
                     NavigationLink(value: Route.userPlaylist(playlist.id)) {
-                        playlistRow(title: playlist.name) { PlaylistCover(playlist: playlist, size: Self.coverSize, cornerRadius: 6) }
+                        playlistRow(.userPlaylist(playlist.id), title: playlist.name) { PlaylistCover(playlist: playlist, size: Self.coverSize, cornerRadius: 6) }
                     }
                     .contextMenu { PinMenuItem(pin: .userPlaylist(playlist.id)) }
                 }
                 ForEach(saved) { playlist in
                     NavigationLink(value: Route.playlist(playlist)) {
-                        playlistRow(title: playlist.title) { ArtworkView(artwork: playlist.artwork, size: Self.coverSize, cornerRadius: 6) }
+                        playlistRow(.playlist(playlist), title: playlist.title) { ArtworkView(artwork: playlist.artwork, size: Self.coverSize, cornerRadius: 6) }
                     }
                     .contextMenu { CollectionMenuItems(item: .playlist(playlist)) }
                 }
@@ -115,18 +115,21 @@ struct LibraryCollectionsView: View {
 
     private static let coverSize: CGFloat = 56
 
-    private func playlistRow<Cover: View>(title: String, @ViewBuilder cover: () -> Cover) -> some View {
+    /// `route` is the page the row opens, which zooms out of its cover.
+    private func playlistRow<Cover: View>(_ route: Route, title: String, @ViewBuilder cover: () -> Cover) -> some View {
         HStack(spacing: 14) {
             cover().frame(width: Self.coverSize, height: Self.coverSize)
+                .zoomSource(route, shape: RoundedRectangle(cornerRadius: 6, style: .continuous))
             Text(title).lineLimit(1)
         }
         .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
     }
 
-    private func collectionRow(title: String, subtitle: String?, artwork: Artwork?, round: Bool = false) -> some View {
+    private func collectionRow(_ route: Route, title: String, subtitle: String?, artwork: Artwork?, round: Bool = false) -> some View {
         HStack(spacing: 12) {
             ArtworkView(artwork: artwork, size: 52, cornerRadius: round ? 26 : 6)
+                .zoomSource(route, shape: RoundedRectangle(cornerRadius: round ? 26 : 6, style: .continuous))
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).lineLimit(2)
                 if let subtitle { Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1) }

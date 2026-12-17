@@ -73,12 +73,15 @@ final class PaletteModel {
     private(set) var palette: Palette = .fallback
     private var loadedFor: URL?
 
-    func load(_ artwork: Artwork?) async {
+    /// `fades` animates whatever else changes in the same moment too. A page that is still getting
+    /// its details turns it off and fades only its colours: otherwise its layout drifted into
+    /// place over 0.6 s, taking the cover away from the card it was opening from (#67).
+    func load(_ artwork: Artwork?, fades: Bool = true) async {
         guard let url = artwork?.url(pixels: 200), url != loadedFor else { return }
         loadedFor = url
         guard let image = await ImagePipeline.shared.image(url, pixels: 200) else { return }
         let next = PaletteExtractor.palette(for: image)
         guard loadedFor == url else { return }
-        withAnimation(.easeInOut(duration: 0.6)) { palette = next }
+        withAnimation(fades ? .easeInOut(duration: 0.6) : nil) { palette = next }
     }
 }
