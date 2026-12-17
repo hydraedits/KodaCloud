@@ -52,7 +52,8 @@ enum Route: Hashable {
 }
 
 extension View {
-    /// The destinations every tab's stack can reach.
+    /// The destinations every tab's stack can reach. A stack inside a sheet turns `zoomCollections`
+    /// off: the system's zoom hides the whole sheet there until it has finished (#67).
     func routeDestinations(zoomCollections: Bool = true, rootHeaderInNavigationBar: Bool = false) -> some View {
         modifier(RouteDestinations(zoomCollections: zoomCollections, rootHeaderInNavigationBar: rootHeaderInNavigationBar))
     }
@@ -67,22 +68,25 @@ extension View {
 private struct RouteDestinations: ViewModifier {
     let zoomCollections: Bool
     let rootHeaderInNavigationBar: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// One per stack: a cover marked in it is found by the page pushed onto the same stack.
     @Namespace private var zoom
 
     func body(content: Content) -> some View {
+        let zoomCollections = self.zoomCollections && !reduceMotion
         content
             .navigationPageInteractionBoundary()
             .environment(\.routeZoom, zoomCollections ? zoom : nil)
             .navigationDestination(for: Route.self) { route in
+                let zooms = zoomCollections && route.zooms
                 destination(route)
-                    .navigationPageInteractionBoundary()
+                    .navigationPageInteractionBoundary(zoom: zooms ? CoverZoomID(route: route, stack: zoom) : nil)
                     .background {
                         // A shared-bar fade also hides the root's incoming title/controls.
                         // UIKit already transitions these items when the root owns a toolbar.
                         if !rootHeaderInNavigationBar { NavigationBarTransitionFade() }
                     }
-                    .zoomTransition(zoomCollections && route.zooms ? route : nil, in: zoom)
+                    .zoomTransition(zooms ? route : nil, in: zoom)
                     // Set again here: a pushed page doesn't always take the stack's root environment.
                     .environment(\.routeZoom, zoomCollections ? zoom : nil)
             }
@@ -134,7 +138,9 @@ private struct ZoomSource: ViewModifier {
     func body(content: Content) -> some View {
         #if os(iOS)
         if let route, route.zooms, let zoom {
-            content.matchedTransitionSource(id: route, in: zoom) { $0.clipShape(shape) }
+            content
+                .coverZoomSource(CoverZoomID(route: route, stack: zoom))
+                .matchedTransitionSource(id: route, in: zoom) { $0.clipShape(shape) }
         } else {
             content
         }

@@ -12,6 +12,8 @@ struct ArtworkView: View {
     var circle = false
     /// Fill whatever frame it is given instead of `size`, which then only sets the pixels loaded.
     var fillsFrame = false
+    /// Off over another picture: nothing is drawn until this one has loaded.
+    var showsPlaceholder = true
 
     @Environment(\.displayScale) private var scale
     @Environment(\.colorScheme) private var colorScheme
@@ -19,28 +21,32 @@ struct ArtworkView: View {
 
     private var pixels: Int { Int((size * scale).rounded(.up)) }
     private var url: URL? { artwork?.url(pixels: max(pixels, 120)) }
+    /// Until the right size has loaded, the same picture at another: a page's cover starts as the
+    /// card it opened from, where a grey square used to flash halfway through the zoom (#67).
+    private var shown: PlatformImage? { image ?? url.flatMap { ImagePipeline.shared.cachedAtAnySize($0) } }
 
     var body: some View {
+        let shown = self.shown
         // The frame is laid out by a plain shape; the image is an overlay cropped to it. A
         // scaled-to-fill image laid out directly reports its own, wider size, which pushed a
         // video's 16:9 thumbnail out past the frame's leading edge.
         Rectangle()
-            .fill(.quaternary)
+            .fill(showsPlaceholder ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear))
             .overlay {
-                if image == nil {
+                if shown == nil, showsPlaceholder {
                     Image(systemName: circle ? "music.mic" : "music.note")
                         .font(.scaledSystem(size: size * 0.3, weight: .medium))
                         .foregroundStyle(.tertiary)
                 }
             }
             .overlay {
-                if let image {
-                    Image(platformImage: image)
+                if let shown {
+                    Image(platformImage: shown)
                         .resizable()
                         .scaledToFill()
                         // A video's thumbnail is 4:3 with the 16:9 picture letterboxed inside: enlarged
                         // to the picture's height, the bars fall outside the square instead of edging it.
-                        .scaleEffect(isLetterboxed(image) ? 4.0 / 3.0 : 1)
+                        .scaleEffect(isLetterboxed(shown) ? 4.0 / 3.0 : 1)
                         .transition(.opacity)
                 }
             }
@@ -61,8 +67,11 @@ struct ArtworkView: View {
                 image = hit
                 return
             }
+            // Between two sizes of the same picture a fade only lets the grey behind them through.
+            let fades = image != nil || ImagePipeline.shared.cachedAtAnySize(url) == nil
             let loaded = await ImagePipeline.shared.image(url, pixels: pixels)
-            withAnimation(.easeOut(duration: 0.2)) { image = loaded }
+            guard !Task.isCancelled else { return }
+            withAnimation(fades ? .easeOut(duration: 0.2) : nil) { image = loaded }
         }
         .accessibilityHidden(true)
     }

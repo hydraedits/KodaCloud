@@ -709,6 +709,7 @@ struct ArtistPortrait: View {
             }
             // A hairline keeps the circle's edge where the photo and the colours behind it meet.
             .overlay(Circle().strokeBorder(.white.opacity(colorScheme == .dark ? 0.14 : 0.4), lineWidth: 1))
+            .coverZoomTarget()
             .shadow(color: .black.opacity(colorScheme == .dark ? 0.45 : 0.2), radius: 28, y: 14)
             .accessibilityHidden(true)
     }

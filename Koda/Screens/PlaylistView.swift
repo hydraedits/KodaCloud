@@ -86,9 +86,7 @@ struct PlaylistView: View {
                 accent: palette.palette.accent,
                 play: { play(shuffled: false) },
                 shuffle: { play(shuffled: true) })
-                .listRowInsets(EdgeInsets())
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
+                .collectionHeaderRow()
 
             AsyncContent(state: state, retry: load, placeholder: .placeholder(summary)) { page in
                 let rows = state.value == nil ? page.songs : songs
@@ -135,7 +133,7 @@ struct PlaylistView: View {
             }
         }
         #endif
-        .task { await palette.load(summary.artwork) }
+        .task { await palette.load(summary.artwork, fades: false) }
         .task { if state.value == nil { await load() } }
     }
 

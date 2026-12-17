@@ -197,7 +197,7 @@ final class HeaderSearchUITests: XCTestCase {
         returnToTop(search, expectedY: homeY, in: app)
     }
 
-    @MainActor func testSearchCancelDoesNotRetainTheQuery() throws {
+    @MainActor func testSearchCancelDoesNotRetainTheQuery() async throws {
         let app = launch()
         let homeControl = app.buttons["home.profile"].frame
         select("Search", in: app)
@@ -205,7 +205,12 @@ final class HeaderSearchUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.tap()
         let fieldBar = app.descendants(matching: .any)["search.field-bar"].firstMatch
-        XCTAssertTrue(fieldBar.exists)
+        // The field already exists while its activation animation is moving it.
+        XCTAssertTrue(fieldBar.waitForExistence(timeout: 5))
+        let deadline = ContinuousClock.now + .seconds(5)
+        while abs(fieldBar.frame.minY - homeControl.minY) > 2 && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
         XCTAssertEqual(fieldBar.frame.minY, homeControl.minY, accuracy: 2,
                        "Active Search should align with the root header control row")
         let sources = app.descendants(matching: .any)["search.source-scopes"].firstMatch
@@ -251,7 +256,7 @@ final class HeaderSearchUITests: XCTestCase {
             assertSelectedFilterLabelVisible(filter, in: app)
             // Native glass keeps morphing after XCTest considers the app idle.
             // Compare its settled state, as with the Apple Music reference captures.
-            Thread.sleep(forTimeInterval: 0.8)
+            try await Task.sleep(for: .milliseconds(800))
             screenshot("search-filter-" + title.lowercased())
             assertSelectedFilterLabelVisible(filter, in: app)
         }

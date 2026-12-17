@@ -35,6 +35,50 @@ final class NavigationZoomUITests: XCTestCase {
         capture("playlist-zoom-first-scroll")
     }
 
+    @MainActor func testSearchPlaylistReopensAndReturnsToScrollableResults() throws {
+        let app = XCUIApplication()
+        app.launchEnvironment["KODA_UI_SMOKE"] = "1"
+        app.launch()
+        XCTAssertTrue(app.buttons["home.profile"].waitForExistence(timeout: 20))
+        app.tabBars.buttons["Search"].tap()
+        let field = app.textFields["Search"]
+        field.tap()
+        let sources = app.descendants(matching: .any)["search.source-scopes"].firstMatch
+        sources.buttons["YouTube"].tap()
+        field.typeText("ui navigation\n")
+        let filters = app.descendants(matching: .any)["search.result-filters"].firstMatch
+        XCTAssertTrue(filters.waitForExistence(timeout: 5))
+        filters.buttons["Playlists"].tap()
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Test Playlist 2")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        let y = row.frame.midY
+        for attempt in 1...2 {
+            row.tap()
+            let back = app.navigationBars.buttons["Back"].firstMatch
+            XCTAssertTrue(back.waitForExistence(timeout: 5))
+            XCTAssertTrue(app.staticTexts["Test Playlist 2"].firstMatch.waitForExistence(timeout: 5))
+            capture("search-playlist-open-\(attempt)")
+            if attempt == 1 {
+                back.tap()
+            } else {
+                let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.35))
+                edge.press(forDuration: 0.02,
+                           thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.35)),
+                           withVelocity: XCUIGestureVelocity(rawValue: 1200), thenHoldForDuration: 0)
+            }
+            XCTAssertTrue(row.waitForExistence(timeout: 5))
+            XCTAssertTrue(row.isHittable)
+            XCTAssertTrue(filters.buttons["Playlists"].isSelected)
+            XCTAssertFalse(back.exists)
+            XCTAssertEqual(row.frame.midY, y, accuracy: 2)
+        }
+        let drag = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
+        drag.press(forDuration: 0.02, thenDragTo: drag.withOffset(CGVector(dx: 0, dy: -65)),
+                   withVelocity: XCUIGestureVelocity(rawValue: 300), thenHoldForDuration: 0.2)
+        XCTAssertLessThan(row.frame.midY, y - 25)
+        capture("search-playlist-first-scroll")
+    }
+
     @MainActor private func capture(_ name: String) {
         let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         shot.name = name

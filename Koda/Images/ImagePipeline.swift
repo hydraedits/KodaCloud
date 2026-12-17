@@ -19,6 +19,8 @@ actor ImagePipeline {
     private let session: URLSession
     // NSCache is thread-safe; it is read without hopping onto the actor for a view's first frame.
     private nonisolated(unsafe) let memory = NSCache<NSString, PlatformImage>()
+    /// The key in `memory` of each picture's largest size, under its address without a size.
+    private nonisolated(unsafe) let largest = NSCache<NSString, NSString>()
     private var inFlight: [String: Task<PlatformImage?, Never>] = [:]
 
     init() {
@@ -27,6 +29,7 @@ actor ImagePipeline {
         config.requestCachePolicy = .returnCacheDataElseLoad
         session = URLSession(configuration: config)
         memory.totalCostLimit = 80 << 20
+        largest.countLimit = 2048
     }
 
     /// Bytes of artwork kept on disk.
@@ -38,11 +41,17 @@ actor ImagePipeline {
     func clear() {
         session.configuration.urlCache?.removeAllCachedResponses()
         memory.removeAllObjects()
+        largest.removeAllObjects()
     }
 
     /// A cached image, without waiting; for the first frame of a view.
     nonisolated func cached(_ url: URL, pixels: Int) -> PlatformImage? {
         memory.object(forKey: Self.key(url, pixels) as NSString)
+    }
+
+    /// The same picture at the largest size in memory, to show until the right size has loaded.
+    nonisolated func cachedAtAnySize(_ url: URL) -> PlatformImage? {
+        largest.object(forKey: Self.sizeless(url)).flatMap(memory.object(forKey:))
     }
 
     func image(_ url: URL, pixels: Int) async -> PlatformImage? {
@@ -63,6 +72,9 @@ actor ImagePipeline {
         inFlight[key] = nil
         if let image {
             memory.setObject(image, forKey: key as NSString, cost: Self.cost(image))
+            if (cachedAtAnySize(url)?.size.width ?? 0) <= image.size.width {
+                largest.setObject(key as NSString, forKey: Self.sizeless(url))
+            }
         }
         return image
     }
@@ -78,6 +90,8 @@ actor ImagePipeline {
     }
 
     private static func key(_ url: URL, _ pixels: Int) -> String { "\(pixels)|\(url.absoluteString)" }
+
+    private static func sizeless(_ url: URL) -> NSString { Artwork(url: url).url(pixels: 0).absoluteString as NSString }
 
     private nonisolated static func downsample(_ data: Data, pixels: Int) -> PlatformImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }

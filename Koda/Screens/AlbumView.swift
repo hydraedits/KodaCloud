@@ -106,14 +106,12 @@ struct AlbumView: View {
             Group {
                 if let tall {
                     VStack(spacing: 0) {
-                        AlbumMotionArt(covers: tall)
+                        AlbumMotionArt(covers: tall, cover: album.artwork ?? summary.artwork)
                         header(showsArtwork: false).padding(.top, -132)
                     }
                 } else { header(showsArtwork: true) }
             }
-            .listRowInsets(EdgeInsets())
-            .listRowSeparator(.hidden)
-            .listRowBackground(Color.clear)
+            .collectionHeaderRow()
 
             AsyncContent(state: state, retry: load, placeholder: .placeholder(summary)) { page in
                 ForEach(Array(page.songs.enumerated()), id: \.offset) { index, song in
@@ -163,7 +161,7 @@ struct AlbumView: View {
             }
         }
         #endif
-        .task { await palette.load(summary.artwork) }
+        .task { await palette.load(summary.artwork, fades: false) }
         .task { if state.value == nil { await load() } }
     }
 
@@ -263,6 +261,8 @@ struct AlbumView: View {
 /// first, melting into the page towards its foot so the title can sit on it.
 private struct AlbumMotionArt: View {
     let covers: MotionArtwork.Covers
+    /// The square cover.
+    let cover: Artwork?
     @State private var onScreen = true
 
     var body: some View {
@@ -270,8 +270,13 @@ private struct AlbumMotionArt: View {
             let width = geometry.size.width
             let height = width / MotionArtwork.Shape.tall.aspect
             ZStack {
+                // Apple's tall picture is usually the cover enlarged to this height, its sides cut off.
+                // So the cover filling the frame looks the same until the tall still has loaded, and
+                // the page zooms out of its card lined up with the whole cover, sides included.
+                ArtworkView(artwork: cover, size: 248, cornerRadius: 0, fillsFrame: true)
+                    .background { Color.clear.frame(width: height, height: height).coverZoomTarget() }
                 if let still = covers.preview(.tall, pixels: 1080) {
-                    ArtworkView(artwork: Artwork(url: still), size: width, cornerRadius: 0, fillsFrame: true)
+                    ArtworkView(artwork: Artwork(url: still), size: width, cornerRadius: 0, fillsFrame: true, showsPlaceholder: false)
                 }
                 MotionLoop(covers: covers, shape: .tall, isPlaying: onScreen)
             }

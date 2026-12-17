@@ -39,7 +39,7 @@ struct SoundCloudSettingsView: View {
                     }
                 }
                 .disabled(cloud.syncing || (!cloud.connected && cloud.publicURL.isEmpty))
-                NavigationLink { SavedSongsView(title: "Liked Songs", source: .liked, filter: .soundCloud).routeDestinations() } label: {
+                NavigationLink { SavedSongsView(title: "Liked Songs", source: .liked, filter: .soundCloud).routeDestinations(zoomCollections: false) } label: {
                     LabeledContent("Liked Songs", value: "\(library.liked.filter(\.isSoundCloud).count)")
                 }
                 if cloud.pendingCount > 0 {

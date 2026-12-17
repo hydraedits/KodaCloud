@@ -79,3 +79,9 @@ Root toolbar rows must use a concrete width measured from the page, not a contai
 - Resolve hosts from actual transition participants, not only the mutated stack. Restore owned interaction flags; never disable the navigation container or use a timed unlock.
 - Scrollbar targeting follows the actual hit-tested vertical view within its owner. Check thumb/hold/flick after returning and changing tabs; never bind a retained invisible route or a sheet/player above it.
 - Keep playback paused. Apple Music reference gestures stay in confirmed album/artist browsing; never use song-row swipes, which can enqueue tracks. Keep personal reference images out of public fixtures.
+
+### Interrupting an opening zoom
+
+- On a scrolled Home shelf, open an album and swipe back **before the opening finishes**. Immediately drag Home under the returning artwork. Check for a single moving cover, an empty slot until landing, and no snap or trailing image. Check again with a second copy of the same album visible. Repeat in Library and Search, including the Playlists filter and tall album artwork.
+- Build 108 handled a completed pop but missed a cancelled push. A rebuilt observer must never reactivate the backing-out destination. Keep volume at zero, avoid playing songs, and verify the departed controls are unreachable and the first drag moves the source. A test that waits for Back to appear cannot verify this interruption.
+- Check Reduce Motion, light mode and the Profile/Settings sheet routes. The latter use standard navigation to avoid blanking the sheet. Keep artwork in place when a description expands and the palette or a higher-resolution cover arrives.
