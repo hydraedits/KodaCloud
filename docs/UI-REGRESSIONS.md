@@ -85,3 +85,8 @@ Root toolbar rows must use a concrete width measured from the page, not a contai
 - On a scrolled Home shelf, open an album and swipe back **before the opening finishes**. Immediately drag Home under the returning artwork. Check for a single moving cover, an empty slot until landing, and no snap or trailing image. Check again with a second copy of the same album visible. Repeat in Library and Search, including the Playlists filter and tall album artwork.
 - Build 108 handled a completed pop but missed a cancelled push. A rebuilt observer must never reactivate the backing-out destination. Keep volume at zero, avoid playing songs, and verify the departed controls are unreachable and the first drag moves the source. A test that waits for Back to appear cannot verify this interruption.
 - Check Reduce Motion, light mode and the Profile/Settings sheet routes. The latter use standard navigation to avoid blanking the sheet. Keep artwork in place when a description expands and the palette or a higher-resolution cover arrives.
+
+### Opening a cover (#71)
+
+- With playback paused, compare the first and second taps on albums, artists and playlists in Home, Library and Search. Check the time from releasing the card to its first movement separately from the duration of the zoom. Use the same device, motion setting and build configuration for both runs.
+- Keep the header and destination artwork visible while details load. Placeholder rows must have no menus, playback actions or pagination. Verify a hold still lifts only the selected card, dragging scrolls without opening, and a fast swipe back still releases the page.

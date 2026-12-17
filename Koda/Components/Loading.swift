@@ -37,12 +37,15 @@ struct AsyncContent<Value, Content: View>: View {
     let state: LoadState<Value>
     var retry: () async -> Void
     var placeholder: Value?
+    var collection: CollectionSkeleton.Kind?
     @ViewBuilder var content: (Value) -> Content
 
     var body: some View {
         switch state {
         case .loading:
-            if let placeholder {
+            if let collection {
+                CollectionSkeleton(kind: collection)
+            } else if let placeholder {
                 content(placeholder).loadingPlaceholder()
             } else {
                 SongListSkeleton()
@@ -91,6 +94,44 @@ struct PlayShuffleButtons: View {
         .controlSize(.large)
         .buttonStyle(.glass)
         .sensoryFeedback(.impact(weight: .light), trigger: taps)
+    }
+}
+
+/// One lightweight list cell during the opening zoom. Rendering the full page twice
+/// (including the shimmer mask) used to build menus, swipe actions, artwork tasks
+/// and even pagination callbacks for songs that don't exist.
+struct CollectionSkeleton: View {
+    enum Kind { case album, playlist, artist }
+    let kind: Kind
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if kind == .artist {
+                Text("Top songs").font(.scaled(.title2).bold()).padding(.bottom, 10)
+            }
+            ForEach(0..<(kind == .artist ? 4 : 10), id: \.self) { index in
+                let song = Song.placeholder(index)
+                HStack(spacing: 12) {
+                    if kind == .album {
+                        Text("\(index + 1)").font(.scaled(.body)).frame(width: 28)
+                    } else {
+                        RoundedRectangle(cornerRadius: 6).fill(.quaternary).frame(width: 48, height: 48)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(song.title).font(.scaled(.body))
+                        Text(song.artistLine).font(.scaled(.subheadline)).foregroundStyle(.secondary)
+                    }
+                    .lineLimit(1)
+                }
+                .padding(.vertical, 6)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 20)
+        .loadingPlaceholder()
+        .listRowInsets(EdgeInsets())
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
     }
 }
 

@@ -88,9 +88,8 @@ struct PlaylistView: View {
                 shuffle: { play(shuffled: true) })
                 .collectionHeaderRow()
 
-            AsyncContent(state: state, retry: load, placeholder: .placeholder(summary)) { page in
-                let rows = state.value == nil ? page.songs : songs
-                ForEach(Array(rows.enumerated()), id: \.offset) { index, song in
+            AsyncContent(state: state, retry: load, collection: .playlist) { _ in
+                ForEach(Array(songs.enumerated()), id: \.offset) { index, song in
                     SongRow(song: song) { player.play(songs, startAt: index) }
                         .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 12))
                         .listRowBackground(Color.clear)

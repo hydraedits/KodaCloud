@@ -189,7 +189,7 @@ struct ArtistView: View {
         List {
             Group {
                 stage.listRowInsets(EdgeInsets())
-                AsyncContent(state: state, retry: load, placeholder: .placeholder(summary)) { page in
+                AsyncContent(state: state, retry: load, collection: .artist) { page in
                     content(page)
                 }
                 .listRowInsets(EdgeInsets(top: 15, leading: 0, bottom: 15, trailing: 0))

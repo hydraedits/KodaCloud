@@ -113,7 +113,7 @@ struct AlbumView: View {
             }
             .collectionHeaderRow()
 
-            AsyncContent(state: state, retry: load, placeholder: .placeholder(summary)) { page in
+            AsyncContent(state: state, retry: load, collection: .album) { page in
                 ForEach(Array(page.songs.enumerated()), id: \.offset) { index, song in
                     SongRow(song: song, number: index + 1, showsArtwork: false,
                             subtitle: song.artistLine == page.album.artistLine ? durationText(song) : song.artistLine) {
