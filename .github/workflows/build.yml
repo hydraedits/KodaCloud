@@ -105,7 +105,8 @@ jobs:
   # is nothing better to sign with. Same bundle id as the Catalyst app it replaced, so it opens
   # the same library, settings and Keychain items.
   mac:
-    runs-on: macos-26
+    # Match the allocated iOS toolchain pool; macos-26 repeatedly exhausted hosted capacity.
+    runs-on: xcode-27
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7

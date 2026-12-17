@@ -117,8 +117,14 @@ final class HeaderSearchUITests: XCTestCase {
         mode.tap()
         XCTAssertTrue(app.descendants(matching: .any)["Video"].firstMatch.waitForExistence(timeout: 5))
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.3)).tap()
+        let menuClosed = expectation(for: NSPredicate(format: "exists == false"),
+                                     evaluatedWith: app.descendants(matching: .any)["Video"].firstMatch)
+        wait(for: [menuClosed], timeout: 10)
+        // Native menu dismissal/glass settling can outlast the idle signal on CI.
+        Thread.sleep(forTimeInterval: 0.8)
         let profile = app.buttons["home.profile"]
-        profile.press(forDuration: 1.2)
+        XCTAssertTrue(profile.isHittable)
+        profile.press(forDuration: 2.0)
         XCTAssertTrue(app.buttons["Add Profile…"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.navigationBars["Profile"].exists, "A hold must open the menu, not run the primary tap")
         screenshot("profile-hold-preview")
@@ -418,7 +424,10 @@ final class HeaderSearchUITests: XCTestCase {
             let before = meanLuminance(XCUIScreen.main.screenshot(), in: strip)
             let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
             let end = start.withOffset(CGVector(dx: 0, dy: -76))
-            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.4)
+            // Keep this a positional drag, not a 250 pt/s flick that can coast
+            // beyond the sampled title region on a loaded CI simulator.
+            start.press(forDuration: 0.05, thenDragTo: end,
+                        withVelocity: XCUIGestureVelocity(rawValue: 45), thenHoldForDuration: 0.8)
             let displacement = initialY - anchor.frame.minY
             XCTAssertGreaterThan(displacement, 54, "Gesture must cross the previous removal boundary")
             XCTAssertLessThan(displacement, 80, "Heading must still be physically on screen")
