@@ -12,12 +12,11 @@ struct RootView: View {
     @State private var subscriptionsPath: [Route] = []
     @State private var watchedPath: [Route] = []
     @State private var videoSearchPath: [Route] = []
-    @Namespace private var playerTransition
-    /// Now Playing's presentation, owned here rather than bound to the model: when the cover's
-    /// binding comes from an @Observable model, the zoom out of the tab bar accessory finds no
-    /// source view and falls back to a plain slide up (FB20772137, iOS 26.1 on). The model's
-    /// `isNowPlayingPresented` mirrors it, for opening and closing from elsewhere.
+    /// Now Playing is open. The model's `isNowPlayingPresented` mirrors it, for opening and
+    /// closing from elsewhere.
     @State private var showsNowPlaying = false
+    /// Where the mini-player is in the window, for Now Playing to grow out of and back into.
+    @State private var miniPlayerFrame: CGRect?
 
     private var showsVideoBar: Bool {
         let videos = model.videos
@@ -115,14 +114,13 @@ struct RootView: View {
                 }
             } else {
                 MiniPlayer { showsNowPlaying = true }
-                    .matchedTransitionSource(id: "player", in: playerTransition)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { miniPlayerFrame = $0 }
             }
         })
-        .fullScreenCover(isPresented: $showsNowPlaying) {
-            NowPlayingView()
-                .appEnvironment(model)
-                .navigationTransition(.zoom(sourceID: "player", in: playerTransition))
-        }
+        // A layer over the tabs rather than a presented cover, so nothing behind it shrinks (#77).
+        .modifier(NowPlayingLayer(isPresented: $showsNowPlaying, source: miniPlayerFrame) {
+            NowPlayingView().appEnvironment(model)
+        })
         .onChange(of: model.isNowPlayingPresented) { _, shown in showsNowPlaying = shown }
         .onChange(of: showsNowPlaying) { _, shown in model.isNowPlayingPresented = shown }
         // Now Playing opens already in the song's colours, rather than fading into them mid-zoom.
