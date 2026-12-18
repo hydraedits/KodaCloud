@@ -122,6 +122,8 @@ struct RootView: View {
             NowPlayingView()
                 .appEnvironment(model)
                 .navigationTransition(.zoom(sourceID: "player", in: playerTransition))
+                // The tabs behind keep their layout while the zoom shrinks them (#77).
+                .background { PlayerZoomSafeArea() }
         }
         .onChange(of: model.isNowPlayingPresented) { _, shown in showsNowPlaying = shown }
         .onChange(of: showsNowPlaying) { _, shown in model.isNowPlayingPresented = shown }
