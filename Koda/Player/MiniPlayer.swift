@@ -8,6 +8,8 @@ import SwiftUI
 struct MiniPlayer: View {
     /// Opens Now Playing. Set by the view that presents it: the zoom from here only runs
     /// when that view's own state changes (see `RootView.showsNowPlaying`).
+    /// Where Now Playing's zoom source is, on the thumbnail.
+    let zoom: Namespace.ID
     let open: () -> Void
     @Environment(Player.self) private var player
     @Environment(\.tabViewBottomAccessoryPlacement) private var placement
@@ -23,6 +25,7 @@ struct MiniPlayer: View {
         HStack(spacing: 12) {
             HStack(spacing: 8) {
                 ArtworkView(artwork: player.current?.artwork, size: isInline ? 26 : 30, cornerRadius: isInline ? 6 : 7)
+                    .playerZoomThumbnail(in: zoom)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(player.current?.title ?? "Not Playing")
                         .font(.scaled(.subheadline).weight(.semibold))
