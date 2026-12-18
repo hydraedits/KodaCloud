@@ -49,13 +49,14 @@ final class WidgetBridge {
 
     private func observePlayer() {
         withObservationTracking({
+            _ = player.defersArtworkEffects
             _ = player.current
             _ = player.wantsToPlay
             _ = player.upcoming
             _ = player.timeAnchor
             _ = player.duration
         }, onChange: Self.handler { $0.observePlayer() }(self))
-        publishNowPlaying()
+        if !player.defersArtworkEffects { publishNowPlaying() }
     }
 
     private func observeRecent() {
@@ -113,7 +114,10 @@ final class WidgetBridge {
             if songs.contains(where: { covers[$0.id] == nil }) || palettes[song.id] == nil {
                 // What's known goes out at once; the covers follow.
                 await Self.write(Self.nowKinds) { [snapshot] in NowPlayingSnapshot.save(snapshot) }
-                for each in songs { _ = await cover(for: each) }
+                for each in songs {
+                    guard !Task.isCancelled else { return }
+                    _ = await cover(for: each)
+                }
                 guard !Task.isCancelled else { return }
                 snapshot.song.cover = covers[song.id]
                 snapshot.upNext = upcoming.map(widgetSong)
@@ -214,10 +218,10 @@ final class WidgetBridge {
         // YouTube's video thumbnails are 4:3 with the 16:9 picture letterboxed inside, as ArtworkView knows.
         let letterboxed = artwork.url.host()?.contains("ytimg.com") == true
             && abs(Double(cgImage.width) / Double(max(1, cgImage.height)) - 4.0 / 3.0) < 0.02
-        guard let jpeg = Self.squareJPEG(cgImage, letterboxed: letterboxed) else { return nil }
         let name = "\(song.id).jpg"
         let written = await Task.detached(priority: .utility) { () -> Bool in
-            (try? jpeg.write(to: folder.appending(path: name), options: .atomic)) != nil
+            guard let jpeg = Self.squareJPEG(cgImage, letterboxed: letterboxed) else { return false }
+            return (try? jpeg.write(to: folder.appending(path: name), options: .atomic)) != nil
         }.value
         guard written else { return nil }
         palettes[song.id] = Self.colors(of: image)
@@ -241,7 +245,7 @@ final class WidgetBridge {
     }
 
     /// The middle square of the cover (of the picture, for a letterboxed thumbnail), as JPEG.
-    private static func squareJPEG(_ image: CGImage, letterboxed: Bool) -> Data? {
+    nonisolated private static func squareJPEG(_ image: CGImage, letterboxed: Bool) -> Data? {
         let height = letterboxed ? Int(Double(image.height) * 0.75) : image.height
         let side = min(image.width, height)
         let rect = CGRect(x: (image.width - side) / 2, y: (image.height - side) / 2, width: side, height: side)
