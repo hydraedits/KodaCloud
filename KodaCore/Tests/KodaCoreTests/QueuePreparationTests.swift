@@ -233,4 +233,52 @@ struct QueuePreparationTests {
         try await waitFor { p.preparedCount == 1 }
         #expect(calls == ["sc:1", "sc:2", "sc:2"])
     }
+
+    @Test func cellularStartAndReadsAreBounded() {
+        let end: Int64 = 4_000_000
+        #expect(CachingLoader.cellularRange(0..<end) == 0..<65_536)
+        #expect(CachingLoader.cellularRange(65_536..<end) == 65_536..<589_824)
+        #expect(CachingLoader.cellularRange(65_536..<70_000) == 65_536..<70_000)
+    }
+
+    @Test func artworkFollowsPreparedOccurrences() async throws {
+        let url = try fixture()
+        let p = player()
+        defer { p.stop(); try? FileManager.default.removeItem(at: url) }
+        var tracks = songs
+        for index in tracks.indices {
+            tracks[index].artwork = Artwork(url: URL(string: "https://example.org/\(index).jpg")!)
+        }
+        var covers = Set<URL>()
+        p.prepareArtwork = { covers.insert($0) }
+        p.externalStream = { song, _ in stream(song, url) }
+        p.play(tracks)
+        try await waitFor { covers.count == 3 && p.preparedCount == 3 }
+        #expect(covers == Set(tracks[1...3].compactMap { $0.artwork?.url(pixels: 320) }))
+        p.next()
+        try await waitFor { covers.count == 4 }
+        #expect(covers.contains(tracks[4].artwork!.url(pixels: 320)))
+    }
+
+    @Test func repeatedMediaFailureDoesNotSkipSelection() async throws {
+        let url = try fixture()
+        let p = player()
+        defer { p.stop(); try? FileManager.default.removeItem(at: url) }
+        var calls = 0
+        p.externalStream = { song, _ in
+            calls += 1
+            return stream(song, calls <= 2 ? url.appendingPathExtension("missing") : url)
+        }
+        p.play(Array(songs.prefix(2)))
+        try await waitFor {
+            if case .failed = p.phase { return true }
+            return false
+        }
+        #expect(p.current?.id == "sc:1")
+        #expect(calls == 2)
+        #expect(!p.wantsToPlay)
+        p.resume()
+        try await waitFor { p.phase == .ready && p.timeAnchor.rate > 0 }
+        #expect(p.current?.id == "sc:1")
+    }
 }

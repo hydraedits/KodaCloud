@@ -28,6 +28,7 @@ final class QueuePreparation {
     let quality: StreamQuality
     let lookup: Task<ResolvedStream, Error>
     var stream: ResolvedStream?
+    var artwork: Task<Void, Never>?
     var item: AVPlayerItem?
     var player: AVQueuePlayer?
     var failed = false
@@ -45,6 +46,8 @@ final class QueuePreparation {
             }
         }
     }
+
+    deinit { artwork?.cancel() }
 
     private static func transient(_ error: Error) -> Bool {
         if case .network = error as? MusicError { return true }

@@ -206,6 +206,11 @@ final class AppModel {
         if Platform.isMac, UserDefaults.standard.object(forKey: "volume") != nil {
             player.volume = UserDefaults.standard.float(forKey: "volume")
         }
+        player.prepareArtwork = { url in
+            let images = ImagePipeline.shared
+            guard images.cachedAtAnySize(url) == nil else { return }
+            _ = await images.image(url, pixels: 320)
+        }
         player.artworkLoader = { @MainActor url in
             guard let image = await ImagePipeline.shared.image(url, pixels: 1200) else { return nil }
             return ImagePipeline.nowPlayingArtwork(image)

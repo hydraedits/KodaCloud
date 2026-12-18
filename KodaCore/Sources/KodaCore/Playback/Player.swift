@@ -126,13 +126,13 @@ public final class Player {
         didSet { persistSettings(); if oldValue != meteredQuality { prepareNext() } }
     }
 
+    @ObservationIgnored var meteredConnection: () -> Bool = { NetworkPath.shared.isExpensive }
     @ObservationIgnored var lowDataMode: () -> Bool = { NetworkPath.shared.isConstrained }
 
     /// Choose quality on the current connection, including when a prepared song is selected.
     private var streamQuality: StreamQuality {
-        let path = NetworkPath.shared
         if lowDataMode() { return .dataSaver }
-        return path.isExpensive ? meteredQuality : unmeteredQuality
+        return meteredConnection() ? meteredQuality : unmeteredQuality
     }
 
     /// How songs change over: the three choices of Settings' Song Transitions.
@@ -220,6 +220,9 @@ public final class Player {
     public var onItemHeard: ((QueueItem, TimeInterval) -> Void)?
     /// Songs the listener asked not to be offered; radio and autoplay leave them out.
     public var isUnwanted: ((Song) -> Bool)?
+    /// Prepare small covers alongside the queue so the previous song is never
+    /// the placeholder for a slow full-size artwork request.
+    @ObservationIgnored public var prepareArtwork: (@MainActor (URL) async -> Void)?
     /// Loads artwork for the lock screen; set by the app, which owns image decoding.
     public var artworkLoader: (@MainActor (URL) async -> MPMediaItemArtwork?)?
     /// The song's animated covers for the Lock Screen, keyed by Now Playing property
@@ -398,6 +401,7 @@ public final class Player {
         wantsToPlay = true
         activateAudioSession()
         if avPlayer.currentItem == nil || phase != .ready {
+            if case .failed = phase, let id = queue.current?.id { retried.remove(id) }
             loadCurrent(at: timeAnchor.position)
         } else {
             prepareNext()
@@ -427,6 +431,7 @@ public final class Player {
 
     public func next() {
         guard queue.current != nil else { return }
+        AutoMixLog.note("queue next requested at position \(queue.currentIndex ?? -1)")
         if nextPlayable(automatic: false) == nil {
             extendWithRadio(thenAdvance: true)
             return
@@ -595,6 +600,7 @@ public final class Player {
         seekGeneration += 1
         isSeeking = false
         let token = generation
+        AutoMixLog.note("queue loading position \(queue.currentIndex ?? -1) metered=\(meteredConnection())")
         currentLookup?.cancel()
         currentLookup = nil
         endTransition()
@@ -653,6 +659,10 @@ public final class Player {
                 }
                 currentStream = stream
                 occurrences[ObjectIdentifier(playerItem)] = item.id
+                // A refused asset can be dropped before the main actor receives
+                // the insertion callback. Keep its identity through that race.
+                lastAVItem = playerItem
+                watchStatus(of: playerItem, id: item.id)
                 avPlayer.insert(playerItem, after: nil)
                 if position > 1 {
                     await avPlayer.seek(to: CMTime(seconds: position, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
@@ -801,6 +811,12 @@ public final class Player {
             return try await self.audio(for: candidate.song, quality: quality)
         }
         preparations[id] = slot
+        if !lowDataMode(), let prepareArtwork, let url = candidate.song.artwork?.url(pixels: 320) {
+            slot.artwork = Task(priority: .utility) {
+                guard !Task.isCancelled else { return }
+                await prepareArtwork(url)
+            }
+        }
         Task { [weak self] in
             do {
                 let stream = try await slot.lookup.value
@@ -838,7 +854,7 @@ public final class Player {
     }
 
     private func promote(_ item: AVPlayerItem) {
-        item.preferredForwardBufferDuration = 30
+        item.preferredForwardBufferDuration = meteredConnection() ? 6 : 30
         CachingLoader.promote(item.asset)
     }
 
@@ -885,7 +901,7 @@ public final class Player {
         let asset: AVURLAsset
         // A Data Saver stream isn't kept: the song's file should be the best it can be.
         if !stream.isHLS, !song.isSoundCloud, !stream.url.isFileURL, cachesWhileStreaming, !stream.isDataSaver, streamRewriter == nil, let audioStore,
-           let loader = CachingLoader(stream: stream, song: song, store: audioStore, preparing: preparing) {
+           let loader = CachingLoader(stream: stream, song: song, store: audioStore, preparing: preparing, metered: meteredConnection()) {
             asset = loader.makeAsset()
         } else {
             asset = AVURLAsset(url: stream.url, options: [AVURLAssetHTTPUserAgentKey: stream.userAgent])
@@ -898,7 +914,7 @@ public final class Player {
         if let duration = stream.duration, duration > 0 {
             item.forwardPlaybackEndTime = CMTime(seconds: duration, preferredTimescale: 1000)
         }
-        item.preferredForwardBufferDuration = preparing ? 5 : 30
+        item.preferredForwardBufferDuration = preparing ? 5 : (meteredConnection() ? 6 : 30)
         // AutoMix plays songs a few percent faster or slower to meet a tempo; spectral keeps that clean.
         item.audioTimePitchAlgorithm = autoMix ? .spectral : .timeDomain
         return item
@@ -1307,6 +1323,7 @@ public final class Player {
     private func move(to item: QueueItem?) {
         guard let item else { return }
         wantsToPlay = true
+        if case .failed = phase { retried.remove(item.id) }
         let queued = avPlayer.items()
         startup = (.now, "prepared", .zero)
         let slot = preparations[item.id]
@@ -1377,6 +1394,7 @@ public final class Player {
             let source = ObjectIdentifier(player)
             Task { @MainActor in
                 guard let self, ObjectIdentifier(self.avPlayer) == source else { return }
+                guard self.avPlayer.timeControlStatus == status else { return }
                 self.timeControlChanged(status)
             }
         })
@@ -1415,6 +1433,12 @@ public final class Player {
 
     /// AVQueuePlayer moved on by itself: the preloaded song is now playing.
     private func currentItemChanged(_ item: ObjectIdentifier?) {
+        if item == nil, avPlayer.currentItem == nil, let previous = lastAVItem,
+           let id = occurrences[ObjectIdentifier(previous)], id == queue.current?.id,
+           previous.status == .failed {
+            recover(id, at: timeAnchor.position)
+            return
+        }
         guard let item, avPlayer.currentItem.map(ObjectIdentifier.init) == item,
               let id = occurrences[item] else { return }
         // Its first time reading can still be the previous item's, so a preloaded song starts its clock at zero.
@@ -1518,6 +1542,11 @@ public final class Player {
     private func itemEnded(_ item: ObjectIdentifier?) {
         trace("itemEnded known=\(item.flatMap { occurrences[$0] } != nil) items=\(avPlayer.items().count)")
         guard let item, let id = occurrences[item], id == queue.current?.id else { return }
+        if let previous = lastAVItem, ObjectIdentifier(previous) == item, stoppedEarly(previous) {
+            AutoMixLog.note("queue ended prematurely at position \(queue.currentIndex ?? -1)")
+            recover(id, at: position())
+            return
+        }
         if stopsAtEndOfSong {
             // actionAtItemEnd was .pause, so AVQueuePlayer stayed on this song; move the queue on, paused.
             stopsAtEndOfSong = false
@@ -1599,7 +1628,7 @@ public final class Player {
             let key = ObjectIdentifier(item)
             Task { @MainActor in
                 guard let self, self.queue.current?.id == id, self.occurrences[key] == id,
-                      self.avPlayer.currentItem.map(ObjectIdentifier.init) == key else { return }
+                      self.avPlayer.currentItem == nil || self.avPlayer.currentItem.map(ObjectIdentifier.init) == key else { return }
                 trace("current item status failed")
                 self.recover(id, at: self.position())
             }
@@ -1630,22 +1659,32 @@ public final class Player {
         return reached < end - 2
     }
 
-    /// A stream refused mid-play is usually a refused identity: retry once from
-    /// the same spot with a fresh one, and skip the song if it fails again.
+    /// Multiple notifications can describe the same failed item. Retire its
+    /// observers once, and never turn a transient failure into a Next command.
     private func recover(_ id: UUID, at seconds: TimeInterval) {
-        guard let current = queue.current, current.id == id else { return }
-        // Silence whatever AVQueuePlayer moved on to while this one reloads.
+        guard phase == .ready, let current = queue.current, current.id == id else { return }
+        phase = .loading
+        stallWatchdog?.cancel()
+        itemStatusObservation = nil
+        disarmCrossfade()
         avPlayer.pause()
+        if let lastAVItem { occurrences[ObjectIdentifier(lastAVItem)] = nil }
         guard retried.insert(id).inserted else {
-            skipBroken(current, message: "This song stopped loading")
+            AutoMixLog.note("queue retry exhausted at position \(queue.currentIndex ?? -1)")
+            phase = .failed("This song stopped loading. Tap Play to retry.")
+            timeAnchor = TimeAnchor(position: seconds, date: Date(), rate: 0)
+            wantsToPlay = false
+            isBuffering = false
+            updateNowPlaying()
             return
         }
+        AutoMixLog.note("queue retry at position \(queue.currentIndex ?? -1) after \(seconds.s1) seconds of audio")
         generation += 1
         let token = generation
         // A whole file that fails to play is damaged; it is fetched again rather than retried.
         if audioStore?.entry(current.song.id)?.isComplete == true { audioStore?.discard(current.song.id) }
         Task {
-            await music.streamFailed(current.song.id)
+            if !current.song.isSoundCloud { await music.streamFailed(current.song.id) }
             guard token == generation, queue.current?.id == id else { return }
             loadCurrent(at: seconds)
         }
@@ -1803,7 +1842,7 @@ public final class Player {
         infoCenter.playbackState = wantsToPlay ? .playing : .paused
         updateRemoteCommandState()
 
-        if let url = song.artwork?.url(pixels: 1200), nowPlayingArtworkFor != url, let loader = artworkLoader {
+        if let url = song.artwork?.url(pixels: meteredConnection() ? 320 : 1200), nowPlayingArtworkFor != url, let loader = artworkLoader {
             nowPlayingArtworkFor = url
             let songId = song.id
             Task {

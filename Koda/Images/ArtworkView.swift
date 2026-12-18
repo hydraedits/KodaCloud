@@ -18,12 +18,17 @@ struct ArtworkView: View {
     @Environment(\.displayScale) private var scale
     @Environment(\.colorScheme) private var colorScheme
     @State private var image: PlatformImage?
+    @State private var loadedURL: URL?
 
     private var pixels: Int { Int((size * scale).rounded(.up)) }
     private var url: URL? { artwork?.url(pixels: max(pixels, 120)) }
     /// Until the right size has loaded, the same picture at another: a page's cover starts as the
     /// card it opened from, where a grey square used to flash halfway through the zoom (#67).
-    private var shown: PlatformImage? { image ?? url.flatMap { ImagePipeline.shared.cachedAtAnySize($0) } }
+    private var shown: PlatformImage? {
+        guard let url else { return nil }
+        if loadedURL == url, let image { return image }
+        return ImagePipeline.shared.cachedAtAnySize(url)
+    }
 
     var body: some View {
         let shown = self.shown
@@ -64,6 +69,7 @@ struct ArtworkView: View {
                 return
             }
             if let hit = ImagePipeline.shared.cached(url, pixels: pixels) {
+                loadedURL = url
                 image = hit
                 return
             }
@@ -71,7 +77,10 @@ struct ArtworkView: View {
             let fades = image != nil || ImagePipeline.shared.cachedAtAnySize(url) == nil
             let loaded = await ImagePipeline.shared.image(url, pixels: pixels)
             guard !Task.isCancelled else { return }
-            withAnimation(fades ? .easeOut(duration: 0.2) : nil) { image = loaded }
+            withAnimation(fades ? .easeOut(duration: 0.2) : nil) {
+                loadedURL = url
+                image = loaded
+            }
         }
         .accessibilityHidden(true)
     }

@@ -30,7 +30,8 @@ struct LivePlayerTests {
     }
 
     /// The app uses AudioStore, so exercise its range loader as well as direct SoundCloud playback.
-    @Test func skipsThroughMixedQueueWithBoundedCache() async throws {
+    @Test(arguments: [false, true])
+    func skipsThroughMixedQueueWithBoundedCache(metered: Bool) async throws {
         let client = SoundCloudClient()
         let samples = try await client.search("Kane Parsons Still Life")
         let sample = try #require(samples.first { $0.id == "sc:1918400846" })
@@ -38,6 +39,7 @@ struct LivePlayerTests {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let store = AudioStore(directory: directory)
         defer { player.stop(); try? FileManager.default.removeItem(at: directory) }
+        player.meteredConnection = { metered }
         player.audioStore = store
         player.transitions = .crossfade
         player.cachesWhileStreaming = true
