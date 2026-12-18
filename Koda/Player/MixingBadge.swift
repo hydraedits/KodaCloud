@@ -36,6 +36,7 @@ struct MixingCovers: View {
     /// The song whose animated cover plays over its still one, if any.
     var animated: Song? = nil
     var isPlaying = false
+    var previewOnly = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -44,7 +45,7 @@ struct MixingCovers: View {
             // Smoothstep: the handover eases in and out like the audio's own curves.
             let eased = progress * progress * (3 - 2 * progress)
             ZStack {
-                ArtworkView(artwork: artwork, size: 380, cornerRadius: cornerRadius, fillsFrame: true, playbackPreview: true)
+                ArtworkView(artwork: artwork, size: 380, cornerRadius: cornerRadius, fillsFrame: true, playbackPreview: true, previewOnly: previewOnly)
                     .overlay {
                         if let animated { AnimatedCover(song: animated, isPlaying: isPlaying) }
                     }

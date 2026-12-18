@@ -109,6 +109,7 @@ struct PlayPauseButton: View {
     var size: CGFloat
     @Environment(Player.self) private var player
     @State private var taps = 0
+    @State private var showRing = false
 
     var body: some View {
         Button {
@@ -117,22 +118,29 @@ struct PlayPauseButton: View {
         } label: {
             ZStack {
                 Image(systemName: player.wantsToPlay ? "pause.fill" : "play.fill")
-                    .font(.scaledSystem(size: player.isBuffering ? size * 0.72 : size))
-                    .opacity(player.isBuffering ? 0.75 : 1)
+                    .font(.scaledSystem(size: showRing ? size * 0.72 : size))
+                    .opacity(showRing ? 0.75 : 1)
                     .contentTransition(.symbolEffect(.replace.downUp))
-                if player.isBuffering {
+                if showRing {
                     BufferingRing(lineWidth: size > 30 ? 3 : 2)
                         .padding(size > 30 ? 4 : 3)
                         .transition(.scale(scale: 0.6).combined(with: .opacity))
                 }
             }
             .frame(width: size * 1.8, height: size * 1.8)
-            .animation(.spring(response: 0.35, dampingFraction: 0.75), value: player.isBuffering)
+            .animation(.spring(response: 0.35, dampingFraction: 0.75), value: showRing)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .disabled(player.current == nil)
         .sensoryFeedback(.impact(weight: .medium), trigger: taps)
+        // A prepared handoff may buffer for just a few frames. Avoid resizing
+        // the button twice while its play symbol is changing to pause.
+        .task(id: player.isBuffering) {
+            guard player.isBuffering else { showRing = false; return }
+            do { try await Task.sleep(for: .milliseconds(240)) } catch { return }
+            if !Task.isCancelled && player.isBuffering { showRing = true }
+        }
         .accessibilityLabel(player.wantsToPlay ? "Pause" : "Play")
         .accessibilityValue(player.isBuffering ? "Loading" : "")
     }
