@@ -206,8 +206,13 @@ final class AppModel {
         if Platform.isMac, UserDefaults.standard.object(forKey: "volume") != nil {
             player.volume = UserDefaults.standard.float(forKey: "volume")
         }
+        player.prepareArtwork = { url in
+            let images = ImagePipeline.shared
+            guard images.cachedAtAnySize(url) == nil else { return }
+            _ = await images.image(url, pixels: 320, playback: true)
+        }
         player.artworkLoader = { @MainActor url in
-            guard let image = await ImagePipeline.shared.image(url, pixels: 1200) else { return nil }
+            guard let image = await ImagePipeline.shared.image(url, pixels: 320, playback: true) else { return nil }
             return ImagePipeline.nowPlayingArtwork(image)
         }
         player.animatedArtworkLoader = { @MainActor [weak self] song in
@@ -215,6 +220,7 @@ final class AppModel {
             return await LockScreenAnimatedArt.artwork(for: song, app: self)
         }
         connectAccounts()
+        soundCloud.onClientChanged = { [weak self] in self?.player.resetQueuePreparation() }
         player.externalStream = { [weak self] song, quality in
             guard let self else { throw CancellationError() }
             let client = self.soundCloud.client

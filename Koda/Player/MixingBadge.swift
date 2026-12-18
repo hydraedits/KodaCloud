@@ -44,7 +44,7 @@ struct MixingCovers: View {
             // Smoothstep: the handover eases in and out like the audio's own curves.
             let eased = progress * progress * (3 - 2 * progress)
             ZStack {
-                ArtworkView(artwork: artwork, size: 380, cornerRadius: cornerRadius, fillsFrame: true)
+                ArtworkView(artwork: artwork, size: 380, cornerRadius: cornerRadius, fillsFrame: true, playbackPreview: true)
                     .overlay {
                         if let animated { AnimatedCover(song: animated, isPlaying: isPlaying) }
                     }

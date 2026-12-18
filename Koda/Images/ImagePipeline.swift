@@ -17,6 +17,9 @@ actor ImagePipeline {
     static let shared = ImagePipeline()
 
     private let session: URLSession
+    // Artwork for the current queue must not sit behind the Home feed's
+    // requests. Both sessions share the same disk cache and in-flight keys.
+    private let playbackSession: URLSession
     // NSCache is thread-safe; it is read without hopping onto the actor for a view's first frame.
     private nonisolated(unsafe) let memory = NSCache<NSString, PlatformImage>()
     /// The key in `memory` of each picture's largest size, under its address without a size.
@@ -28,6 +31,9 @@ actor ImagePipeline {
         config.urlCache = URLCache(memoryCapacity: 16 << 20, diskCapacity: 300 << 20, directory: URL.cachesDirectory.appending(path: "artwork"))
         config.requestCachePolicy = .returnCacheDataElseLoad
         session = URLSession(configuration: config)
+        config.httpMaximumConnectionsPerHost = 3
+        config.timeoutIntervalForRequest = 4
+        playbackSession = URLSession(configuration: config)
         memory.totalCostLimit = 80 << 20
         largest.countLimit = 2048
     }
@@ -54,13 +60,14 @@ actor ImagePipeline {
         largest.object(forKey: Self.sizeless(url)).flatMap(memory.object(forKey:))
     }
 
-    func image(_ url: URL, pixels: Int) async -> PlatformImage? {
+    func image(_ url: URL, pixels: Int, playback: Bool = false) async -> PlatformImage? {
         let key = Self.key(url, pixels)
         if let hit = memory.object(forKey: key as NSString) { return hit }
         if let running = inFlight[key] { return await running.value }
+        let transport = playback ? playbackSession : session
         let task = Task<PlatformImage?, Never> {
             for candidate in SoundCloudRules.artworkURLs(url) {
-                guard let (data, response) = try? await session.data(from: candidate),
+                guard let (data, response) = try? await transport.data(from: candidate),
                       (response as? HTTPURLResponse)?.statusCode == 200,
                       let image = Self.downsample(data, pixels: pixels) else { continue }
                 return image

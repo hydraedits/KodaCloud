@@ -19,7 +19,7 @@ nonisolated final class NetworkPath: Sendable {
     private init() {
         monitor.pathUpdateHandler = { [state] path in
             state.withLock {
-                $0.isExpensive = path.isExpensive
+                $0.isExpensive = path.isExpensive || path.usesInterfaceType(.cellular)
                 $0.isConstrained = path.isConstrained
             }
         }

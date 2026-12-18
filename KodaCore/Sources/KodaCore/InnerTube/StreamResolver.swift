@@ -16,6 +16,8 @@ public struct ResolvedStream: Sendable, Equatable {
     public var isDataSaver = false
     /// HLS is handed directly to AVFoundation, never to the progressive file cache.
     public var isHLS = false
+    /// Per-playback, in-memory playlist. Never stored in the resolver cache.
+    var indexedPlaylist: String? = nil
 
     func isFresh(at now: Date = Date()) -> Bool {
         guard let expiresAt else { return true }

@@ -45,7 +45,10 @@ final class SoundCloudStore {
     private(set) var accountName: String?
     private(set) var lastSync: Date?
     var publicURL = ""
-    private(set) var client = SoundCloudClient()
+    var onClientChanged: (() -> Void)?
+    private(set) var client = SoundCloudClient() {
+        didSet { onClientChanged?() }
+    }
     private(set) var webSession: SoundCloudWebSession?
     var needsVerification: Bool { webSession?.needsVerification ?? false }
     private var state = SoundCloudState()

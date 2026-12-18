@@ -29,6 +29,67 @@ struct LivePlayerTests {
         return (player, Array(radio.songs.prefix(4)))
     }
 
+    /// The app uses AudioStore, so exercise its range loader as well as direct SoundCloud playback.
+    @Test(arguments: [false, true])
+    func skipsThroughMixedQueueWithBoundedCache(metered: Bool) async throws {
+        let client = SoundCloudClient()
+        let samples = try await client.search("Kane Parsons Still Life")
+        let sample = try #require(samples.first { $0.id == "sc:1918400846" })
+        let (player, songs) = try await makePlayer()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = AudioStore(directory: directory)
+        defer { player.stop(); try? FileManager.default.removeItem(at: directory) }
+        player.meteredConnection = { metered }
+        player.equalizer = .off
+        player.audioStore = store
+        player.transitions = .crossfade
+        player.cachesWhileStreaming = true
+        player.externalStream = { song, quality in try await client.stream(for: song, quality: quality) }
+        var starts: [String] = []
+        player.onItemStarted = { starts.append($0.song.id) }
+        let tracks = [songs[0], songs[1], sample, songs[2]]
+        player.play(tracks)
+        try await waitFor("three prepared songs") {
+            player.preparedCount == 3 && (metered || (store.entry(songs[2].id)?.bytes ?? 0) >= CachingLoader.openingBytes)
+        }
+        for song in tracks.dropFirst() where !song.isSoundCloud {
+            if metered {
+                #expect(store.entry(song.id) == nil)
+                continue
+            }
+            let bytes = try #require(store.entry(song.id)?.bytes)
+            #expect(bytes > 0 && bytes <= CachingLoader.openingBytes + 32 * 1024)
+        }
+        for song in tracks.dropFirst() {
+            player.next()
+            try await waitFor("prepared skip") { starts.last == song.id }
+        }
+        #expect(starts == tracks.map(\.id))
+        #expect(store.entry(sample.id) == nil)
+    }
+
+    @Test func indexedSongSeeksAndHandsOffExactlyOnce() async throws {
+        let (player, songs) = try await makePlayer()
+        defer { player.stop() }
+        player.transitions = .off
+        player.equalizer = .off
+        player.meteredConnection = { true }
+        var starts: [String] = []
+        player.onItemStarted = { starts.append($0.song.id) }
+        player.play(Array(songs.prefix(3)))
+        try await waitFor("indexed playback") { starts.count == 1 && player.preparedCount == 2 }
+        player.seek(to: 45)
+        try await waitFor("play after seek") { player.position() > 45.2 && player.timeAnchor.rate > 0 }
+        player.seek(to: player.duration - 2)
+        try await waitFor("indexed handoff") { starts.count >= 2 }
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(starts == Array(songs.prefix(2)).map(\.id))
+        #expect(player.queue.currentIndex == 1)
+        player.clearUpcoming()
+        player.seek(to: player.duration - 1)
+        try await waitFor("indexed end of queue") { !player.wantsToPlay }
+    }
+
     @Test func playsPreloadsAndAdvancesExactlyOnce() async throws {
         let (player, songs) = try await makePlayer()
         player.play(songs)
