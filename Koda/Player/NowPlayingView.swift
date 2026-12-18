@@ -141,6 +141,7 @@ struct NowPlayingView: View {
 
                 Color.clear
                     .frame(width: expanded ? coverSide : 64, height: expanded ? coverSide : 64)
+                    .playerZoomCover(scale: expanded && !player.wantsToPlay ? 0.84 : 1)
                     .matchedGeometryEffect(id: "artwork", in: artworkSpace)
                     .position(x: expanded ? width / 2 : 32,
                               y: expanded ? 12 + coverSpace / 2 : headerHeight / 2)
@@ -282,6 +283,7 @@ struct NowPlayingView: View {
             let side = min(geometry.size.width, geometry.size.height)
             Color.clear
                 .frame(width: side, height: side)
+                .playerZoomCover(scale: player.wantsToPlay ? 1 : 0.84)
                 .matchedGeometryEffect(id: "artwork", in: artworkSpace)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
