@@ -39,7 +39,8 @@ struct LivePlayerTests {
         let store = AudioStore(directory: directory)
         defer { player.stop(); try? FileManager.default.removeItem(at: directory) }
         player.audioStore = store
-        player.crossfades = true
+        player.transitions = .crossfade
+        player.cachesWhileStreaming = true
         player.externalStream = { song, quality in try await client.stream(for: song, quality: quality) }
         var starts: [String] = []
         player.onItemStarted = { starts.append($0.song.id) }

@@ -34,7 +34,7 @@ struct QueuePreparationTests {
         player.autoplay = false
         player.lowDataMode = { false }
         player.isMuted = true
-        player.crossfades = true
+        player.transitions = .crossfade
         return player
     }
 
@@ -57,7 +57,11 @@ struct QueuePreparationTests {
             return stream(song, url)
         }
         var started = ""
-        p.onItemStarted = { started = $0.song.id }
+        var began = ContinuousClock.now
+        p.onItemStarted = {
+            began = .now
+            started = $0.song.id
+        }
         p.play(songs)
         // The first audio session competes for the main actor with the other
         // suites at process startup. Measure each skip only after preparation.
@@ -68,11 +72,11 @@ struct QueuePreparationTests {
         let t = ContinuousClock.now
         p.jump(to: p.upcoming[1].id)
         try await waitFor { started == "sc:3" }
-        print("Jump to prepared track", t.duration(to: .now))
+        print("Jump to prepared track", t.duration(to: began))
         let t2 = ContinuousClock.now
         p.next()
         try await waitFor { started == "sc:4" }
-        print("Skip to prepared track", t2.duration(to: .now))
+        print("Skip to prepared track", t2.duration(to: began))
         #expect(calls.count == Set(calls).count)
     }
 
@@ -80,7 +84,7 @@ struct QueuePreparationTests {
     func immediateTripleSkipEndsOnFinalSelection(crossfade: Bool) async throws {
         let url = try fixture()
         let p = player()
-        p.crossfades = crossfade
+        p.transitions = crossfade ? .crossfade : .off
         defer { p.stop(); try? FileManager.default.removeItem(at: url) }
         var calls: [String] = []
         var starts: [String] = []
@@ -168,7 +172,7 @@ struct QueuePreparationTests {
     func reorderingReusesItemsAndRespectsNewOrder(crossfade: Bool) async throws {
         let url = try fixture()
         let p = player()
-        p.crossfades = crossfade
+        p.transitions = crossfade ? .crossfade : .off
         defer { p.stop(); try? FileManager.default.removeItem(at: url) }
         var calls: [String] = []
         var started: [String] = []
@@ -191,7 +195,7 @@ struct QueuePreparationTests {
     @Test func transientFailureRetriesOnceAndNoMatchSkipsOnNaturalEnd() async throws {
         let url = try fixture()
         let p = player()
-        p.crossfades = false
+        p.transitions = .off
         defer { p.stop(); try? FileManager.default.removeItem(at: url) }
         var calls: [String: Int] = [:]
         var started: [String] = []
