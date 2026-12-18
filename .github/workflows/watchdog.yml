@@ -1,0 +1,74 @@
+name: Watchdog
+
+# Flags agent work that looks stuck, so a retry loop or a stalled session is seen within hours
+# rather than days: an open PR whose last three builds failed, or one with no commits or comments
+# for a day. It comments once per finding and labels the PR `stuck`; the label comes off when the
+# PR builds again or moves on. It never changes code, merges or closes anything.
+
+on:
+  schedule:
+    - cron: '17 */3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: watchdog
+  cancel-in-progress: false
+
+jobs:
+  stuck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Look for stuck pull requests
+        run: |
+          set -euo pipefail
+          now=$(date -u +%s)
+          gh label create stuck --color B60205 --description "Watchdog: this work looks stuck" >/dev/null 2>&1 || true
+
+          gh pr list --state open --limit 50 --json number,headRefName,updatedAt > prs.json
+          jq -c '.[]' prs.json | while read -r pr; do
+            number=$(jq -r .number <<<"$pr")
+            branch=$(jq -r .headRefName <<<"$pr")
+            updated=$(jq -r .updatedAt <<<"$pr")
+            idle_hours=$(( (now - $(date -u -d "$updated" +%s)) / 3600 ))
+
+            # Failed builds in a row, newest first; cancelled and running builds don't count.
+            runs=$(gh run list --workflow build.yml --branch "$branch" --limit 10 \
+                     --json databaseId,status,conclusion \
+                     --jq '[.[] | select(.status == "completed" and .conclusion != "cancelled")]')
+            failures=$(jq '[.[].conclusion] as $c | (first(range(0; $c | length) | select($c[.] != "failure")) // ($c | length))' <<<"$runs")
+            latest_run=$(jq -r '.[0].databaseId // "none"' <<<"$runs")
+
+            note=""
+            marker=""
+            if [ "$failures" -ge 3 ]; then
+              marker="<!-- watchdog:failing:$latest_run -->"
+              note="The last $failures builds of \`$branch\` failed. Stop retrying the same fix: read the failing step's log, write here what was tried and what will change, then take a different approach or ask the owner."
+            elif [ "$idle_hours" -ge 24 ]; then
+              marker="<!-- watchdog:idle:$updated -->"
+              note="No commits or comments here for $idle_hours hours. The agent working on this should post where it is and the exact next step, or finish it: merge once checks pass and the owner has confirmed the phone test."
+            fi
+
+            labels=$(gh pr view "$number" --json labels --jq '[.labels[].name] | join(",")')
+            if [ -z "$note" ]; then
+              if [[ ",$labels," == *",stuck,"* ]]; then gh pr edit "$number" --remove-label stuck >/dev/null; fi
+              continue
+            fi
+
+            if gh pr view "$number" --json comments --jq '.comments[].body' | grep -qF -- "$marker"; then
+              continue
+            fi
+            gh pr comment "$number" --body "$marker
+          **Watchdog:** $note"
+            gh pr edit "$number" --add-label stuck >/dev/null
+            echo "Flagged #$number: $note"
+          done
