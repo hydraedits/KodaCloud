@@ -6,8 +6,10 @@ import SwiftUI
 /// When the tab bar shrinks on scroll the system moves the accessory inline
 /// beside it, where there is room for less, so the subtitle and skip go.
 struct MiniPlayer: View {
-    /// Opens Now Playing, which grows out of this bar (see `NowPlayingLayer`).
+    /// Opens Now Playing, which rises out of this bar (see `NowPlayingLayer`).
     let open: () -> Void
+    /// Where the thumbnail is in the window, for Now Playing's cover to fly from and back to.
+    var thumbnailMoved: (CGRect) -> Void = { _ in }
     @Environment(Player.self) private var player
     @Environment(\.tabViewBottomAccessoryPlacement) private var placement
 
@@ -19,9 +21,11 @@ struct MiniPlayer: View {
     private static let skipDistance: CGFloat = 64
 
     var body: some View {
+        let leading: CGFloat = isInline ? 10 : 14
+        let side: CGFloat = isInline ? 26 : 30
         HStack(spacing: 12) {
             HStack(spacing: 8) {
-                ArtworkView(artwork: player.current?.artwork, size: isInline ? 26 : 30, cornerRadius: isInline ? 6 : 7)
+                ArtworkView(artwork: player.current?.artwork, size: side, cornerRadius: isInline ? 6 : 7)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(player.current?.title ?? "Not Playing")
                         .font(.scaled(.subheadline).weight(.semibold))
@@ -59,8 +63,14 @@ struct MiniPlayer: View {
         }
         // Music's inset: the artwork sits as far in from the pill's rounded end as the controls
         // at the other, never against the curve.
-        .padding(.leading, isInline ? 10 : 14)
+        .padding(.leading, leading)
         .padding(.trailing, 8)
+        // Worked out from the bar's frame, not read off the thumbnail: the thumbnail slides
+        // with a swipe to skip, and the cover should fly to where it rests.
+        .onGeometryChange(for: CGRect.self) {
+            let bar = $0.frame(in: .global)
+            return CGRect(x: bar.minX + leading, y: bar.midY - side / 2, width: side, height: side)
+        } action: { thumbnailMoved($0) }
         .contentShape(.rect)
         .onTapGesture {
             guard player.current != nil else { return }
