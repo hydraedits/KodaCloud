@@ -15,8 +15,10 @@ struct RootView: View {
     /// Now Playing is open. The model's `isNowPlayingPresented` mirrors it, for opening and
     /// closing from elsewhere.
     @State private var showsNowPlaying = false
-    /// Where the mini-player is in the window, for Now Playing to grow out of and back into.
+    /// Where the mini-player and its thumbnail are in the window, for Now Playing to rise out
+    /// of and drop back into.
     @State private var miniPlayerFrame: CGRect?
+    @State private var miniPlayerThumbnail: CGRect?
 
     private var showsVideoBar: Bool {
         let videos = model.videos
@@ -113,12 +115,12 @@ struct RootView: View {
                     if let video = model.videos.current { model.open(.video(video)) }
                 }
             } else {
-                MiniPlayer { showsNowPlaying = true }
+                MiniPlayer(open: { showsNowPlaying = true }, thumbnailMoved: { miniPlayerThumbnail = $0 })
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { miniPlayerFrame = $0 }
             }
         })
         // A layer over the tabs rather than a presented cover, so nothing behind it shrinks (#77).
-        .modifier(NowPlayingLayer(isPresented: $showsNowPlaying, source: miniPlayerFrame) {
+        .modifier(NowPlayingLayer(isPresented: $showsNowPlaying, source: miniPlayerFrame, thumbnail: miniPlayerThumbnail) {
             NowPlayingView().appEnvironment(model)
         })
         .onChange(of: model.isNowPlayingPresented) { _, shown in showsNowPlaying = shown }
