@@ -17,10 +17,14 @@ struct QueuePreparationTests {
         return url
     }
 
-    private func waitFor(_ condition: () -> Bool) async throws {
-        let deadline = Date().addingTimeInterval(5)
+    private func waitFor(timeout: Duration = .seconds(5), _ condition: () -> Bool,
+                         sourceLocation: SourceLocation = #_sourceLocation) async throws {
+        let deadline = ContinuousClock.now.advanced(by: timeout)
         while !condition() {
-            if Date() > deadline { throw URLError(.timedOut) }
+            if ContinuousClock.now >= deadline {
+                Issue.record("Player condition timed out after \(timeout)", sourceLocation: sourceLocation)
+                throw CancellationError()
+            }
             try await Task.sleep(for: .milliseconds(5))
         }
     }
@@ -55,7 +59,10 @@ struct QueuePreparationTests {
         var started = ""
         p.onItemStarted = { started = $0.song.id }
         p.play(songs)
-        try await waitFor { started == "sc:1" && p.loadedItemCount >= 2 }
+        // The first audio session competes for the main actor with the other
+        // suites at process startup. Measure each skip only after preparation.
+        try await waitFor(timeout: .seconds(30)) { started == "sc:1" }
+        try await waitFor { p.loadedItemCount >= 2 }
         try await waitFor { p.preparedCount == 3 }
         #expect(Set(calls) == Set(["sc:1", "sc:2", "sc:3", "sc:4"]))
         let t = ContinuousClock.now
