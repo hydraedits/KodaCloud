@@ -20,7 +20,7 @@ Repository issues and attachments are public. Remove account credentials and pri
 | Test on iPhone | Build on your phone, with steps for you to try. | The agent, when it installs the build. |
 | Done | You confirmed it works; the PR is merged and the issue closed. | The agent, after merging. Moving to Done closes the issue. |
 
-You only test and say whether it works. Codex and Claude move the cards, merge their own PRs once the checks pass and you've confirmed the phone test, and close the issue. They don't merge a device change before you've tried it. The rules are in [AGENTS.md](../AGENTS.md#board-merging-and-loops).
+You only test and say whether it works. Codex and Claude move the cards, merge their own PRs once the checks pass and you've confirmed the phone test, and close the issue. They may ask "Merge #N?" first; your yes is enough, and they do the merge. They don't merge a device change before you've tried it. The rules are in [AGENTS.md](../AGENTS.md#board-merging-and-loops).
 
 **Stuck work:** an agent stops after the same approach fails three times and writes on the issue what it tried and what it will do differently. The Watchdog workflow checks open PRs every three hours and comments, with a `stuck` label, when the last three builds failed or nothing has happened for a day.
 
