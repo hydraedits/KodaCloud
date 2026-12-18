@@ -636,7 +636,8 @@ public final class Player {
             mode = "cold"
             detached = nil
             reserved?.lookup.cancel()
-            lookup = Task { try await audio(for: item.song, quality: quality) }
+            let useIndex = !retried.contains(item.id)
+            lookup = Task { try await audio(for: item.song, quality: quality, useIndex: useIndex) }
         }
         motionCheck?.cancel()
         startup = (.now, mode, nil)
@@ -895,21 +896,33 @@ public final class Player {
     }
 
     /// The song's audio: its file when the phone holds all of it, else a stream from YouTube.
-    private func audio(for song: Song, quality: StreamQuality) async throws -> ResolvedStream {
+    private func audio(for song: Song, quality: StreamQuality, useIndex: Bool = true) async throws -> ResolvedStream {
         try Task.checkCancellation()
         if song.isSoundCloud {
             guard let externalStream else { throw SoundCloudError.unavailable }
             return try await externalStream(song, quality)
         }
         if let file = audioStore?.completeStream(song.id) { return file }
-        return try await music.stream(for: song.id, quality: quality)
+        var stream = try await music.stream(for: song.id, quality: quality)
+        try Task.checkCancellation()
+        // AVAudioMix needs the progressive asset. Keep the original path for
+        // effects, on Wi-Fi, for downloads, and as a one-time recovery path.
+        if useIndex, meteredConnection() || lowDataMode(), !usesChannels,
+           !stream.isHLS, !stream.url.isFileURL, streamRewriter == nil {
+            stream.indexedPlaylist = await IndexedAudio.load(stream)
+            try Task.checkCancellation()
+        }
+        return stream
     }
 
     private func makeItem(_ original: ResolvedStream, song: Song, preparing: Bool = false) -> AVPlayerItem {
         let stream = streamRewriter?(original) ?? original
         let asset: AVURLAsset
         // A Data Saver stream isn't kept: the song's file should be the best it can be.
-        if !stream.isHLS, !song.isSoundCloud, !stream.url.isFileURL, cachesWhileStreaming, !stream.isDataSaver, streamRewriter == nil, let audioStore,
+        if let playlist = stream.indexedPlaylist {
+            asset = IndexedAudio.asset(playlist: playlist, userAgent: stream.userAgent)
+            AutoMixLog.note("queue indexed AAC preparing=\(preparing)")
+        } else if !stream.isHLS, !song.isSoundCloud, !stream.url.isFileURL, cachesWhileStreaming, !stream.isDataSaver, streamRewriter == nil, let audioStore,
            let loader = CachingLoader(stream: stream, song: song, store: audioStore, preparing: preparing, metered: meteredConnection()) {
             asset = loader.makeAsset()
         } else {
@@ -920,7 +933,9 @@ public final class Player {
         // and plays silence for the second half instead of ending. [verified
         // October 2026: 403.1 s reported for a 201.6 s track] YouTube's own
         // duration is exact, so the item is told where it ends.
-        if let duration = stream.duration, duration > 0 {
+        // Indexed playback already has the exact EXTINF timeline. Overriding
+        // its end can suppress didPlayToEndTime after a seek to the last segment.
+        if stream.indexedPlaylist == nil, let duration = stream.duration, duration > 0 {
             item.forwardPlaybackEndTime = CMTime(seconds: duration, preferredTimescale: 1000)
         }
         item.preferredForwardBufferDuration = preparing ? 5 : 6
@@ -951,8 +966,8 @@ public final class Player {
     private func armCrossfade() {
         disarmCrossfade()
         guard usesStandby, phase == .ready, let item = avPlayer.currentItem,
-              let id = occurrences[ObjectIdentifier(item)], item.forwardPlaybackEndTime.isValid else { return }
-        let end = item.forwardPlaybackEndTime.seconds
+              let id = occurrences[ObjectIdentifier(item)] else { return }
+        let end = item.forwardPlaybackEndTime.isValid ? item.forwardPlaybackEndTime.seconds : duration
         if autoMix {
             if let entry = autoMixPlan, entry.key.from == id, standby?.id == entry.key.to, entry.key.outgoingRate == heardRate,
                item.currentTime().seconds < entry.plan.cue - Self.autoMixLead {
@@ -988,7 +1003,8 @@ public final class Player {
               let item = avPlayer.currentItem, occurrences[ObjectIdentifier(item)] == id, queue.current?.id == id,
               let standby, standby.id == nextPlayable(automatic: true)?.id else { return }
         if autoMix { AutoMixLog.note("no plan in time for \(queue.current?.song.title ?? "?"): plain \(crossfadeDuration.s1) s crossfade") }
-        let left = item.forwardPlaybackEndTime.seconds - item.currentTime().seconds
+        let end = item.forwardPlaybackEndTime.isValid ? item.forwardPlaybackEndTime.seconds : duration
+        let left = end - item.currentTime().seconds
         let fade = min(crossfadeDuration, max(1, left))
         trace("crossfade over \(fade)s")
         switchToStandby(fading: fade)
@@ -1637,7 +1653,7 @@ public final class Player {
                 self.reportStart()
                 guard self.startup != nil else { return }
                 let elapsed = began.duration(to: .now)
-                if elapsed > .seconds(3), !self.retried.contains(id) {
+                if elapsed > .seconds(3), !self.retried.contains(id), self.currentStream?.indexedPlaylist != nil {
                     AutoMixLog.note("queue no media progress for three seconds")
                     self.recover(id, at: self.timeAnchor.position, stalled: true)
                     return
@@ -1711,7 +1727,7 @@ public final class Player {
             guard !Task.isCancelled, let self, self.wantsToPlay, self.queue.current?.id == id,
                   self.avPlayer.timeControlStatus == .waitingToPlayAtSpecifiedRate else { return }
             trace("stalled, reloading")
-            self.recover(id, at: self.position())
+            self.recover(id, at: self.position(), stalled: true)
         }
     }
 

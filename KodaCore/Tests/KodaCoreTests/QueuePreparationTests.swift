@@ -301,4 +301,39 @@ struct QueuePreparationTests {
         try await waitFor { starts.count == 2 }
         #expect(starts == ["sc:1", "sc:2"])
     }
+
+    @Test func indexedAudioOnlyAcceptsCompleteFlatRanges() throws {
+        let url = URL(string: "https://example.org/track.m4a")!
+        func word(_ value: UInt32) -> Data { withUnsafeBytes(of: value.bigEndian) { Data($0) } }
+        func box(_ name: String, _ body: Data) -> Data {
+            var data = word(UInt32(body.count + 8))
+            data.append(Data(name.utf8))
+            data.append(body)
+            return data
+        }
+        var prefix = box("ftyp", Data("dash".utf8))
+        prefix.append(box("moov", Data()))
+        var fields = [UInt32(0), 1, 1000, 0, 0, 2, 120, 9500, 0, 100, 3000, 0]
+        func header() -> Data {
+            var body = Data()
+            for value in fields { body.append(word(value)) }
+            return prefix + box("sidx", body)
+        }
+        let full = header()
+        let playlist = try #require(IndexedAudio.playlist(header: full, url: url, length: 296))
+        #expect(playlist.contains("#EXT-X-TARGETDURATION:10"))
+        #expect(playlist.contains("BYTERANGE=\"20@0\""))
+        #expect(playlist.contains("#EXT-X-BYTERANGE:120@76"))
+        #expect(playlist.contains("#EXT-X-BYTERANGE:100@196"))
+        #expect(playlist.hasSuffix("#EXT-X-ENDLIST\n"))
+        for n in 0..<full.count {
+            #expect(IndexedAudio.playlist(header: full.prefix(n), url: url, length: 296) == nil)
+        }
+        #expect(IndexedAudio.playlist(header: full, url: url, length: 295) == nil)
+        fields[6] |= 0x8000_0000
+        #expect(IndexedAudio.playlist(header: header(), url: url, length: 296) == nil)
+        fields[6] = 120
+        fields[2] = 0
+        #expect(IndexedAudio.playlist(header: header(), url: url, length: 296) == nil)
+    }
 }
