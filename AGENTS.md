@@ -5,7 +5,7 @@ KodaCloud is hydraedits' iKoda fork. Use this file for the shared Codex/Claude w
 ## Start and resume
 
 - GitHub Issues are the durable task record. Read the selected issue, all comments, linked PRs, acceptance checks, and latest test results before editing. Search for duplicates before creating another issue.
-- Work on the issue the owner chose. If asked to choose, prefer the top item in Next. Only one issue belongs in Working; don't implement the rest of the backlog automatically.
+- Work on the issue the owner chose. If asked to choose, prefer the top item in Next. Only one issue belongs in Working; don't implement the rest of the backlog automatically. Agents keep the board current themselves (see Board, merging and loops); the owner should never have to move a card.
 - Inspect `git status`, the current branch, remotes, and remote changes before editing. Preserve unrelated local work. Fetch before branching; do not force-push or reset someone else's changes.
 - Use `issue-<number>-<short-description>` branches from the current KodaCloud `main`, and one focused PR per change. Do not use the original author's `beta` workflow or impersonate the upstream author: use the authenticated contributor's configured identity.
 - At the start of an implementation session, compare upstream with the baseline in `docs/UPSTREAM.md`. Report new upstream changes briefly; do not merge them into an unrelated issue. Offline comparisons must be reported as unchecked.
@@ -31,13 +31,30 @@ KodaCloud is hydraedits' iKoda fork. Use this file for the shared Codex/Claude w
 - Keep app, UI-test and preflight-script sources fixed while a verification run is building/running. Record the tested source tree; if those files change, rerun the affected checks. Reference comparisons must name the Apple Music states actually observed; functional assertions and accessibility labels do not establish visual fidelity or visible text.
 - Add meaningful tests for changed core behavior; docs/templates-only work needs structural/link validation, not an app rebuild. For app changes, inspect relevant test/build logs, not only the workflow's green badge.
 - `KODACLOUD_LIVE=1 swift test --filter SoundCloudLiveTests` is read-only public-provider validation. It does not verify authenticated account writes. Keep live account changes explicit and performed by the owner during device testing.
-- Include `Refs #<number>` in PRs while phone validation remains pending. Avoid `Fixes`, `Closes`, or other automatic-closing keywords until required phone checks are confirmed. Build success or PR merge alone does not finish a phone-tested issue.
-- Put app changes in Test on iPhone with exact commit, CI/build URL, IPA artifact/hash, what was verified, short phone steps, and remaining uncertainty. Close and move to Done after the owner confirms acceptance, or for a clearly completed non-device task.
+- Include `Refs #<number>` in PRs while phone validation remains pending. Avoid `Fixes`, `Closes`, or other automatic-closing keywords until required phone checks are confirmed. Build success alone does not finish a phone-tested issue.
+- Put app changes in Test on iPhone with exact commit, CI/build URL, IPA artifact/hash, what was verified, short phone steps, and remaining uncertainty. Once the owner confirms acceptance, merge and finish the issue as below.
 - If interrupted, update the issue or PR with completed work, branch/commit, test/build result, unresolved questions, and the exact next action. Never leave essential context only in a chat.
 - Update the architecture map and feature docs when behavior or limitations change. Update the upstream baseline only after upstream changes are actually incorporated and verified; record partial cherry-picks separately.
+
+## Board, merging and loops
+
+The owner tests on the phone and says whether it works. Everything else on the [board](https://github.com/users/hydraedits/projects/2) is the agents' job, done without asking:
+
+| When | Agent moves the issue to | Also |
+| --- | --- | --- |
+| The owner names something to do soon | Next (top if it is "the next thing") | |
+| Starting work on it | Working | Move whatever was in Working back to Next or on to Test on iPhone first. |
+| A build with the change is on the owner's phone | Test on iPhone | Comment the build, commit, PR and phone steps on the issue. |
+| The owner confirms it works, and the PR's required checks pass | Done | Merge the PR yourself (squash), then close the issue with a short note; Done also closes it. |
+| The owner reports it still fails | Working | Record what they saw on the issue. |
+
+- Merge without asking when the required checks pass, the branch has no conflicts, and the owner has confirmed the phone test (or the change needs no device check, such as docs or CI). Fix or update the branch first if it is behind or conflicting. Never merge with failing checks or before the owner's confirmation of a device change.
+- The board's own workflows add new issues to Backlog, move an issue to Working when a PR is linked, move closed issues to Done, and close an issue moved to Done. Move cards on the board page, or with the GitHub API if your tools allow (`updateProjectV2ItemFieldValue`, field Status).
+- **Loops:** stop when the same approach has failed three times (the same failing test, build step, crash or rejected attempt), or after two re-runs of an infrastructure failure. Write on the issue what was tried, what was learned and the next different idea, then change approach or ask the owner. Don't re-run, revert and re-apply, or re-install the same build hoping for a different result.
+- **Visible progress:** when a session stops, leave the issue with where it is and the exact next step. The Watchdog workflow checks open PRs every three hours: three failed builds in a row, or a day with no commits or comments, gets a comment and the `stuck` label. Treat that comment as the next task, not as noise.
 
 ## Shipping
 
 Builds for testing are unsigned CI IPAs, re-signed through the owner's chosen sideloading tool (currently SideStore). Verify the selected artifact belongs to the intended commit and check its checksum. Preserve the existing app's bundle identity and data. A successful installation verifies installation, not in-app behavior. Do not delete the existing app as routine troubleshooting. See `docs/sidestore.md` for the source URL, signing renewal and publication steps. Publishing a release updates the source; a CI build or PR commit alone does not.
 
-Publishing a release, merging a PR, and installing a build follow the owner's request for that session. Do not auto-merge upstream or publish releases merely because a check passed. Keep version/build numbers consistent and preserve existing packaging and app-group entitlements.
+Agents merge their issue's PR as described above. Publishing a release and installing a build follow the owner's request for that session. Do not auto-merge upstream or publish releases merely because a check passed. Keep version/build numbers consistent and preserve existing packaging and app-group entitlements.
