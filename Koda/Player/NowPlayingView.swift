@@ -12,9 +12,6 @@ struct NowPlayingView: View {
     @Environment(Library.self) private var library
     @Environment(\.dismiss) private var dismiss
     @Environment(\.closeNowPlaying) private var closeNowPlaying
-    @Environment(\.nowPlayingFlight) private var flight
-    /// The cover's place in the open player, for its flight from the mini-player's thumbnail.
-    @State private var coverRest: CGRect = .zero
     @State private var panel: Panel = .artwork
     @State private var isPanelAnimating = false
     @State private var panelTransition = 0
@@ -145,7 +142,6 @@ struct NowPlayingView: View {
                 Color.clear
                     .frame(width: expanded ? coverSide : 64, height: expanded ? coverSide : 64)
                     .matchedGeometryEffect(id: "artwork", in: artworkSpace)
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(NowPlayingFlight.space)) } action: { coverRest = $0 }
                     .position(x: expanded ? width / 2 : 32,
                               y: expanded ? 12 + coverSpace / 2 : headerHeight / 2)
 
@@ -287,7 +283,6 @@ struct NowPlayingView: View {
             Color.clear
                 .frame(width: side, height: side)
                 .matchedGeometryEffect(id: "artwork", in: artworkSpace)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(NowPlayingFlight.space)) } action: { coverRest = $0 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .aspectRatio(1, contentMode: .fit)
@@ -307,9 +302,6 @@ struct NowPlayingView: View {
             .animation(reduceMotion ? nil : .smooth(duration: 0.3)) { cover in
                 cover.scaleEffect(big && !player.wantsToPlay ? 0.84 : 1)
             }
-            // On the phone the cover flies between the mini-player's thumbnail and here. Before
-            // the match below, which would place the cover back over its slot and undo the move.
-            .modifier(CoverFlight(flight: flight, rest: coverRest, restScale: big && !player.wantsToPlay ? 0.84 : 1))
             .matchedGeometryEffect(id: "artwork", in: artworkSpace, isSource: false)
             // The full-screen loop takes the square cover's place.
             .opacity(showsMotionArt && (isWide || panel == .artwork) ? 0 : 1)
