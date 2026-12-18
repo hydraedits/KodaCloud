@@ -263,6 +263,13 @@ public final class Player {
     var preparedCount: Int { preparations.values.filter { $0.item != nil }.count }
     /// Occurrences already retried after a mid-play failure, so a broken song is skipped rather than looped.
     private var retried: Set<UUID> = []
+    @ObservationIgnored private var lastNext: ContinuousClock.Instant?
+    @ObservationIgnored private var artworkDelay: Task<Void, Never>?
+    /// Let the cover expand before competing for frames with widget snapshots,
+    /// mesh colours, full resolution art and animated album loops.
+    public private(set) var defersArtworkEffects = false
+    private var pendingNext: Task<Void, Never>?
+    public var isSkippingRapidly: Bool { pendingNext != nil }
     private var extendingWithRadio = false
     private var startedReported: UUID?
     private var observations: [NSKeyValueObservation] = []
@@ -420,6 +427,13 @@ public final class Player {
 
     public func pause(from source: String = "unnamed caller") {
         AutoMixLog.note("paused at \(position().s1) s by \(source)")
+        if isSkippingRapidly {
+            // Keep the chosen occurrence seekable, like a restored queue. Play loads it.
+            cancelPendingNext()
+            phase = .idle
+            isBuffering = false
+        }
+        lastNext = nil
         silentSince = nil
         motionCheck?.cancel()
         wantsToPlay = false
@@ -439,7 +453,52 @@ public final class Player {
             extendWithRadio(thenAdvance: true)
             return
         }
-        move(to: advancePlayable(automatic: false))
+        let tap = ContinuousClock.now
+        let rapid = lastNext.map { $0.duration(to: tap) < .milliseconds(240) } ?? false
+        guard let item = advancePlayable(automatic: false) else { return }
+        if rapid {
+            selectDuringBurst(item)
+        } else {
+            move(to: item)
+        }
+        lastNext = tap
+        artworkDelay?.cancel()
+        defersArtworkEffects = true
+        artworkDelay = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(320)) } catch { return }
+            guard !Task.isCancelled else { return }
+            self?.defersArtworkEffects = false
+        }
+    }
+
+    /// The first Next starts normally, even from pause. Subsequent taps advance the
+    /// selection immediately but only the final one needs a new audio pipeline.
+    private func selectDuringBurst(_ item: QueueItem) {
+        if !isSkippingRapidly {
+            clearLoadedAudio()
+            finishTail()
+            startup = nil
+            motionCheck?.cancel()
+            wantsToPlay = true
+            phase = .loading
+            isBuffering = true
+            timeAnchor = TimeAnchor(position: 0, date: Date(), rate: 0)
+        }
+        duration = item.song.duration ?? 0
+        pendingNext?.cancel()
+        pendingNext = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(160)) } catch { return }
+            guard !Task.isCancelled, let self, self.queue.current?.id == item.id else { return }
+            self.pendingNext = nil
+            self.move(to: item, afterBurst: true)
+            self.persistQueue()
+        }
+    }
+
+    private func cancelPendingNext() {
+        pendingNext?.cancel()
+        pendingNext = nil
+        lastNext = nil
     }
 
     /// Back to the start of the song, or to the song before when already near the start.
@@ -559,6 +618,9 @@ public final class Player {
 
     /// Stop and empty the queue.
     public func stop() {
+        artworkDelay?.cancel()
+        defersArtworkEffects = false
+        cancelPendingNext()
         startup = nil
         motionCheck?.cancel()
         generation += 1
@@ -597,15 +659,13 @@ public final class Player {
 
     // MARK: - Loading
 
-    /// Make the queue's current song the one AVFoundation plays, from `position`, fading it
-    /// in over `fadeIn` seconds when a skip faded the last one out.
-    private func loadCurrent(at position: TimeInterval) {
+    /// Invalidate callbacks once when a burst starts. Keep prepared slots for
+    /// the final selection, even if the previous player was still loading.
+    private func clearLoadedAudio() {
         generation += 1
         // A new song drops any seek still on its way, so its samples aren't held back.
         seekGeneration += 1
         isSeeking = false
-        let token = generation
-        AutoMixLog.note("queue loading position \(queue.currentIndex ?? -1) metered=\(meteredConnection())")
         currentLookup?.cancel()
         currentLookup = nil
         endTransition()
@@ -617,6 +677,15 @@ public final class Player {
         occurrences = [:]
         preloaded = [:]
         lastAVItem = nil
+    }
+
+    /// Make the queue's current song the one AVFoundation plays, from `position`, fading it
+    /// in over `fadeIn` seconds when a skip faded the last one out.
+    private func loadCurrent(at position: TimeInterval) {
+        cancelPendingNext()
+        clearLoadedAudio()
+        let token = generation
+        AutoMixLog.note("queue loading position \(queue.currentIndex ?? -1) metered=\(meteredConnection())")
         queue.trimHistory(keeping: Self.historyLimit)
         guard let item = queue.current else {
             phase = .idle
@@ -1346,8 +1415,10 @@ public final class Player {
     }
 
     /// Move to `item` after a skip: instantly when it is the preloaded one, otherwise by loading it.
-    private func move(to item: QueueItem?) {
+    private func move(to item: QueueItem?, afterBurst: Bool = false) {
         guard let item else { return }
+        let tap = afterBurst ? lastNext : nil
+        cancelPendingNext()
         wantsToPlay = true
         if case .failed = phase { retried.remove(item.id) }
         let queued = avPlayer.items()
@@ -1355,7 +1426,7 @@ public final class Player {
         startup = (.now, "prepared", .zero)
         let slot = preparations[item.id]
         let reusable = slot?.reusable(at: Date(), quality: streamQuality) == true
-        if phase == .ready, reusable, let prepared = slot?.item, let player = slot?.player,
+        if phase == .ready || afterBurst, reusable, let prepared = slot?.item, let player = slot?.player,
            let stream = slot?.stream {
             if standby?.item !== prepared {
                 discardStandby()
@@ -1363,6 +1434,7 @@ public final class Player {
                 preloaded[ObjectIdentifier(prepared)] = stream
                 standby = (player, prepared, item.id, stream)
             }
+            if afterBurst { phase = .ready }
             switchToStandby(fading: avPlayer.timeControlStatus == .playing ? Self.skipFade : 0, manual: true)
         } else if phase == .ready, reusable, queued.count == 2, occurrences[ObjectIdentifier(queued[1])] == item.id {
             occurrences[ObjectIdentifier(queued[0])] = nil
@@ -1373,6 +1445,8 @@ public final class Player {
         } else {
             loadAfterSkip()
         }
+        // Include the quiet period in the tap-to-audio measurement.
+        if let tap { startup?.at = tap }
     }
 
     /// The queue ran out: append the radio of the last song and carry on.
@@ -1818,6 +1892,7 @@ public final class Player {
                 case .began:
                     // A call or another app took the audio; remember the intent so it can come back.
                     self.resumeAfterInterruption = self.wantsToPlay
+                    if self.isSkippingRapidly { self.pause(from: "interruption during Next") }
                     self.finishTail()
                     self.avPlayer.pause()
                     self.sampleTime()
@@ -1898,6 +1973,7 @@ public final class Player {
     }
 
     private func updateNowPlaying() {
+        guard !isSkippingRapidly else { return }
         let infoCenter = MPNowPlayingInfoCenter.default()
         guard let song = queue.current?.song else {
             infoCenter.nowPlayingInfo = nil
