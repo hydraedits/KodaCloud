@@ -236,9 +236,9 @@ struct QueuePreparationTests {
 
     @Test func cellularStartAndReadsAreBounded() {
         let end: Int64 = 4_000_000
-        #expect(CachingLoader.cellularRange(0..<end) == 0..<65_536)
-        #expect(CachingLoader.cellularRange(65_536..<end) == 65_536..<589_824)
-        #expect(CachingLoader.cellularRange(65_536..<70_000) == 65_536..<70_000)
+        #expect(CachingLoader.playbackRange(0..<end) == 0..<65_536)
+        #expect(CachingLoader.playbackRange(65_536..<end) == 65_536..<589_824)
+        #expect(CachingLoader.playbackRange(65_536..<70_000) == 65_536..<70_000)
     }
 
     @Test func artworkFollowsPreparedOccurrences() async throws {
@@ -280,5 +280,25 @@ struct QueuePreparationTests {
         p.resume()
         try await waitFor { p.phase == .ready && p.timeAnchor.rate > 0 }
         #expect(p.current?.id == "sc:1")
+    }
+
+    @Test func clockAndHistoryWaitForRealProgressOnSelectionAndSkip() async throws {
+        let url = try fixture()
+        let p = player()
+        defer { p.stop(); try? FileManager.default.removeItem(at: url) }
+        var starts: [String] = []
+        p.onItemStarted = { [weak p] item in
+            starts.append(item.song.id)
+            #expect((p?.timeAnchor.position ?? 0) > 0)
+            #expect(p?.isBuffering == false)
+        }
+        p.externalStream = { song, _ in stream(song, url) }
+        p.play(Array(songs.prefix(2)))
+        #expect(p.timeAnchor.rate == 0)
+        try await waitFor { starts.count == 1 && p.preparedCount == 1 }
+        p.next()
+        if starts.count == 1 { #expect(p.timeAnchor.rate == 0) }
+        try await waitFor { starts.count == 2 }
+        #expect(starts == ["sc:1", "sc:2"])
     }
 }

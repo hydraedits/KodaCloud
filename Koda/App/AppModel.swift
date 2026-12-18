@@ -209,10 +209,10 @@ final class AppModel {
         player.prepareArtwork = { url in
             let images = ImagePipeline.shared
             guard images.cachedAtAnySize(url) == nil else { return }
-            _ = await images.image(url, pixels: 320)
+            _ = await images.image(url, pixels: 320, playback: true)
         }
         player.artworkLoader = { @MainActor url in
-            guard let image = await ImagePipeline.shared.image(url, pixels: 1200) else { return nil }
+            guard let image = await ImagePipeline.shared.image(url, pixels: 320, playback: true) else { return nil }
             return ImagePipeline.nowPlayingArtwork(image)
         }
         player.animatedArtworkLoader = { @MainActor [weak self] song in

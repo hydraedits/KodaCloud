@@ -71,13 +71,11 @@ final class CachingLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked S
         let asset = AVURLAsset(url: URL(string: "koda-cache://audio/\(stream.videoId).m4a")!)
         asset.resourceLoader.setDelegate(self, queue: queue)
         objc_setAssociatedObject(asset, &loaderKey, self, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-        if preparing || metered {
-            queue.async { [weak self] in
-                guard let self, self.task == nil else { return }
-                if self.preparing { self.fetchIfNeeded() }
-                else if let gap = self.store.firstGap(self.stream.videoId), gap.lowerBound == 0 {
-                    self.start(gap)
-                }
+        queue.async { [weak self] in
+            guard let self, self.task == nil else { return }
+            if self.preparing { self.fetchIfNeeded() }
+            else if let gap = self.store.firstGap(self.stream.videoId), gap.lowerBound == 0 {
+                self.start(gap)
             }
         }
         return asset
@@ -182,13 +180,15 @@ final class CachingLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked S
 
     /// Keep a slow connection from having to deliver a multi-megabyte response
     /// before playback can begin. The first request covers roughly four seconds.
-    static func cellularRange(_ gap: Range<Int64>) -> Range<Int64> {
+    static func playbackRange(_ gap: Range<Int64>) -> Range<Int64> {
         let size: Int64 = gap.lowerBound == 0 ? 64 * 1024 : 512 * 1024
         return gap.lowerBound..<min(gap.upperBound, gap.lowerBound + size)
     }
 
     private func start(_ gap: Range<Int64>) {
-        let range = metered && !preparing ? Self.cellularRange(gap) : gap
+        // Path classification can lag a network switch. Use the small opening
+        // request on all paths, retaining full-file fill on Wi-Fi after startup.
+        let range = !preparing && (metered || gap.lowerBound == 0) ? Self.playbackRange(gap) : gap
         var request = URLRequest(url: stream.url)
         request.setValue("bytes=\(range.lowerBound)-\(range.upperBound - 1)", forHTTPHeaderField: "Range")
         request.setValue(stream.userAgent, forHTTPHeaderField: "User-Agent")
@@ -202,12 +202,12 @@ final class CachingLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked S
         task.resume()
         // Reissue only a request that has delivered no bytes. Do not invalidate
         // the stream identity or tear down a working buffer on a slow link.
-        if metered, range.lowerBound == 0, !retriedOpening {
+        if range.lowerBound == 0, !retriedOpening {
             queue.asyncAfter(deadline: .now() + 2) { [weak self, weak task] in
                 guard let self, let task, task === self.task, !self.taskAccepted, !self.preparing else { return }
                 self.retriedOpening = true
                 task.cancel()
-                AutoMixLog.note("queue cellular opening had no bytes after 2 seconds, retrying range")
+                AutoMixLog.note("queue opening had no bytes after 2 seconds, retrying range")
                 self.start(range)
             }
         }

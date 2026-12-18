@@ -14,6 +14,7 @@ struct ArtworkView: View {
     var fillsFrame = false
     /// Off over another picture: nothing is drawn until this one has loaded.
     var showsPlaceholder = true
+    var playbackPreview = false
 
     @Environment(\.displayScale) private var scale
     @Environment(\.colorScheme) private var colorScheme
@@ -72,6 +73,15 @@ struct ArtworkView: View {
                 loadedURL = url
                 image = hit
                 return
+            }
+            // Use the same small request as Up Next and the Lock Screen, then
+            // sharpen the cover in place. A late full-size image can't replace
+            // the selection that superseded it.
+            if playbackPreview, pixels > 320, let previewURL = artwork?.url(pixels: 320),
+               let preview = await ImagePipeline.shared.image(previewURL, pixels: 320, playback: true) {
+                guard !Task.isCancelled else { return }
+                loadedURL = url
+                image = preview
             }
             // Between two sizes of the same picture a fade only lets the grey behind them through.
             let fades = image != nil || ImagePipeline.shared.cachedAtAnySize(url) == nil
