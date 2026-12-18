@@ -15,11 +15,17 @@ struct ArtworkView: View {
     /// Off over another picture: nothing is drawn until this one has loaded.
     var showsPlaceholder = true
     var playbackPreview = false
+    var previewOnly = false
 
     @Environment(\.displayScale) private var scale
     @Environment(\.colorScheme) private var colorScheme
     @State private var image: PlatformImage?
     @State private var loadedURL: URL?
+
+    private struct Request: Equatable {
+        let url: URL?
+        let previewOnly: Bool
+    }
 
     private var pixels: Int { Int((size * scale).rounded(.up)) }
     private var url: URL? { artwork?.url(pixels: max(pixels, 120)) }
@@ -64,11 +70,14 @@ struct ArtworkView: View {
         .overlay {
             if colorScheme == .light { shape.strokeBorder(.black.opacity(0.08), lineWidth: 0.5) }
         }
-        .task(id: url) {
+        // A warmed preview is already visible via `shown`. If missing, request a
+        // small cover straight away and wait to sharpen it until the scale settles.
+        .task(id: Request(url: url, previewOnly: previewOnly)) {
             guard let url else {
                 image = nil
                 return
             }
+            if previewOnly, ImagePipeline.shared.cachedAtAnySize(url) != nil { return }
             if let hit = ImagePipeline.shared.cached(url, pixels: pixels) {
                 loadedURL = url
                 image = hit
@@ -83,6 +92,7 @@ struct ArtworkView: View {
                 loadedURL = url
                 image = preview
             }
+            guard !previewOnly, !Task.isCancelled else { return }
             // Between two sizes of the same picture a fade only lets the grey behind them through.
             let fades = image != nil || ImagePipeline.shared.cachedAtAnySize(url) == nil
             let loaded = await ImagePipeline.shared.image(url, pixels: pixels)

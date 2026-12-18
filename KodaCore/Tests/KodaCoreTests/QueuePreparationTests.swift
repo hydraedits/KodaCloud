@@ -105,6 +105,65 @@ struct QueuePreparationTests {
         #expect(starts.filter { $0 == "sc:4" }.count == 1)
     }
 
+    @Test(arguments: [true, false])
+    func pausedNextStartsImmediatelyAndRapidTapsOnlyLoadFinalTarget(crossfade: Bool) async throws {
+        let url = try fixture()
+        let p = player()
+        defer { p.stop(); try? FileManager.default.removeItem(at: url) }
+        p.transitions = crossfade ? .crossfade : .off
+        p.lowDataMode = { true } // Only the first skip is prepared.
+        var calls: [String] = []
+        var starts: [String] = []
+        p.onItemStarted = { starts.append($0.song.id) }
+        p.externalStream = { song, _ in
+            calls.append(song.id)
+            return stream(song, url)
+        }
+        p.play(songs)
+        try await waitFor { starts == ["sc:1"] && p.loadedItemCount == 2 }
+        p.pause()
+        p.next()
+        #expect(p.wantsToPlay && !p.isSkippingRapidly && p.defersArtworkEffects)
+        #expect(p.current == songs[1])
+        for index in 2...5 {
+            p.next()
+            #expect(p.current == songs[index])
+            #expect(p.isSkippingRapidly)
+            #expect(p.timeAnchor.rate == 0)
+        }
+        try await waitFor { starts.last == "sc:6" }
+        #expect(!p.isSkippingRapidly)
+        try await waitFor { !p.defersArtworkEffects }
+        #expect(calls == ["sc:1", "sc:2", "sc:6"])
+        #expect(starts.filter { $0 == "sc:6" }.count == 1)
+        #expect(p.wantsToPlay)
+    }
+
+    @Test func pauseOrReplacementCancelsDelayedSkipEvenWithDuplicateSongs() async throws {
+        let url = try fixture()
+        let p = player()
+        defer { p.stop(); try? FileManager.default.removeItem(at: url) }
+        p.externalStream = { song, _ in stream(song, url) }
+        p.play(Array(repeating: songs[0], count: 6))
+        let target = p.upcoming[2].id
+        p.next()
+        p.next()
+        p.next()
+        #expect(p.queue.current?.id == target)
+        p.pause()
+        try await Task.sleep(for: .milliseconds(260))
+        #expect(!p.wantsToPlay && !p.isSkippingRapidly && p.canSeek)
+        #expect(p.queue.current?.id == target)
+        p.resume()
+        try await waitFor { p.phase == .ready && p.timeAnchor.rate > 0 }
+        p.next()
+        p.next()
+        p.play([songs[5]])
+        try await waitFor { p.phase == .ready }
+        try await Task.sleep(for: .milliseconds(260))
+        #expect(!p.isSkippingRapidly && p.current == songs[5])
+    }
+
     @Test func repeatAndShuffleFollowQueueOrder() {
         var q = PlayQueue()
         q.replace(with: songs, startAt: 4)

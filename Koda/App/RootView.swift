@@ -126,7 +126,9 @@ struct RootView: View {
         .onChange(of: model.isNowPlayingPresented) { _, shown in showsNowPlaying = shown }
         .onChange(of: showsNowPlaying) { _, shown in model.isNowPlayingPresented = shown }
         // Now Playing opens already in the song's colours, rather than fading into them mid-zoom.
-        .task(id: player.current?.artwork) { await model.nowPlayingPalette.load(player.current?.artwork) }
+        .task(id: player.defersArtworkEffects ? nil : player.current?.artwork) {
+            if !player.defersArtworkEffects { await model.nowPlayingPalette.load(player.current?.artwork) }
+        }
         .playlistPicker(whenOnTop: !showsNowPlaying)
         .sheet(isPresented: $model.isProfilePresented) { ProfileView().appEnvironment(model) }
         // A new release found by the daily check; never over the welcome or Settings, which

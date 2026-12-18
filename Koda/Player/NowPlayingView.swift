@@ -15,8 +15,9 @@ struct NowPlayingView: View {
     @State private var panel: Panel = .artwork
     @State private var isPanelAnimating = false
     @State private var panelTransition = 0
-    // Keep the outgoing panel alive so reversing a tap continues its existing motion.
-    @State private var contentPanel: Panel = .queue
+    // Keep the outgoing panel through a reversal, but don't build an invisible
+    // queue or fetch lyrics on every song change behind the artwork.
+    @State private var contentPanel: Panel?
     @ScaledMetric(relativeTo: .title3) private var detailsHeight: CGFloat = 50
     @Namespace private var artworkSpace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -29,7 +30,7 @@ struct NowPlayingView: View {
     /// With a tall loop the album's art moves in place of the square cover, as Music shows it:
     /// across the top of the one-column player while its cover page is open, and down the whole
     /// cover column of the wide one, beside lyrics or Up Next too.
-    private var showsMotionArt: Bool { hasTallArt && (isWide || panel == .artwork) }
+    private var showsMotionArt: Bool { hasTallArt && !player.defersArtworkEffects && (isWide || panel == .artwork) }
 
     /// The wide player's controls sit over the art's middle while lyrics or Up Next are beside it.
     private var sideArtWidth: CGFloat { SideMotionArt.width(in: size, beside: panel != .artwork) }
@@ -37,12 +38,12 @@ struct NowPlayingView: View {
     var body: some View {
         ZStack {
             MeshBackground(palette: app.nowPlayingPalette.palette, isAnimating: player.wantsToPlay && app.settings.animatesPlayerBackground)
-            if isWide, player.current != nil {
+            if isWide, player.current != nil, !player.defersArtworkEffects {
                 SideMotionArt(song: player.current, isPlaying: player.wantsToPlay, beside: panel != .artwork) { hasTallArt = $0 }
                     .opacity(showsMotionArt ? 1 : 0)
                     .animation(.smooth(duration: 0.6), value: hasTallArt)
             }
-            if !isWide, player.current != nil {
+            if !isWide, player.current != nil, !player.defersArtworkEffects {
                 // Kept while lyrics or the queue are open, paused, so coming back doesn't load it again.
                 FullScreenMotionArt(song: player.current, isPlaying: player.wantsToPlay && panel == .artwork) { hasTallArt = $0 }
                     .opacity(showsMotionArt ? 1 : 0)
@@ -60,6 +61,9 @@ struct NowPlayingView: View {
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)
+        .onChange(of: player.current?.id) { _, _ in
+            if panel == .artwork && !isPanelAnimating { contentPanel = nil }
+        }
         .onChange(of: player.current == nil) { _, isEmpty in if isEmpty { close() } }
         .onChange(of: app.requestedPanel, initial: true) { _, requested in
             guard let requested else { return }
@@ -124,7 +128,7 @@ struct NowPlayingView: View {
                     if contentPanel == .lyrics {
                         LyricsPanel()
                             .transition(panelSwap)
-                    } else {
+                    } else if contentPanel == .queue {
                         QueuePanel(canInteract: { !isPanelAnimating && panel == .queue })
                             .transition(panelSwap)
                     }
@@ -221,9 +225,6 @@ struct NowPlayingView: View {
         if let closeNowPlaying { closeNowPlaying() } else { dismiss() }
     }
 
-    /// The song was asked for and no sound has come yet.
-    private var isLoadingSong: Bool { player.isBuffering && player.phase == .loading }
-
     private var topBar: some View {
         HStack {
             if Platform.isMac {
@@ -292,16 +293,15 @@ struct NowPlayingView: View {
         let radius: CGFloat = big ? 18 : 8
         // The animated cover plays only at full size, as in Music, not in the lyrics and queue header.
         return MixingCovers(artwork: player.current?.artwork, mixing: player.mixing, cornerRadius: radius,
-                            animated: big && !showsMotionArt ? player.current : nil, isPlaying: player.wantsToPlay)
-            // While the song loads the cover waits a little small, then settles to full size
-            // the moment sound starts. Nothing is drawn over the art itself.
+                            animated: big && !showsMotionArt && !player.defersArtworkEffects ? player.current : nil,
+                            isPlaying: player.wantsToPlay, previewOnly: player.defersArtworkEffects)
             .clipShape(.rect(cornerRadius: radius, style: .continuous))
-            .shadow(color: .black.opacity(big ? (isLoadingSong ? 0.2 : 0.35) : 0.25), radius: big ? 30 : 8, y: big ? 18 : 4)
-            // The cover breathes back when paused, like a record lifted off.
-            .scaleEffect(big ? (player.wantsToPlay ? (isLoadingSong ? 0.93 : 1) : 0.84) : 1)
-            .animation(.spring(response: 0.5, dampingFraction: 0.7), value: player.wantsToPlay)
-            // No bounce: sound arriving is not a gesture with momentum behind it.
-            .animation(.smooth(duration: 0.45), value: isLoadingSong)
+            .shadow(color: .black.opacity(big ? 0.35 : 0.25), radius: big ? 30 : 8, y: big ? 18 : 4)
+            // Pause and resume own the scale. Buffer changes during Next shouldn't
+            // restart the animation or bounce the artwork on every tap.
+            .animation(reduceMotion ? nil : .smooth(duration: 0.3)) { cover in
+                cover.scaleEffect(big && !player.wantsToPlay ? 0.84 : 1)
+            }
             .matchedGeometryEffect(id: "artwork", in: artworkSpace, isSource: false)
             // The full-screen loop takes the square cover's place.
             .opacity(showsMotionArt && (isWide || panel == .artwork) ? 0 : 1)
@@ -340,7 +340,7 @@ struct NowPlayingView: View {
             .id(player.current?.id)
             .transition(.opacity)
         }
-        .animation(reduceMotion ? nil : .smooth(duration: 0.35), value: player.current?.id)
+        .animation(reduceMotion || player.isSkippingRapidly ? nil : .smooth(duration: 0.35), value: player.current?.id)
     }
 
     /// Lyrics, AirPlay and the queue, as plain symbols like the transport above them, each
@@ -383,8 +383,7 @@ struct NowPlayingView: View {
         guard next != panel else { return }
         panelTransition += 1
         let transition = panelTransition
-        // Opening from the cover, the panel kept from last time is hidden: put the new one in its
-        // place at once, so only the chosen panel rises, without the old one fading out over it.
+        // Mount the requested panel behind the cover before starting its movement.
         // It is built, hidden, a frame before it moves: built in the same frame as the motion, a
         // panel took the motion's first frames on the phone and arrived already in place. This
         // holds while the last one is still going down, too: it is leaving, so it can go at once.
