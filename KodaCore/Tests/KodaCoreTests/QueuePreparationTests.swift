@@ -1,0 +1,225 @@
+import AVFoundation
+import Foundation
+import Testing
+@testable import KodaCore
+
+@MainActor
+@Suite(.serialized)
+struct QueuePreparationTests {
+    private func fixture() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".caf")
+        let format = AVAudioFormat(standardFormatWithSampleRate: 8000, channels: 1)!
+        let file = try AVAudioFile(forWriting: url, settings: format.settings)
+        let samples = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8000 * 30)!
+        samples.frameLength = samples.frameCapacity
+        samples.floatChannelData![0].update(repeating: 0, count: Int(samples.frameLength))
+        try file.write(from: samples)
+        return url
+    }
+
+    private func waitFor(_ condition: () -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(5)
+        while !condition() {
+            if Date() > deadline { throw URLError(.timedOut) }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
+    private func player() -> Player {
+        let player = Player(music: YouTubeMusic(defaultsSuite: "koda.queue-tests"))
+        player.autoplay = false
+        player.lowDataMode = { false }
+        player.isMuted = true
+        player.crossfades = true
+        return player
+    }
+
+    private var songs: [Song] {
+        (1...6).map { Song(id: "sc:\($0)", title: "Fixture \($0)", artistLine: "Silent") }
+    }
+
+    private func stream(_ song: Song, _ url: URL) -> ResolvedStream {
+        ResolvedStream(videoId: song.id, url: url, userAgent: "test", itag: 0, duration: 30, expiresAt: nil)
+    }
+
+    @Test func timedJump() async throws {
+        let url = try fixture()
+        let p = player()
+        defer { p.stop(); try? FileManager.default.removeItem(at: url) }
+        var calls = [String]()
+        p.externalStream = { song, _ in
+            calls.append(song.id)
+            try await Task.sleep(for: .milliseconds(500))
+            return stream(song, url)
+        }
+        var started = ""
+        p.onItemStarted = { started = $0.song.id }
+        p.play(songs)
+        try await waitFor { started == "sc:1" && p.loadedItemCount >= 2 }
+        try await waitFor { p.preparedCount == 3 }
+        #expect(Set(calls) == Set(["sc:1", "sc:2", "sc:3", "sc:4"]))
+        let t = ContinuousClock.now
+        p.jump(to: p.upcoming[1].id)
+        try await waitFor { started == "sc:3" }
+        print("Jump to prepared track", t.duration(to: .now))
+        let t2 = ContinuousClock.now
+        p.next()
+        try await waitFor { started == "sc:4" }
+        print("Skip to prepared track", t2.duration(to: .now))
+        #expect(calls.count == Set(calls).count)
+    }
+
+    @Test(arguments: [true, false])
+    func immediateTripleSkipEndsOnFinalSelection(crossfade: Bool) async throws {
+        let url = try fixture()
+        let p = player()
+        p.crossfades = crossfade
+        defer { p.stop(); try? FileManager.default.removeItem(at: url) }
+        var calls: [String] = []
+        var starts: [String] = []
+        p.onItemStarted = { starts.append($0.song.id) }
+        p.externalStream = { song, _ in
+            calls.append(song.id)
+            return stream(song, url)
+        }
+        p.play(Array(songs.prefix(4)))
+        try await waitFor { p.preparedCount == 3 }
+        p.next()
+        p.next()
+        p.next()
+        try await waitFor { starts.last == "sc:4" }
+        #expect(p.current?.id == "sc:4")
+        #expect(calls.count == 4)
+        #expect(starts == starts.sorted())
+        #expect(starts.filter { $0 == "sc:4" }.count == 1)
+    }
+
+    @Test func repeatAndShuffleFollowQueueOrder() {
+        var q = PlayQueue()
+        q.replace(with: songs, startAt: 4)
+        #expect(q.preparationWindow(limit: 3, excluding: []) == [q.items[5]])
+        q.repeatMode = .all
+        #expect(q.preparationWindow(limit: 3, excluding: [q.items[5].id]) == Array(q.items.prefix(3)))
+        q.repeatMode = .one
+        #expect(q.preparationWindow(limit: 3, excluding: []) == [q.items[4], q.items[5], q.items[0]])
+        #expect(q.preparationWindow(limit: 1, excluding: [], automatic: false) == [q.items[5]])
+        q.repeatMode = .off
+        q.setShuffle(true)
+        #expect(q.preparationWindow(limit: 3, excluding: []) == Array(q.upcoming.prefix(3)))
+        q.replace(with: [songs[0]])
+        q.repeatMode = .all
+        #expect(q.preparationWindow(limit: 3, excluding: []) == q.items)
+    }
+
+    @Test func openingReadIsBoundedEvenForRequestsToEndOfFile() {
+        let size: Int64 = 4_000_000
+        let cap = CachingLoader.openingBytes
+        #expect(CachingLoader.speculativeRange(0..<size, length: size) == 0..<cap)
+        #expect(CachingLoader.speculativeRange(512..<size, length: size) == 512..<cap)
+        #expect(CachingLoader.speculativeRange(cap..<size, length: size) == nil)
+        #expect(CachingLoader.speculativeRange((size - 128)..<size, length: size) == (size - 128)..<size)
+    }
+
+    @Test func shortLivedLinksAndQuality() async throws {
+        let now = Date()
+        let slot = QueuePreparation(quality: .high) { throw CancellationError() }
+        var result = stream(songs[0], URL(fileURLWithPath: "/unused"))
+        result.expiresAt = now.addingTimeInterval(240)
+        slot.stream = result
+        #expect(slot.reusable(at: now, quality: .high))
+        #expect(!slot.reusable(at: now.addingTimeInterval(221), quality: .high))
+        #expect(!slot.reusable(at: now, quality: .dataSaver))
+    }
+
+    @Test func nextSharesPendingLookupAndCancelsRemovedSongs() async throws {
+        let url = try fixture()
+        let p = player()
+        defer { p.stop(); try? FileManager.default.removeItem(at: url) }
+        var calls: [String] = []
+        var cancelled = Set<String>()
+        var started = ""
+        p.onItemStarted = { started = $0.song.id }
+        p.externalStream = { song, _ in
+            calls.append(song.id)
+            if song.id != "sc:1" {
+                do { try await Task.sleep(for: .milliseconds(song.id == "sc:2" ? 300 : 3000)) }
+                catch { cancelled.insert(song.id); throw error }
+            }
+            return stream(song, url)
+        }
+        p.play(Array(songs.prefix(4)))
+        try await waitFor { calls.count >= 4 }
+        p.next()
+        p.clearUpcoming()
+        try await waitFor { started == "sc:2" && cancelled.count == 2 }
+        #expect(cancelled == ["sc:3", "sc:4"])
+        #expect(calls.count == 4)
+        #expect(p.preparedCount == 0)
+    }
+
+    @Test(arguments: [true, false])
+    func reorderingReusesItemsAndRespectsNewOrder(crossfade: Bool) async throws {
+        let url = try fixture()
+        let p = player()
+        p.crossfades = crossfade
+        defer { p.stop(); try? FileManager.default.removeItem(at: url) }
+        var calls: [String] = []
+        var started: [String] = []
+        p.onItemStarted = { started.append($0.song.id) }
+        p.externalStream = { song, _ in
+            calls.append(song.id)
+            return stream(song, url)
+        }
+        p.play(Array(songs.prefix(4)))
+        try await waitFor { p.preparedCount == 3 }
+        p.moveUpcoming(fromOffsets: IndexSet(integer: 2), toOffset: 0)
+        p.next()
+        try await waitFor { started.last == "sc:4" }
+        p.next()
+        try await waitFor { started.last == "sc:2" }
+        #expect(started == ["sc:1", "sc:4", "sc:2"])
+        #expect(calls.count == 4)
+    }
+
+    @Test func transientFailureRetriesOnceAndNoMatchSkipsOnNaturalEnd() async throws {
+        let url = try fixture()
+        let p = player()
+        p.crossfades = false
+        defer { p.stop(); try? FileManager.default.removeItem(at: url) }
+        var calls: [String: Int] = [:]
+        var started: [String] = []
+        p.onItemStarted = { started.append($0.song.id) }
+        p.externalStream = { song, _ in
+            calls[song.id, default: 0] += 1
+            if song.id == "sc:2" { throw SoundCloudError.noMatch }
+            if song.id == "sc:3", calls[song.id] == 1 { throw URLError(.timedOut) }
+            return stream(song, url)
+        }
+        p.play(Array(songs.prefix(3)))
+        try await waitFor { p.loadedItemCount == 2 }
+        #expect(p.unavailableUpcoming == [p.upcoming[0].id])
+        p.seek(to: 29)
+        try await waitFor { started.last == "sc:3" }
+        #expect(started == ["sc:1", "sc:3"])
+        #expect(calls == ["sc:1": 1, "sc:2": 1, "sc:3": 2])
+        #expect(p.unavailableUpcoming.isEmpty)
+    }
+
+    @Test func lowDataModeAndClientChangeDiscardOldLink() async throws {
+        let url = try fixture()
+        let p = player()
+        p.lowDataMode = { true }
+        defer { p.stop(); try? FileManager.default.removeItem(at: url) }
+        var calls: [String] = []
+        p.externalStream = { song, quality in
+            #expect(quality == .dataSaver)
+            calls.append(song.id)
+            return stream(song, url)
+        }
+        p.play(songs)
+        try await waitFor { p.preparedCount == 1 }
+        p.resetQueuePreparation()
+        try await waitFor { p.preparedCount == 1 }
+        #expect(calls == ["sc:1", "sc:2", "sc:2"])
+    }
+}

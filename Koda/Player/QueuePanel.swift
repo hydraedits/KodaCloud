@@ -57,7 +57,7 @@ struct QueuePanel: View {
             List {
                 Section {
                     ForEach(player.upcoming) { item in
-                        QueueRow(song: item.song)
+                        QueueRow(song: item.song, unavailable: player.unavailableUpcoming.contains(item.id))
                             .contentShape(.rect)
                             .onTapGesture {
                                 guard canInteract() else { return }
@@ -217,13 +217,14 @@ struct QueuePanel: View {
 
 private struct QueueRow: View {
     let song: Song
+    let unavailable: Bool
 
     var body: some View {
         HStack(spacing: 12) {
             ArtworkView(artwork: song.artwork, size: 44, cornerRadius: 6)
             VStack(alignment: .leading, spacing: 2) {
                 Text(song.title).font(.scaled(.subheadline).weight(.medium)).lineLimit(1)
-                Text(song.artistLine).font(.scaled(.caption)).foregroundStyle(Color.secondary).lineLimit(1)
+                Text(unavailable ? "Unavailable · Tap to retry" : song.artistLine).font(.scaled(.caption)).foregroundStyle(Color.secondary).lineLimit(1)
             }
             Spacer(minLength: 0)
         }

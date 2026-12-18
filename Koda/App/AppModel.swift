@@ -215,6 +215,7 @@ final class AppModel {
             return await LockScreenAnimatedArt.artwork(for: song, app: self)
         }
         connectAccounts()
+        soundCloud.onClientChanged = { [weak self] in self?.player.resetQueuePreparation() }
         player.externalStream = { [weak self] song, quality in
             guard let self else { throw CancellationError() }
             let client = self.soundCloud.client

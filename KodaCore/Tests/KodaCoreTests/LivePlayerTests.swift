@@ -29,6 +29,37 @@ struct LivePlayerTests {
         return (player, Array(radio.songs.prefix(4)))
     }
 
+    /// The app uses AudioStore, so exercise its range loader as well as direct SoundCloud playback.
+    @Test func skipsThroughMixedQueueWithBoundedCache() async throws {
+        let client = SoundCloudClient()
+        let samples = try await client.search("Kane Parsons Still Life")
+        let sample = try #require(samples.first { $0.id == "sc:1918400846" })
+        let (player, songs) = try await makePlayer()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = AudioStore(directory: directory)
+        defer { player.stop(); try? FileManager.default.removeItem(at: directory) }
+        player.audioStore = store
+        player.crossfades = true
+        player.externalStream = { song, quality in try await client.stream(for: song, quality: quality) }
+        var starts: [String] = []
+        player.onItemStarted = { starts.append($0.song.id) }
+        let tracks = [songs[0], songs[1], sample, songs[2]]
+        player.play(tracks)
+        try await waitFor("three prepared songs") {
+            player.preparedCount == 3 && (store.entry(songs[2].id)?.bytes ?? 0) >= CachingLoader.openingBytes
+        }
+        for song in tracks.dropFirst() where !song.isSoundCloud {
+            let bytes = try #require(store.entry(song.id)?.bytes)
+            #expect(bytes > 0 && bytes <= CachingLoader.openingBytes + 32 * 1024)
+        }
+        for song in tracks.dropFirst() {
+            player.next()
+            try await waitFor("prepared skip") { starts.last == song.id }
+        }
+        #expect(starts == tracks.map(\.id))
+        #expect(store.entry(sample.id) == nil)
+    }
+
     @Test func playsPreloadsAndAdvancesExactlyOnce() async throws {
         let (player, songs) = try await makePlayer()
         player.play(songs)

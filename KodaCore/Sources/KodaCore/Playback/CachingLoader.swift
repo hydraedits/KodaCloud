@@ -24,6 +24,11 @@ final class CachingLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked S
     private var taskEnd: Int64 = 0
     private var taskAccepted = false
     private var failure: Error?
+    private var rangeIgnored = false
+    private var preparing: Bool
+    // About eight seconds of 128 kbps AAC. Speculative items must not trigger
+    // the whole-file background fill, particularly on a cellular connection.
+    static let openingBytes: Int64 = 128 * 1024
 
     /// A waiting request this close ahead of the running one is left to it rather than
     /// starting a request of its own.
@@ -32,8 +37,9 @@ final class CachingLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked S
     private static let slice: Int64 = 512 * 1024
 
     /// Nil when the stream's length isn't known: without it the file can't be laid out.
-    init?(stream: ResolvedStream, song: Song?, store: AudioStore) {
+    init?(stream: ResolvedStream, song: Song?, store: AudioStore, preparing: Bool = false) {
         guard let length = stream.contentLength, length > 0 else { return nil }
+        self.preparing = preparing
         self.stream = stream
         self.length = length
         self.store = store
@@ -61,7 +67,17 @@ final class CachingLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked S
         let asset = AVURLAsset(url: URL(string: "koda-cache://audio/\(stream.videoId).m4a")!)
         asset.resourceLoader.setDelegate(self, queue: queue)
         objc_setAssociatedObject(asset, &loaderKey, self, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        if preparing { queue.async { [weak self] in self?.fetchIfNeeded() } }
         return asset
+    }
+
+    static func promote(_ asset: AVAsset) {
+        guard let loader = objc_getAssociatedObject(asset, &loaderKey) as? CachingLoader else { return }
+        loader.queue.async {
+            guard loader.preparing else { return }
+            loader.preparing = false
+            loader.serve()
+        }
     }
 
     // MARK: AVAssetResourceLoaderDelegate
@@ -115,10 +131,33 @@ final class CachingLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked S
 
     // MARK: Fetching
 
+    /// Fixed absolute windows, even when AVFoundation asks for the entire file.
+    /// Allow a small tail read for MP4 metadata. Other reads wait for promotion.
+    static func speculativeRange(_ gap: Range<Int64>, length: Int64) -> Range<Int64>? {
+        if gap.lowerBound < openingBytes { return gap.lowerBound..<min(openingBytes, gap.upperBound) }
+        if gap.lowerBound >= length - 32 * 1024 { return gap }
+        return nil
+    }
+
     private func fetchIfNeeded() {
         guard failure == nil else { return }
+        if preparing {
+            guard task == nil, !rangeIgnored else { return }
+            if let gap = store.firstGap(stream.videoId), gap.lowerBound < Self.openingBytes,
+               let opening = Self.speculativeRange(gap, length: length) {
+                start(opening)
+                return
+            }
+            for request in requests {
+                guard let offset = request.dataRequest?.currentOffset,
+                      let gap = store.firstGap(stream.videoId, from: offset),
+                      let range = Self.speculativeRange(gap, length: length) else { continue }
+                start(range)
+                return
+            }
+            return
+        }
         guard let needed = requests.compactMap({ $0.dataRequest?.currentOffset }).min() else {
-            // Nobody waiting: fill the song's gaps while there is no request running.
             if task == nil, let gap = store.firstGap(stream.videoId) { start(gap) }
             return
         }
@@ -147,6 +186,7 @@ final class CachingLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked S
             return true
         case 200:
             // The range was ignored and the whole file is coming.
+            rangeIgnored = true
             taskOffset = 0
             taskEnd = length
             return true
@@ -166,6 +206,13 @@ final class CachingLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked S
             taskAccepted = true
         }
         do {
+            if preparing, rangeIgnored, taskOffset + Int64(data.count) >= Self.openingBytes {
+                try store.write(data.prefix(Int(Self.openingBytes - taskOffset)), at: taskOffset, for: stream.videoId)
+                task.cancel()
+                self.task = nil
+                serve()
+                return
+            }
             try store.write(data, at: taskOffset, for: stream.videoId)
         } catch {
             fail(error)
