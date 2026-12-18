@@ -114,8 +114,8 @@ struct RootView: View {
                     if let video = model.videos.current { model.open(.video(video)) }
                 }
             } else {
-                MiniPlayer { showsNowPlaying = true }
-                    .matchedTransitionSource(id: "player", in: playerTransition)
+                // The zoom starts from the thumbnail, which grows into the player's cover (#77).
+                MiniPlayer(zoom: playerTransition) { showsNowPlaying = true }
             }
         })
         // The tabs stay where they are behind the player's zoom, as behind an album's (#77).
@@ -124,6 +124,7 @@ struct RootView: View {
             NowPlayingView()
                 .appEnvironment(model)
                 .navigationTransition(.zoom(sourceID: "player", in: playerTransition))
+                .background { PlayerZoomLineUp().frame(width: 0, height: 0) }
         }
         .onChange(of: model.isNowPlayingPresented) { _, shown in showsNowPlaying = shown }
         .onChange(of: showsNowPlaying) { _, shown in model.isNowPlayingPresented = shown }
