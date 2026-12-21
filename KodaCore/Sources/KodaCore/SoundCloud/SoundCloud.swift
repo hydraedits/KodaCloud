@@ -80,15 +80,24 @@ public struct SoundCloudVerification: Sendable {
     }
     public private(set) var id: UUID?
     public private(set) var blocked: Operation?
-    public init(pausedWrites: Bool = false) {
-        if pausedWrites { id = UUID(); blocked = .saveLikes }
-    }
+    private var blockedAt: Date?
+    public init() {}
 
-    public mutating func requireCheck(for request: URLRequest) {
+    public mutating func requireCheck(for request: URLRequest, at now: Date = Date()) {
         id = UUID()
+        blockedAt = now
         if request.httpMethod != "GET" { blocked = .saveLikes }
         else if request.url?.path != "/me" { blocked = .readLikes }
         else { blocked = .account }
+    }
+
+    /// A write challenge only pauses sending. Queued Likes retry on their own after a short
+    /// wait, as they did before #94, rather than waiting for the owner to verify by hand.
+    /// Account and Likes-list challenges still wait for a deliberate check.
+    public mutating func resumeWrites(now: Date = Date(), after wait: TimeInterval) -> Bool {
+        guard blocked == .saveLikes, let blockedAt, now.timeIntervalSince(blockedAt) >= wait else { return false }
+        self = SoundCloudVerification()
+        return true
     }
 
     // A new challenge is a sync status, never a reason to present or submit a sheet.
