@@ -164,6 +164,22 @@ struct QueuePreparationTests {
         #expect(!p.isSkippingRapidly && p.current == songs[5])
     }
 
+    @Test func ageDenialAdvancesOnceOrExplainsAtEnd() async throws {
+        let url = try fixture()
+        let p = player()
+        defer { p.stop(); try? FileManager.default.removeItem(at: url) }
+        p.externalStream = { song, _ in
+            if song.id == "sc:1" { throw StreamResolver.ageError }
+            return stream(song, url)
+        }
+        p.play(Array(songs.prefix(2)))
+        try await waitFor { p.current?.id == "sc:2" && p.phase == .ready }
+        #expect(p.wantsToPlay)
+        p.play([songs[0]])
+        try await waitFor { p.phase == .failed(StreamResolver.ageMessage) }
+        #expect(!p.wantsToPlay)
+    }
+
     @Test func repeatAndShuffleFollowQueueOrder() {
         var q = PlayQueue()
         q.replace(with: songs, startAt: 4)

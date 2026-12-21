@@ -331,6 +331,7 @@ public struct CommentsPage: Sendable {
 /// A video's stream: YouTube's HLS manifest, which AVPlayer plays as it is, every quality from
 /// 144p up, switching with the connection.
 public struct VideoStream: Sendable, Equatable {
+    public internal(set) var requiresAccount = false
     public var videoId: String
     public var url: URL
     public var isLive: Bool

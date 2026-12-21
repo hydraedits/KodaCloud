@@ -240,6 +240,7 @@ final class VideoPlayback {
             do {
                 let stream = try await music.videoStream(video.id)
                 guard !Task.isCancelled, current?.id == video.id else { return }
+                accountOnly = stream.requiresAccount
                 let item = AVPlayerItem(url: stream.url)
                 #if os(iOS)
                 item.externalMetadata = Self.metadata(for: video)
@@ -397,7 +398,14 @@ final class VideoPlayback {
     }
 
     /// Done with the video: the mini player's close button. Where it got to is kept.
+    private var accountOnly = false
+
+    func youTubeSessionChanged() {
+        if accountOnly { stop() }
+    }
+
     func stop() {
+        accountOnly = false
         finishCurrent()
         loading?.cancel()
         cancelAutoplay()

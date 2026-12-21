@@ -49,9 +49,17 @@ struct InnerTube: Sendable {
         try await call(.web, endpoint, payload, signing: signing)
     }
 
-    private func call(_ site: Site, _ endpoint: String, _ payload: [String: Any], signing: Signing) async throws -> JSON {
+    /// Only a fixed first-party player origin may receive the active channel's sign-in.
+    func accountPlayer(_ videoID: String, site: Site, timestamp: Int, scope: String) async throws -> JSON {
+        let payload = HistoryPing.playerPayload(videoId: videoID, cpn: HistoryPing.cpn(), signatureTimestamp: timestamp)
+        return try await call(site, "player", payload, signing: .required, expectedScope: scope)
+    }
+
+    private func call(_ site: Site, _ endpoint: String, _ payload: [String: Any], signing: Signing,
+                      expectedScope: String? = nil) async throws -> JSON {
         let ticket: AccountTicket?
         if signing == .anonymous { ticket = nil } else { ticket = await accounts.ticket() }
+        if let expectedScope, ticket?.cacheScope != expectedScope { throw MusicError.signedOut }
         if signing == .required, ticket?.cookies.sapisid == nil { throw MusicError.signedOut }
         var visitor = await identity.cached
         if visitor == nil { visitor = await identity.current() }
@@ -131,7 +139,7 @@ struct InnerTube: Sendable {
 }
 
 /// YouTube Music: browse, search, pages, radio and streams, signed in as `accounts`'
-/// active profile when there is one (see Account/). Streams are always resolved anonymously.
+/// active profile when there is one (see Account/). Playback starts anonymously.
 public final class YouTubeMusic: Sendable {
     let api: InnerTube
     let streams: StreamResolver
@@ -159,8 +167,8 @@ public final class YouTubeMusic: Sendable {
         let identity = VisitorIdentity(session: session, suite: defaultsSuite)
         self.accounts = accounts
         api = InnerTube(session: session, identity: identity, accounts: accounts)
-        streams = StreamResolver(session: session, identity: identity)
         signatures = PlayerSignatureTimestamp(session: session, suite: defaultsSuite)
+        streams = StreamResolver(api: api, signatures: signatures)
     }
 
     /// A cached page, kept per profile: signed in, pages carry the account's state

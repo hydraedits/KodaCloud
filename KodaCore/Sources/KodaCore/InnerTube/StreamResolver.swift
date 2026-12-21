@@ -16,6 +16,8 @@ public struct ResolvedStream: Sendable, Equatable {
     public var isDataSaver = false
     /// HLS is handed directly to AVFoundation, never to the progressive file cache.
     public var isHLS = false
+    /// Never write account-only audio into the shared offline store.
+    var requiresAccount = false
     /// Per-playback, in-memory playlist. Never stored in the resolver cache.
     var indexedPlaylist: String? = nil
 
@@ -34,13 +36,15 @@ public enum StreamQuality: String, CaseIterable, Sendable {
 ///
 /// One visionOS `/player` call under Koda's visitorData. Two refusals look
 /// alike from here and need the same answer, one replacement of the token:
-/// `/player` saying LOGIN_REQUIRED, and googlevideo serving the opening of the
+/// `/player` asking for bot verification, and googlevideo serving the opening of the
 /// file then 403 past it, which a single last-byte request catches before the
 /// player is handed a URL that would stall a minute in. A replacement that is
 /// refused too means the verdict is on the network, so it is not repeated.
 actor StreamResolver {
-    private let session: URLSession
-    private let identity: VisitorIdentity
+    private let api: InnerTube
+    private let signatures: PlayerSignatureTimestamp
+    private var session: URLSession { api.session }
+    private var identity: VisitorIdentity { api.identity }
     /// Both formats come from one `/player` answer, so both are kept and either is served.
     private struct Choices {
         var best: ResolvedStream
@@ -50,22 +54,37 @@ actor StreamResolver {
     }
 
     private var cache: [String: Choices] = [:]
-    private var inFlight: [String: Task<Choices, Error>] = [:]
+    private struct Request: Hashable {
+        let videoID: String
+        let scope: String
+    }
+    private var inFlight: [Request: Task<Choices, Error>] = [:]
     private var videoCache: [String: VideoStream] = [:]
 
-    init(session: URLSession, identity: VisitorIdentity) {
-        self.session = session
-        self.identity = identity
+    init(api: InnerTube, signatures: PlayerSignatureTimestamp) {
+        self.api = api
+        self.signatures = signatures
     }
 
     func resolve(_ videoId: String, quality: StreamQuality = .high) async throws -> ResolvedStream {
         if let cached = cache[videoId], cached.best.isFresh() { return cached.pick(quality) }
-        if let running = inFlight[videoId] { return try await running.value.pick(quality) }
-        let task = Task { try await self.fetch(videoId) }
-        inFlight[videoId] = task
-        defer { inFlight[videoId] = nil }
+        let key = Request(videoID: videoId, scope: await api.accounts.cacheScope)
+        let task: Task<Choices, Error>
+        if let running = inFlight[key] {
+            task = running
+        } else {
+            task = Task {
+                defer { inFlight[key] = nil }
+                return try await fetch(videoId, scope: key.scope)
+            }
+            inFlight[key] = task
+        }
         let choices = try await task.value
-        cache[videoId] = choices
+        if choices.best.requiresAccount {
+            guard await api.accounts.cacheScope == key.scope else { throw Self.ageError }
+        } else {
+            cache[videoId] = choices
+        }
         if cache.count > 200 { cache = cache.filter { $0.value.best.isFresh() } }
         return choices.pick(quality)
     }
@@ -77,32 +96,32 @@ actor StreamResolver {
     func resolveVideo(_ videoId: String) async throws -> VideoStream {
         if let cached = videoCache[videoId], cached.isFresh() { return cached }
         guard let token = await identity.current() else { throw MusicError.network }
-        var stream = try await videoAttempt(videoId, token: token)
+        let scope = await api.accounts.cacheScope
+        var stream = try await videoAttempt(videoId, token: token, scope: scope)
         if stream == nil {
             guard let fresh = await identity.replace(token), fresh != token else { throw MusicError.botCheck }
-            stream = try await videoAttempt(videoId, token: fresh)
+            stream = try await videoAttempt(videoId, token: fresh, scope: scope)
         }
         guard var stream else { throw MusicError.botCheck }
         // The manifest is a few KB; reading it names the qualities on offer.
         if let (data, response) = try? await session.data(from: stream.url), (response as? HTTPURLResponse)?.statusCode == 200 {
             stream.qualities = VideoStream.qualities(inMaster: String(decoding: data, as: UTF8.self))
         }
-        videoCache[videoId] = stream
+        if stream.requiresAccount {
+            guard await api.accounts.cacheScope == scope else { throw Self.ageError }
+        } else {
+            videoCache[videoId] = stream
+        }
         if videoCache.count > 100 { videoCache = videoCache.filter { $0.value.isFresh() } }
         return stream
     }
 
-    /// Nil for the bot check's two signatures: LOGIN_REQUIRED, and OK with nothing to stream.
-    private func videoAttempt(_ videoId: String, token: String) async throws -> VideoStream? {
-        let root = try await player(videoId, token: token)
-        let status = root["playabilityStatus"]["status"].string ?? ""
-        if status == "LOGIN_REQUIRED" { return nil }
-        if !status.isEmpty, status != "OK" {
-            throw MusicError.unplayable(root["playabilityStatus"]["reason"].nonEmpty)
-        }
+    private func videoAttempt(_ videoId: String, token: String, scope: String) async throws -> VideoStream? {
+        guard let (root, signed) = try await playback(videoId, token: token, scope: scope, video: true) else { return nil }
         guard let url = root["streamingData"]["hlsManifestUrl"].string.flatMap(URL.init(string:)) else { return nil }
         let expires = root["streamingData"]["expiresInSeconds"].double.map { Date().addingTimeInterval($0) }
         var stream = VideoStream(videoId: videoId, url: url, isLive: root["videoDetails"]["isLive"].bool ?? false, expiresAt: expires)
+        stream.requiresAccount = signed
         stream.storyboard = root["storyboards"]["playerStoryboardSpecRenderer"]["spec"].string.flatMap(VideoStoryboard.init(spec:))
         return stream
     }
@@ -114,14 +133,14 @@ actor StreamResolver {
         }
     }
 
-    private func fetch(_ videoId: String) async throws -> Choices {
+    private func fetch(_ videoId: String, scope: String) async throws -> Choices {
         guard let token = await identity.current() else { throw MusicError.network }
-        switch try await attempt(videoId, token: token) {
+        switch try await attempt(videoId, token: token, scope: scope) {
         case .stream(let stream):
             return stream
         case .refused:
             guard let fresh = await identity.replace(token), fresh != token else { throw MusicError.botCheck }
-            switch try await attempt(videoId, token: fresh) {
+            switch try await attempt(videoId, token: fresh, scope: scope) {
             case .stream(let stream): return stream
             case .refused: throw MusicError.botCheck
             }
@@ -133,19 +152,82 @@ actor StreamResolver {
         case refused
     }
 
-    private func attempt(_ videoId: String, token: String) async throws -> Attempt {
-        let root = try await player(videoId, token: token)
-        let status = root["playabilityStatus"]["status"].string ?? ""
-        if status == "LOGIN_REQUIRED" { return .refused }
-        if !status.isEmpty, status != "OK" {
-            throw MusicError.unplayable(root["playabilityStatus"]["reason"].nonEmpty)
+    static let ageMessage = "Age-restricted. Sign in to an eligible YouTube account."
+    static let ageError = MusicError.unplayable(ageMessage)
+
+    static func ageGate(_ status: JSON) -> Bool {
+        let code = status["status"].string
+        guard code != "OK" else { return false }
+        if code == "AGE_CHECK_REQUIRED" || code == "AGE_VERIFICATION_REQUIRED" ||
+            (status["desktopLegacyAgeGateReason"].int ?? 0) > 0 || status["ageGateRenderer"].isObject { return true }
+        let reason = (status["reason"].string ?? "").lowercased()
+        return ["confirm your age", "verify your age", "age-restricted", "age restricted", "18 years of age"]
+            .contains(where: reason.contains)
+    }
+
+    /// Only an explicit age gate permits an account request. No cookies go to
+    /// the anonymous player or media hosts. Denial never replaces the visitor.
+    private func playback(_ id: String, token: String, scope: String, video: Bool) async throws -> (JSON, Bool)? {
+        let root = try await player(id, token: token)
+        let status = root["playabilityStatus"]
+        if Self.ageGate(status) {
+            guard !scope.isEmpty, await api.accounts.cacheScope == scope else { throw Self.ageError }
+            let timestamp = await signatures.current()
+            let sites: [InnerTube.Site] = video ? [.web] : [.music, .web]
+            for site in sites {
+                try Task.checkCancellation()
+                let signed: JSON
+                do {
+                    signed = try await api.accountPlayer(id, site: site, timestamp: timestamp, scope: scope)
+                } catch MusicError.signedOut { throw Self.ageError }
+                guard await api.accounts.cacheScope == scope else { throw Self.ageError }
+                let verdict = signed["playabilityStatus"]
+                guard verdict["status"].string == "OK" else {
+                    if verdict["reason"].string?.localizedCaseInsensitiveContains("bot") == true { throw MusicError.botCheck }
+                    throw Self.ageError
+                }
+                if let returned = signed["videoDetails"]["videoId"].string, returned != id { throw MusicError.badResponse(200) }
+                if !video, Self.pickAudio(signed, videoId: id)?.url.scheme == "https" { return (signed, true) }
+                if signed["streamingData"]["hlsManifestUrl"].nonEmpty.flatMap(URL.init(string:))?.scheme == "https" {
+                    return (signed, true)
+                }
+            }
+            throw MusicError.unplayable("YouTube did not provide a playable format for this account.")
         }
-        // OK without streamingData is the bot check's other signature.
-        guard root["streamingData"].exists else { return .refused }
+        let code = status["status"].string ?? ""
+        if code == "LOGIN_REQUIRED" {
+            if let reason = status["reason"].nonEmpty, !reason.localizedCaseInsensitiveContains("bot") {
+                throw MusicError.unplayable("YouTube requires sign-in for this item.")
+            }
+            return nil
+        }
+        if !code.isEmpty, code != "OK" { throw MusicError.unplayable(status["reason"].nonEmpty) }
+        return root["streamingData"].exists ? (root, false) : nil
+    }
+
+    private func attempt(_ videoId: String, token: String, scope: String) async throws -> Attempt {
+        guard let (root, signed) = try await playback(videoId, token: token, scope: scope, video: false) else { return .refused }
         guard let stream = Self.pickAudio(root, videoId: videoId) else {
-            throw MusicError.unplayable("No playable audio")
+            guard signed, let url = root["streamingData"]["hlsManifestUrl"].nonEmpty.flatMap(URL.init(string:)) else {
+                throw MusicError.unplayable("No playable audio")
+            }
+            let hls = ResolvedStream(videoId: videoId, url: url, userAgent: Clients.browserUserAgent, itag: 0,
+                duration: root["videoDetails"]["lengthSeconds"].double,
+                expiresAt: root["streamingData"]["expiresInSeconds"].double.map { Date().addingTimeInterval($0) },
+                isHLS: true, requiresAccount: true)
+            return .stream(Choices(best: hls, light: hls))
         }
-        let choices = Choices(best: stream, light: Self.pickAudio(root, videoId: videoId, quality: .dataSaver) ?? stream)
+        var choices = Choices(best: stream, light: Self.pickAudio(root, videoId: videoId, quality: .dataSaver) ?? stream)
+        if signed {
+            guard choices.best.url.scheme == "https", choices.light.url.scheme == "https" else {
+                throw MusicError.badResponse(200)
+            }
+            choices.best.userAgent = Clients.browserUserAgent
+            choices.light.userAgent = Clients.browserUserAgent
+            choices.best.requiresAccount = true
+            choices.light.requiresAccount = true
+            return .stream(choices)
+        }
         if await identity.isVetted(token) { return .stream(choices) }
         switch await servesLastByte(stream) {
         case .some(false): return .refused
