@@ -70,12 +70,13 @@ struct SoundCloudSettingsView: View {
         } message: { Text("Your saved songs stay on this device.") }
         .sheet(isPresented: $signingIn) {
             let profile = app.roster.activeID
-            SoundCloudSignIn(profileID: profile, existingWebView: cloud.webSession?.webView,
-                             title: cloud.needsVerification ? "Verify SoundCloud" : "Sign in to SoundCloud") { token in
-                guard profile == app.roster.activeID else { throw CancellationError() }
-                try await cloud.connect(token: token)
+            if let session = cloud.webSession {
+                SoundCloudSignIn(session: session) { token, check in
+                    guard profile == app.roster.activeID, cloud.webSession === session else { throw CancellationError() }
+                    try await cloud.connect(token: token, checking: check)
+                }
+                .appEnvironment(app)
             }
-            .appEnvironment(app)
         }
         .onChange(of: cloud.needsVerification) { _, needed in if needed { signingIn = true } }
         .onAppear { if cloud.needsVerification { signingIn = true } }
@@ -85,39 +86,35 @@ struct SoundCloudSettingsView: View {
 
 /// The person signs in themselves; a validated website session closes the sheet automatically.
 private struct SoundCloudSignIn: View {
-    let profileID: UUID
-    let complete: (String) async throws -> Void
-    let title: String
+    let session: SoundCloudWebSession
+    let complete: (String, UUID?) async throws -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var webView: WKWebView
+    private var webView: WKWebView { session.webView }
     @State private var busy = false
     @State private var checkingSession = false
     @State private var finished = false
     @State private var attemptedTokens: Set<String> = []
     @State private var manualAttempt = 0
     @State private var message: String?
-    init(profileID: UUID, existingWebView: WKWebView? = nil, title: String = "Sign in to SoundCloud", complete: @escaping (String) async throws -> Void) {
-        self.profileID = profileID; self.complete = complete; self.title = title
-        let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = WKWebsiteDataStore(forIdentifier: profileID)
-        #if os(iOS)
-        // Keep SoundCloud's sign-in form within the iPhone's viewport.
-        configuration.defaultWebpagePreferences.preferredContentMode = .mobile
-        #endif
-        _webView = State(initialValue: existingWebView ?? WKWebView(frame: .zero, configuration: configuration))
-    }
+    @State private var triedVerification = false
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                if let message { Text(message).font(.footnote).padding().frame(maxWidth: .infinity).background(.bar) }
+                if let message = message ?? (session.needsVerification ? "Complete the slider, then tap Check if this stays open." : nil) {
+                    Text(message).font(.footnote).padding().frame(maxWidth: .infinity).background(.bar)
+                }
                 SoundCloudBrowser(webView: webView)
             }
-            .navigationTitle(title)
+            .navigationTitle(session.needsVerification ? "Verify SoundCloud" : "Sign in to SoundCloud")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     if busy {
                         ProgressView().accessibilityLabel("Connecting to SoundCloud")
+                    } else if session.needsVerification {
+                        Button("Check") { manualAttempt += 1 }
+                            .accessibilityLabel("Check SoundCloud verification")
                     } else if message != nil {
                         Button("Try Again") { manualAttempt += 1 }
                     }
@@ -142,29 +139,46 @@ private struct SoundCloudSignIn: View {
         guard !checkingSession, !finished else { return }
         checkingSession = true
         defer { checkingSession = false; busy = false }
-        let cookies = await webView.configuration.websiteDataStore.httpCookieStore.allCookies()
-        guard !Task.isCancelled else { return }
-        guard let host = webView.url?.host, ["soundcloud.com", "m.soundcloud.com", "www.soundcloud.com"].contains(host),
-              webView.url?.scheme == "https" else { return }
-        let tokens = SoundCloudRules.sessionTokens(from: cookies)
+        let check = session.verificationID
+        if let check {
+            // Wait for a real SoundCloud page. A manual check also handles challenges
+            // that never redirect. A repeated denial must not start a polling loop.
+            guard manual || !triedVerification else { return }
+            if manual {
+                busy = true; message = "Checking verification…"
+                do { try await session.returnToSoundCloud(for: check) }
+                catch {
+                    if !Task.isCancelled { message = "Couldn’t reach SoundCloud. Tap Check to retry." }
+                    return
+                }
+            }
+        }
+        guard SoundCloudRules.isAccountPage(webView.url), check == nil || !webView.isLoading else { return }
+        let tokens = await session.sessionTokens()
+        guard !Task.isCancelled, session.verificationID == check, SoundCloudRules.isAccountPage(webView.url) else { return }
         guard !tokens.isEmpty else {
-            if manual { message = "Sign in on SoundCloud. This window closes automatically when your account connects." }
+            if manual { message = "Sign in on SoundCloud to continue." }
             return
         }
-        // A rejected session waits for a new sign-in or an explicit retry, avoiding repeated requests.
-        let candidates = tokens.filter { manual || !attemptedTokens.contains($0) }
+        // A completed challenge need not change the account cookie.
+        let candidates = tokens.filter { manual || check != nil || !attemptedTokens.contains($0) }
         guard !candidates.isEmpty else { return }
-        busy = true; message = "Connecting to SoundCloud…"
+        if check != nil { triedVerification = true }
+        busy = true; message = check == nil ? "Connecting to SoundCloud…" : "Checking verification…"
         for token in candidates {
             guard !Task.isCancelled else { return }
             attemptedTokens.insert(token)
             do {
-                try await complete(token)
+                try await complete(token, check)
                 guard !Task.isCancelled else { return }
                 finished = true
                 dismiss()
                 return
             } catch is CancellationError {
+                message = nil
+                return
+            } catch SoundCloudError.verificationRequired {
+                message = check == nil ? nil : "SoundCloud still requires verification. Complete the slider and tap Check."
                 return
             } catch {
                 message = (error as? SoundCloudError)?.localizedDescription

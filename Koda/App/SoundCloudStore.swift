@@ -124,26 +124,23 @@ final class SoundCloudStore {
         try JSONEncoder().encode(state).write(to: file, options: .atomic)
     }
 
-    func connect(token: String) async throws {
-        guard let id = profileID else { throw SoundCloudError.signedOut }
-        let stamp = generation, session = webSession
-        let candidate = SoundCloudClient(token: token, accountWrite: { request in
-            guard let session else { throw SoundCloudError.signedOut }
-            return try await session.request(request)
-        }, accountRead: { request in
-            guard let session else { throw SoundCloudError.signedOut }
-            return try await session.request(request)
+    func connect(token: String, checking check: UUID?) async throws {
+        guard let id = profileID, let session = webSession, check == session.verificationID else { throw CancellationError() }
+        let stamp = generation
+        let candidate = SoundCloudClient(token: token, accountRead: { request in
+            try await session.request(request, checking: check)
         })
-        let owner = try await candidate.me()
+        let owner = try await (check == nil ? candidate.me() : candidate.verifyBrowserAccount())
         try Task.checkCancellation()
-        guard stamp == generation, id == profileID else { throw CancellationError() }
-        try SoundCloudKeychain.save(token, id)
-        webSession?.verified()
+        guard stamp == generation, id == profileID, session === webSession else { throw CancellationError() }
+        try session.confirm(check, owner: owner.id, expected: connected ? state.profile?.id : nil) {
+            try SoundCloudKeychain.save(token, id)
+        }
         // Never replay another SoundCloud account's offline likes against this one.
         if state.profile?.id != owner.id { state.mirror = AccountMirror(); writeFailure = nil }
         state.profile = owner; state.publicURL = owner.url.absoluteString
         publicURL = state.publicURL; accountName = owner.name; connected = true
-        if let session { client = makeClient(token: token, profile: id, stamp: stamp, session: session) }
+        client = makeClient(token: token, profile: id, stamp: stamp, session: session)
         try persist()
         // Account validation completes sign-in; importing a large library continues after dismissal.
         refresh?.cancel()
@@ -154,6 +151,7 @@ final class SoundCloudStore {
         guard let id = profileID else { return }
         writes?.cancel(); refresh?.cancel(); generation = UUID(); syncing = false; writeFailure = nil
         SoundCloudKeychain.remove(id)
+        webSession = SoundCloudWebSession(profile: id)
         client = SoundCloudClient(); connected = false
         message = "Disconnected. Saved songs remain on this device."
         notice = nil

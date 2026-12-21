@@ -72,8 +72,33 @@ public struct SoundCloudSnapshot: Sendable {
     }
 }
 
+/// A pending challenge only permits an explicit account check. Concurrent syncs,
+/// stale results and writes must all wait for the current check to succeed.
+public struct SoundCloudVerification: Sendable {
+    public private(set) var id: UUID?
+    public init() {}
+
+    public mutating func requireCheck() { id = UUID() }
+
+    public func permits(_ request: URLRequest, checking: UUID?) -> Bool {
+        guard id == checking else { return false }
+        return id == nil || (request.httpMethod == "GET" && request.url?.path == "/me")
+    }
+
+    public mutating func confirm(_ check: UUID?, owner: String, expected: String?) throws {
+        guard check == id else { throw CancellationError() }
+        if check != nil, let expected, owner != expected { throw SoundCloudError.signedOut }
+        id = nil
+    }
+}
+
 /// Shared parsing and matching rules are also used by the fixture tests.
 public enum SoundCloudRules {
+    public static func isAccountPage(_ url: URL?) -> Bool {
+        guard let url, url.scheme == "https", url.user == nil, url.password == nil, url.port == nil else { return false }
+        return ["soundcloud.com", "m.soundcloud.com", "www.soundcloud.com"].contains(url.host ?? "")
+    }
+
     /// Mobile sign-in sets a host-scoped cookie rather than the desktop domain cookie.
     public static func sessionTokens(from cookies: [HTTPCookie]) -> [String] {
         let hosts: Set<String> = ["soundcloud.com", "www.soundcloud.com", "m.soundcloud.com", "secure.soundcloud.com"]
@@ -267,7 +292,7 @@ public actor SoundCloudClient {
 
     private func api(_ path: String, query: [URLQueryItem] = [], method: String = "GET", authenticated: Bool = false,
                      anonymous: Bool = false, body: Data? = nil, decodeResponse: Bool = true,
-                     timeout: TimeInterval? = nil) async throws -> JSON {
+                     timeout: TimeInterval? = nil, browserCheck: Bool = false) async throws -> JSON {
         let host = method != "GET" && token.flatMap(SoundCloudRules.sessionClientID) != nil ? "api-mobi.soundcloud.com" : "api-v2.soundcloud.com"
         guard var url = URLComponents(string: path.hasPrefix("https:") ? path : "https://" + host + path),
               url.scheme == "https", url.host == host, url.user == nil, url.password == nil, url.port == nil else { throw SoundCloudError.incomplete }
@@ -295,7 +320,11 @@ public actor SoundCloudClient {
             }
             if let requestToken { request.setValue("OAuth " + requestToken, forHTTPHeaderField: "Authorization") }
             var data: Data, status: Int
-            if authenticated, method != "GET", let accountWrite {
+            if browserCheck {
+                guard authenticated, method == "GET", path == "/me", let accountRead else { throw SoundCloudError.verificationRequired }
+                let result = try await accountRead(request)
+                data = result.data; status = result.status
+            } else if authenticated, method != "GET", let accountWrite {
                 let result = try await accountWrite(request)
                 data = result.data; status = result.status
             } else {
@@ -304,12 +333,12 @@ public actor SoundCloudClient {
             }
             // Some account reads require the same verified browser context as writes.
             // Public search, streams and arbitrary API paths never enter this transport.
-            if status == 403, requestToken != nil, method == "GET", let accountRead,
+            if !browserCheck, status == 403, requestToken != nil, method == "GET", let accountRead,
                url.path == "/me" || url.path.range(of: #"^/users/[0-9]+/track_likes$"#, options: .regularExpression) != nil {
                 let result = try await accountRead(request)
                 data = result.data; status = result.status
             }
-            if status == 401, let requestToken, sessionRefresh != nil, attempt == 0 {
+            if !browserCheck, status == 401, let requestToken, sessionRefresh != nil, attempt == 0 {
                 try await renewSession(replacing: requestToken)
                 continue
             }
@@ -336,6 +365,11 @@ public actor SoundCloudClient {
               value["kind"].string == "user" else { throw SoundCloudError.invalidProfile }
         return SoundCloudProfile(id: String(id), name: value["username"].string ?? "SoundCloud", url: link,
                                  reportedLikes: value["track_likes_count"].int ?? value["likes_count"].int)
+    }
+
+    /// A successful URLSession read alone says nothing about the browser's challenge.
+    public func verifyBrowserAccount() async throws -> SoundCloudProfile {
+        try profile(await api("/me", authenticated: true, browserCheck: true))
     }
 
     public func me() async throws -> SoundCloudProfile { try profile(await api("/me", authenticated: true)) }

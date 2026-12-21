@@ -58,7 +58,7 @@ Settings → About shows the installed version and build together (for example, 
 Published iPhone builds appear in the [KodaCloud SideStore source](https://raw.githubusercontent.com/hydraedits/KodaCloud/sidestore/source.json). See [SideStore updates](docs/sidestore.md) for setup and publication. Adding the source uses no App ID; update over the existing app with the same Apple Account and unchanged bundle identities. Signing refresh and installing a new published version are separate actions.
 
 - Authentication uses SoundCloud's website session and undocumented web API. It can require reconnecting when SoundCloud changes or expires the session. No Artist Pro developer app is embedded; no token is sent to Cloudflare or this repository.
-- Account changes use the signed-in browser session. If SoundCloud requires verification, complete it in the Verify SoundCloud window before syncing again; pending Likes remain saved.
+- Account changes use the signed-in browser session. Complete the slider yourself in Verify SoundCloud. If the page stays open, tap Check. SoundCloud must confirm the same account before sync resumes. Cancelling or failing the check leaves pending Likes saved.
 - This does not unlock Go+ tracks or manufacture lossless audio. Available quality depends on the account and provider.
 - SoundCloud downloads, offline caching and radio are not included; the existing YouTube versions remain available.
 - Full CarPlay browsing is not implemented or verified.
