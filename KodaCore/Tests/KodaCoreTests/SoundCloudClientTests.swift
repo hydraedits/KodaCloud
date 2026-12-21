@@ -370,12 +370,26 @@ private final class SoundCloudFixtureProtocol: URLProtocol, @unchecked Sendable 
 }
 
 @Suite struct SoundCloudVerificationTests {
-    @Test func pausedWritesStayPausedOnRelaunchWithANewCheckID() {
-        let first = SoundCloudVerification(pausedWrites: true)
-        let restored = SoundCloudVerification(pausedWrites: true)
-        #expect(restored.blocked == .saveLikes)
-        #expect(first.id != restored.id)
-        #expect(!restored.shouldCheckAccount(manual: false))
+    @Test func aWriteChallengeResumesOnItsOwnAfterAWait() {
+        var write = URLRequest(url: URL(string: "https://api-v2.soundcloud.com/users/7/track_likes/42")!)
+        write.httpMethod = "PUT"
+        let start = Date()
+        var verification = SoundCloudVerification()
+        verification.requireCheck(for: write, at: start)
+        let early = verification.resumeWrites(now: start.addingTimeInterval(59), after: 60)
+        #expect(!early)
+        #expect(!verification.permits(write, checking: nil))
+        let due = verification.resumeWrites(now: start.addingTimeInterval(60), after: 60)
+        #expect(due)
+        #expect(verification.id == nil && verification.blocked == nil)
+        #expect(verification.permits(write, checking: nil))
+        // Account and Likes-list challenges still wait for a deliberate check.
+        for path in ["/me", "/users/7/track_likes"] {
+            var other = SoundCloudVerification()
+            other.requireCheck(for: URLRequest(url: URL(string: "https://api-v2.soundcloud.com" + path)!), at: start)
+            let resumed = other.resumeWrites(now: start.addingTimeInterval(600), after: 60)
+            #expect(!resumed && other.blocked != nil)
+        }
     }
 
     @Test func verificationOnlyOpensPublicSoundCloudTrackLinks() {
