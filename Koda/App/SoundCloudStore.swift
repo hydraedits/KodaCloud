@@ -8,6 +8,7 @@ private nonisolated struct SoundCloudState: Codable {
     var profile: SoundCloudProfile?
     var publicURL = ""
     var mirror = AccountMirror()
+    var pausedWrites: Bool?
     var lastSync: Date?
 }
 
@@ -64,6 +65,10 @@ final class SoundCloudStore {
     @ObservationIgnored private var lastSyncAttempt: Date?
 
     var pendingCount: Int { state.mirror.pending.count }
+    var pendingTrackURL: URL? {
+        guard case .liked(let song, _)? = state.mirror.pending.first, song.isSoundCloud else { return nil }
+        return SoundCloudRules.verificationTrackURL(song.shareURL)
+    }
     var remoteProfile: SoundCloudProfile? { state.profile }
     private var file: URL? { directory?.appending(path: "soundcloud.json") }
 
@@ -74,9 +79,9 @@ final class SoundCloudStore {
         profileID = profile; self.directory = directory; self.library = library
         state = file.flatMap { try? Data(contentsOf: $0) }.flatMap { try? JSONDecoder().decode(SoundCloudState.self, from: $0) } ?? SoundCloudState()
         publicURL = state.publicURL; accountName = state.profile?.name; lastSync = state.lastSync
-        let session = SoundCloudWebSession(profile: profile)
-        webSession = session
         let token = SoundCloudKeychain.read(profile)
+        let session = SoundCloudWebSession(profile: profile, pausedWrites: token != nil && state.pausedWrites == true)
+        webSession = session
         connected = token != nil
         client = makeClient(token: token, profile: profile, stamp: generation, session: session)
         syncIfDue()
@@ -132,18 +137,42 @@ final class SoundCloudStore {
         let candidate = SoundCloudClient(token: token, accountRead: { request in
             try await session.request(request, checking: check)
         })
-        let owner = try await (check == nil ? candidate.me() : candidate.verifyBrowserAccount())
+        let captured = state.mirror.pending
+        let snapshot: SoundCloudSnapshot?
+        let owner: SoundCloudProfile
+        if check != nil, session.blockedOperation == .saveLikes {
+            guard let expected = state.profile?.id else { throw SoundCloudError.signedOut }
+            let incoming = try await candidate.verifyBrowserLikes(expectedOwner: expected)
+            snapshot = incoming
+            owner = incoming.profile
+        } else {
+            snapshot = nil
+            owner = try await (check == nil ? candidate.me() : candidate.verifyBrowserAccount())
+        }
         try Task.checkCancellation()
         guard stamp == generation, id == profileID, session === webSession else { throw CancellationError() }
-        try session.confirm(check, owner: owner.id, expected: connected ? state.profile?.id : nil) {
+        try session.confirm(check, owner: owner.id, expected: connected || pendingCount > 0 ? state.profile?.id : nil) {
             try SoundCloudKeychain.save(token, id)
         }
         // Never replay another SoundCloud account's offline likes against this one.
         if state.profile?.id != owner.id { state.mirror = AccountMirror(); writeFailure = nil }
+        snapshot?.confirmPendingLikes(in: &state.mirror, captured: captured)
+        state.pausedWrites = nil
         state.profile = owner; state.publicURL = owner.url.absoluteString
         publicURL = state.publicURL; accountName = owner.name; connected = true
         client = makeClient(token: token, profile: id, stamp: stamp, session: session)
         try persist()
+        if snapshot != nil {
+            // A successful /me does not prove permission to save Likes. Wait for the
+            // actual queue before dismissing, and stop on the first refusal.
+            await scheduleWrites().value
+            try Task.checkCancellation()
+            guard stamp == generation, session === webSession else { throw CancellationError() }
+            if needsVerification { throw SoundCloudError.verificationRequired }
+            guard pendingCount == 0 else { throw SoundCloudError.network }
+            message = nil
+            return
+        }
         // Account validation completes sign-in; importing a large library continues after dismissal.
         refresh?.cancel()
         refresh = Task { [weak self] in await self?.sync() }
@@ -191,12 +220,17 @@ final class SoundCloudStore {
         for change in state.mirror.pending {
             guard stamp == generation, !Task.isCancelled, !needsVerification, case .liked(let song, let on) = change, let trackID = song.soundCloudID else { return }
             do {
+                guard state.mirror.pending.contains(change) else { continue }
                 try await client.setLiked(trackID: trackID, userID: owner.id, liked: on)
                 guard stamp == generation else { return }
                 state.mirror.sent(change)
                 try persist()
             } catch {
                 if stamp == generation, !Task.isCancelled {
+                    if webSession?.blockedOperation == .saveLikes {
+                        state.pausedWrites = true
+                        try? persist()
+                    }
                     let reason = (error as? SoundCloudError)?.localizedDescription ?? "SoundCloud could not be reached. Please try again."
                     writeFailure = reason
                     message = "\(reason) Your account changes are saved here and will retry on the next sync."

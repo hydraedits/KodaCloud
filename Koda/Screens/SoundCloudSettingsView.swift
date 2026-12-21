@@ -80,7 +80,7 @@ struct SoundCloudSettingsView: View {
         .sheet(isPresented: $signingIn) {
             let profile = app.roster.activeID
             if let session = cloud.webSession {
-                SoundCloudSignIn(session: session) { token, check in
+                SoundCloudSignIn(session: session, pendingTrack: cloud.pendingTrackURL) { token, check in
                     guard profile == app.roster.activeID, cloud.webSession === session else { throw CancellationError() }
                     try await cloud.connect(token: token, checking: check)
                 }
@@ -96,6 +96,7 @@ struct SoundCloudSettingsView: View {
 /// The person signs in themselves; a validated website session closes the sheet automatically.
 private struct SoundCloudSignIn: View {
     let session: SoundCloudWebSession
+    let pendingTrack: URL?
     let complete: (String, UUID?) async throws -> Void
     @Environment(\.dismiss) private var dismiss
     private var webView: WKWebView { session.webView }
@@ -109,8 +110,17 @@ private struct SoundCloudSignIn: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                if let message = message ?? (session.needsVerification ? "Complete the slider, then tap Check." : nil) {
-                    Text(message).font(.footnote).padding().frame(maxWidth: .infinity).background(.bar)
+                if let status = message ?? (session.needsVerification ? "Complete any verification on SoundCloud, then tap Check." : nil) {
+                    VStack(spacing: 8) {
+                        Text(status)
+                        if session.needsVerification && !busy {
+                            Button(pendingTrack == nil ? "Open SoundCloud Likes" : "Open pending track on SoundCloud") {
+                                message = nil
+                                session.openWebsite(track: pendingTrack)
+                            }
+                        }
+                    }
+                    .font(.footnote).padding().frame(maxWidth: .infinity).background(.bar)
                 }
                 SoundCloudBrowser(webView: webView)
             }
@@ -151,9 +161,9 @@ private struct SoundCloudSignIn: View {
         let check = session.verificationID
         if let check {
             busy = true; message = "Checking verification…"
-            do { try await session.returnToSoundCloud(for: check) }
+            do { try await session.waitForSoundCloud(for: check) }
             catch {
-                if !Task.isCancelled { message = "Couldn’t reach SoundCloud. Tap Check to retry." }
+                if !Task.isCancelled { message = "Finish verification on SoundCloud before checking again." }
                 return
             }
         }
@@ -181,11 +191,14 @@ private struct SoundCloudSignIn: View {
                 message = nil
                 return
             } catch SoundCloudError.verificationRequired {
-                message = check == nil ? nil : "SoundCloud still requires verification. You can cancel and try later."
+                message = session.blockedOperation == .saveLikes
+                    ? "SoundCloud still needs verification to save Likes. Unsent changes are queued."
+                    : "Complete verification on SoundCloud, then tap Check."
                 return
             } catch {
                 message = (error as? SoundCloudError)?.localizedDescription
                     ?? "SoundCloud could not confirm the connection. Try again."
+                if session.verificationID != check { return }
             }
         }
     }

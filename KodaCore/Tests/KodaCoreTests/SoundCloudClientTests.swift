@@ -158,6 +158,26 @@ private final class SoundCloudFixtureProtocol: URLProtocol, @unchecked Sendable 
         #expect(await renewals.count == 0)
     }
 
+    @Test func verifiedReadOnlySettlesAlreadyConfirmedLikes() async throws {
+        let browser = BrowserReads()
+        let client = recoveryClient("success", renewals: Renewals(), browser: browser, token: "fixture-session")
+        var mirror = AccountMirror()
+        for id in [1443, 1501, 1502, 1503] {
+            mirror.queue(.liked(Song(id: "sc:\(id)", title: "Fixture", artistLine: "Test"), true))
+        }
+        let captured = mirror.pending
+        let snapshot = try await client.verifyBrowserLikes(expectedOwner: "7")
+        snapshot.confirmPendingLikes(in: &mirror, captured: captured)
+        #expect(mirror.pending == Array(captured.dropFirst()))
+        #expect(await browser.requests.map { $0.url?.path } == ["/me"])
+    }
+
+    @Test func verificationRejectsOtherOwnersAndPartialLists() async {
+        let client = recoveryClient("partial", renewals: Renewals(), browser: BrowserReads(), token: "fixture-session")
+        await #expect(throws: SoundCloudError.signedOut) { try await client.verifyBrowserLikes(expectedOwner: "8") }
+        await #expect(throws: SoundCloudError.requestFailed(503)) { try await client.verifyBrowserLikes(expectedOwner: "7") }
+    }
+
     @Test func verificationNeverRenewsOrFallsBackAfterDenial() async {
         let browser = BrowserReads(requiresFreshToken: true), renewals = Renewals()
         let client = recoveryClient("success", renewals: renewals, browser: browser)
@@ -350,6 +370,24 @@ private final class SoundCloudFixtureProtocol: URLProtocol, @unchecked Sendable 
 }
 
 @Suite struct SoundCloudVerificationTests {
+    @Test func pausedWritesStayPausedOnRelaunchWithANewCheckID() {
+        let first = SoundCloudVerification(pausedWrites: true)
+        let restored = SoundCloudVerification(pausedWrites: true)
+        #expect(restored.blocked == .saveLikes)
+        #expect(first.id != restored.id)
+        #expect(!restored.shouldCheckAccount(manual: false))
+    }
+
+    @Test func verificationOnlyOpensPublicSoundCloudTrackLinks() {
+        let valid = URL(string: "https://soundcloud.com/fixture-artist/test_song")
+        #expect(SoundCloudRules.verificationTrackURL(valid) == valid)
+        for url in ["https://soundcloud.com.invalid/a/b", "http://soundcloud.com/a/b",
+                    "https://soundcloud.com/a/b?secret=value", "https://soundcloud.com/a/b/c",
+                    "https://soundcloud.com/a/b%2Fc", "https://name@soundcloud.com/a/b"] {
+            #expect(SoundCloudRules.verificationTrackURL(URL(string: url)) == nil)
+        }
+    }
+
     @Test func onlyTheCurrentBrowserCheckCanResumeWrites() throws {
         let me = URLRequest(url: URL(string: "https://api-v2.soundcloud.com/me")!)
         var write = URLRequest(url: URL(string: "https://api-v2.soundcloud.com/users/7/track_likes/42")!)

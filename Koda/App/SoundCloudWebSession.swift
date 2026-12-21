@@ -15,25 +15,37 @@ final class SoundCloudWebSession {
     // has a window rather than creating the browser during AppModel initialization.
     @ObservationIgnored private(set) lazy var webView: WKWebView = {
         let configuration = WKWebViewConfiguration()
+        configuration.mediaTypesRequiringUserActionForPlayback = .all
         configuration.websiteDataStore = WKWebsiteDataStore(forIdentifier: profile)
         #if os(iOS)
         configuration.defaultWebpagePreferences.preferredContentMode = .mobile
         #endif
         return WKWebView(frame: .zero, configuration: configuration)
     }()
-    private var verification = SoundCloudVerification()
+    private var verification: SoundCloudVerification
     var verificationID: UUID? { verification.id }
     var blockedOperation: SoundCloudVerification.Operation? { verification.blocked }
     func shouldCheckAccount(manual: Bool) -> Bool { verification.shouldCheckAccount(manual: manual) }
     var needsVerification: Bool { verificationID != nil }
 
-    init(profile: UUID) {
+    init(profile: UUID, pausedWrites: Bool = false) {
         self.profile = profile
+        verification = SoundCloudVerification(pausedWrites: pausedWrites)
     }
 
     func openSignIn() {
-        guard !needsVerification else { return }
+        if needsVerification {
+            if webView.url == nil { openWebsite(track: nil) }
+            return
+        }
         webView.load(URLRequest(url: URL(string: "https://soundcloud.com/signin")!))
+    }
+
+    // Only navigate on a deliberate action. Keep the website and its verification UI together.
+    func openWebsite(track: URL?) {
+        guard needsVerification else { return }
+        let page = SoundCloudRules.verificationTrackURL(track) ?? URL(string: "https://soundcloud.com/you/likes")!
+        webView.load(URLRequest(url: page, cachePolicy: .reloadIgnoringLocalCacheData))
     }
 
     func confirm(_ check: UUID?, owner: String, expected: String?, save: () throws -> Void) throws {
@@ -43,13 +55,9 @@ final class SoundCloudWebSession {
         verification = confirmed
     }
 
-    /// A challenge can remain on its own domain after the person finishes it.
-    /// Only leave that page on explicit request. A page load alone never verifies the account.
-    func returnToSoundCloud(for check: UUID) async throws {
+    func waitForSoundCloud(for check: UUID) async throws {
         guard check == verificationID else { throw CancellationError() }
-        if !trustedPage {
-            webView.load(URLRequest(url: URL(string: "https://soundcloud.com/")!, cachePolicy: .reloadIgnoringLocalCacheData))
-        }
+        guard trustedPage || webView.isLoading else { throw SoundCloudError.verificationRequired }
         try await waitForPage()
         guard check == verificationID else { throw CancellationError() }
     }
@@ -104,7 +112,8 @@ final class SoundCloudWebSession {
            challenge.scheme == "https", challenge.user == nil, challenge.password == nil, challenge.port == nil,
            challenge.host == "captcha-delivery.com" || challenge.host?.hasSuffix(".captcha-delivery.com") == true {
             verification.requireCheck(for: request)
-            webView.load(URLRequest(url: challenge))
+            // Do not replace the website with a standalone challenge URL. SoundCloud
+            // owns the verification UI and the callback in this same browser session.
             throw SoundCloudError.verificationRequired
         }
         return SoundCloudAccountResponse(data: data, status: status)

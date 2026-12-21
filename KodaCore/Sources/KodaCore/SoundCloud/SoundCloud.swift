@@ -80,7 +80,9 @@ public struct SoundCloudVerification: Sendable {
     }
     public private(set) var id: UUID?
     public private(set) var blocked: Operation?
-    public init() {}
+    public init(pausedWrites: Bool = false) {
+        if pausedWrites { id = UUID(); blocked = .saveLikes }
+    }
 
     public mutating func requireCheck(for request: URLRequest) {
         id = UUID()
@@ -111,6 +113,14 @@ public enum SoundCloudRules {
     public static func isAccountPage(_ url: URL?) -> Bool {
         guard let url, url.scheme == "https", url.user == nil, url.password == nil, url.port == nil else { return false }
         return ["soundcloud.com", "m.soundcloud.com", "www.soundcloud.com"].contains(url.host ?? "")
+    }
+
+    /// Never navigate to arbitrary URLs from track metadata or copy private link parameters.
+    public static func verificationTrackURL(_ url: URL?) -> URL? {
+        guard let url, isAccountPage(url), url.query == nil, url.fragment == nil,
+              url.path(percentEncoded: true).range(of: #"^/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+$"#,
+                                                   options: .regularExpression) != nil else { return nil }
+        return url
     }
 
     /// Mobile sign-in sets a host-scoped cookie rather than the desktop domain cookie.
@@ -402,6 +412,17 @@ public actor SoundCloudClient {
         let owner: SoundCloudProfile
         if let publicProfile { owner = try profile(await api("/resolve", query: [.init(name: "url", value: try SoundCloudRules.profileURL(publicProfile).absoluteString)])) }
         else { owner = try await me() }
+        return try await likes(of: owner)
+    }
+
+    /// Use the verified browser owner for every page. No writes until the whole read succeeds.
+    public func verifyBrowserLikes(expectedOwner: String) async throws -> SoundCloudSnapshot {
+        let owner = try await verifyBrowserAccount()
+        guard owner.id == expectedOwner else { throw SoundCloudError.signedOut }
+        return try await likes(of: owner)
+    }
+
+    private func likes(of owner: SoundCloudProfile) async throws -> SoundCloudSnapshot {
         let expected = "/users/\(owner.id)/track_likes"
         var page: String? = expected + "?limit=200&linked_partitioning=1"
         var visited = Set<String>(), seen = Set<String>(), songs: [Song] = [], likeDates: [String: Date] = [:]
