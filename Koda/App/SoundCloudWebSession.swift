@@ -28,10 +28,12 @@ final class SoundCloudWebSession {
     func shouldCheckAccount(manual: Bool) -> Bool { verification.shouldCheckAccount(manual: manual) }
     var needsVerification: Bool { verificationID != nil }
 
-    init(profile: UUID, pausedWrites: Bool = false) {
+    init(profile: UUID) {
         self.profile = profile
-        verification = SoundCloudVerification(pausedWrites: pausedWrites)
+        verification = SoundCloudVerification()
     }
+
+    func resumeWritesIfDue(after wait: TimeInterval) -> Bool { verification.resumeWrites(after: wait) }
 
     func openSignIn() {
         if needsVerification {

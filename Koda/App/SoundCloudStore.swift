@@ -8,7 +8,6 @@ private nonisolated struct SoundCloudState: Codable {
     var profile: SoundCloudProfile?
     var publicURL = ""
     var mirror = AccountMirror()
-    var pausedWrites: Bool?
     var lastSync: Date?
 }
 
@@ -80,7 +79,8 @@ final class SoundCloudStore {
         state = file.flatMap { try? Data(contentsOf: $0) }.flatMap { try? JSONDecoder().decode(SoundCloudState.self, from: $0) } ?? SoundCloudState()
         publicURL = state.publicURL; accountName = state.profile?.name; lastSync = state.lastSync
         let token = SoundCloudKeychain.read(profile)
-        let session = SoundCloudWebSession(profile: profile, pausedWrites: token != nil && state.pausedWrites == true)
+        // A write challenge is not remembered across launches: queued Likes retry on start.
+        let session = SoundCloudWebSession(profile: profile)
         webSession = session
         connected = token != nil
         client = makeClient(token: token, profile: profile, stamp: generation, session: session)
@@ -157,7 +157,6 @@ final class SoundCloudStore {
         // Never replay another SoundCloud account's offline likes against this one.
         if state.profile?.id != owner.id { state.mirror = AccountMirror(); writeFailure = nil }
         snapshot?.confirmPendingLikes(in: &state.mirror, captured: captured)
-        state.pausedWrites = nil
         state.profile = owner; state.publicURL = owner.url.absoluteString
         publicURL = state.publicURL; accountName = owner.name; connected = true
         client = makeClient(token: token, profile: id, stamp: stamp, session: session)
@@ -198,6 +197,7 @@ final class SoundCloudStore {
         }
         state.mirror.queue(change)
         do { try persist() } catch { message = "The account change could not be saved. Please try again."; return }
+        resumeBlockedWrites()
         if !needsVerification { _ = scheduleWrites() }
     }
 
@@ -227,10 +227,6 @@ final class SoundCloudStore {
                 try persist()
             } catch {
                 if stamp == generation, !Task.isCancelled {
-                    if webSession?.blockedOperation == .saveLikes {
-                        state.pausedWrites = true
-                        try? persist()
-                    }
                     let reason = (error as? SoundCloudError)?.localizedDescription ?? "SoundCloud could not be reached. Please try again."
                     writeFailure = reason
                     message = "\(reason) Your account changes are saved here and will retry on the next sync."
@@ -241,6 +237,12 @@ final class SoundCloudStore {
         if stamp == generation, state.mirror.pending.isEmpty { writeFailure = nil }
     }
 
+    // The owner wants Likes to send on their own, as they did before #94. After SoundCloud
+    // challenges a write, the next Like, sync or return to the app tries the queue again,
+    // at most once a minute. Verifying in Settings stays available but is never required.
+    private static let writeRetryWait: TimeInterval = 60
+    private func resumeBlockedWrites() { _ = webSession?.resumeWritesIfDue(after: Self.writeRetryWait) }
+
     func syncIfDue() {
         // Returning to the app or opening Likes checks for changes. A brief cooldown
         // also bounds retries after a failure; pulling to refresh bypasses it.
@@ -250,6 +252,7 @@ final class SoundCloudStore {
     }
 
     func sync() async {
+        resumeBlockedWrites()
         guard !Task.isCancelled, !syncing, canRefreshLikes, let library else { return }
         lastSyncAttempt = Date()
         syncing = true; message = nil; notice = nil
