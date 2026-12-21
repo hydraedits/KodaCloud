@@ -3,7 +3,15 @@ name: Build
 on:
   push:
     branches: [main, beta]
+  # A pull request that only changes docs skips the build: there are few Xcode 27 machines, and a
+  # docs PR holding one left app PRs queued until GitHub cancelled them. Main still builds every
+  # push, so each commit there keeps its own IPA. Nothing on main requires these checks to pass;
+  # if that changes, a skipped run would leave docs PRs waiting for a check that never comes.
   pull_request:
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.github/ISSUE_TEMPLATE/**'
   workflow_dispatch:
 
 concurrency:
