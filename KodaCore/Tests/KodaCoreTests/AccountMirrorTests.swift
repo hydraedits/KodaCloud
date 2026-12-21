@@ -227,6 +227,27 @@ import Testing
         #expect(mirror.settling.isEmpty)
     }
 
+    @Test func aSentLikeTheAccountNeverShowsLeavesOnceItSettles() {
+        let library = Library(directory: nil)
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        var mirror = AccountMirror()
+        library.reconcile(with: AccountLibrary(liked: [a]), mirror: &mirror, at: start)
+        library.setLiked(b, true)
+        mirror.queue(.liked(b, true))
+        mirror.sent(.liked(b, true), at: start)
+        // Unliked on the account before any read showed it: kept while it may still be on its way.
+        library.reconcile(with: AccountLibrary(liked: [a]), mirror: &mirror, at: start + 60, settleTime: 120)
+        #expect(library.isLiked(b))
+        library.reconcile(with: AccountLibrary(liked: [a]), mirror: &mirror, at: start + 121, settleTime: 120)
+        #expect(!library.isLiked(b))
+        #expect(library.isLiked(a))
+        #expect(mirror.settling.isEmpty && mirror.pending.isEmpty)
+        // A Like made here and never sent stays.
+        library.setLiked(c, true)
+        library.reconcile(with: AccountLibrary(liked: [a]), mirror: &mirror, at: start + 600, settleTime: 120)
+        #expect(library.isLiked(c))
+    }
+
     @Test func aCompleteReadAcknowledgesAnUnlikeEvenWhenTheWriteReplyWasAmbiguous() {
         var mirror = AccountMirror()
         mirror.queue(.liked(a, false))

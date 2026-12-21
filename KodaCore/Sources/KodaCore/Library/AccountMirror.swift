@@ -110,17 +110,25 @@ public struct AccountMirror: Codable, Sendable, Equatable {
         return Set(changes.filter { $0.target.kind == kind && $0.isOn == adding }.map(\.target.id))
     }
 
-    /// Forget the settling changes this read shows, and those past `settleTime`.
-    mutating func settle(with account: AccountLibrary, at now: Date) {
+    /// Forget the settling changes this read shows, and those past `settleTime`. Returns the
+    /// additions forgotten unshown: the account took them and no longer holds them, so a sync
+    /// removes them here too, even when no read ever showed them (#94).
+    @discardableResult
+    mutating func settle(with account: AccountLibrary, at now: Date,
+                         after settleTime: TimeInterval = Self.settleTime) -> [LibraryChange.Kind: Set<String>] {
         let held: [LibraryChange.Kind: Set<String>] = [
             .liked: Set(account.liked.map(\.id)), .album: Set(account.albums.map(\.id)),
             .playlist: Set(account.playlists.map(\.id)), .artist: Set(account.artists.map(\.id)),
         ]
+        var lapsed: [LibraryChange.Kind: Set<String>] = [:]
         settling.removeAll { item in
             let target = item.change.target
-            let shown = held[target.kind, default: []].contains(target.id) == item.change.isOn
-            return shown || now.timeIntervalSince(item.sent) > Self.settleTime
+            if held[target.kind, default: []].contains(target.id) == item.change.isOn { return true }
+            guard now.timeIntervalSince(item.sent) > settleTime else { return false }
+            if item.change.isOn { lapsed[target.kind, default: []].insert(target.id) }
+            return true
         }
+        return lapsed
     }
 }
 
@@ -135,19 +143,20 @@ extension Library {
     /// liked set before comparing, so nothing is dropped for being on one list and not the
     /// other. A song that was in the Songs list without a like stays here as a like of this
     /// device's own, the same as one liked while signed out; unliking it here removes it for good.
-    public func reconcile(with account: AccountLibrary, mirror: inout AccountMirror, at now: Date = Date()) {
+    public func reconcile(with account: AccountLibrary, mirror: inout AccountMirror, at now: Date = Date(),
+                          settleTime: TimeInterval = AccountMirror.settleTime) {
         rememberPlaylistRemovals(mirror.unsent(.playlist, adding: false))
         if mirror.likesSource < AccountMirror.likedMusic {
             mirror.liked = []
             mirror.likesSource = AccountMirror.likedMusic
         }
-        mirror.settle(with: account, at: now)
+        let lapsed = mirror.settle(with: account, at: now, after: settleTime)
         func incoming<T: Identifiable>(_ items: [T], _ kind: LibraryChange.Kind) -> [T] where T.ID == String {
             let removedHere = mirror.unsent(kind, adding: false)
             return items.filter { !removedHere.contains($0.id) }
         }
         func gone(_ previous: Set<String>, _ now: [String], _ kind: LibraryChange.Kind) -> Set<String> {
-            previous.subtracting(now).subtracting(mirror.unsent(kind, adding: true))
+            previous.union(lapsed[kind] ?? []).subtracting(now).subtracting(mirror.unsent(kind, adding: true))
         }
         mergeAccount(liked: incoming(account.liked, .liked), albums: incoming(account.albums, .album),
                      playlists: incoming(account.playlists, .playlist), artists: incoming(account.artists, .artist))
