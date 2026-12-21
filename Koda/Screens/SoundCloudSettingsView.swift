@@ -39,6 +39,9 @@ struct SoundCloudSettingsView: View {
                     }
                 }
                 .disabled(cloud.syncing || !cloud.canRefreshLikes || (!cloud.connected && cloud.publicURL.isEmpty))
+                // Only the songs that synced are shown. SoundCloud's own Like count also covers
+                // liked playlists and uploads it no longer serves, so comparing the two looked
+                // like a sync error to the owner.
                 NavigationLink { SavedSongsView(title: "Liked Songs", source: .liked, filter: .soundCloud).routeDestinations(zoomCollections: false) } label: {
                     LabeledContent("Liked Songs", value: "\(library.liked.filter(\.isSoundCloud).count)")
                 }
@@ -64,9 +67,6 @@ struct SoundCloudSettingsView: View {
                     MusicSyncConfirmation(date: date)
                 } else {
                     Text("No successful sync yet.").font(.footnote).foregroundStyle(.secondary)
-                }
-                if !cloud.syncing, let notice = cloud.notice {
-                    Text(notice).font(.footnote).foregroundStyle(.secondary)
                 }
             }
         }
