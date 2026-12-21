@@ -1,12 +1,16 @@
 name: Build
 
+# A change that only touches docs skips the build, on main and in pull requests: there are few
+# Xcode 27 machines, and a docs PR holding one left app PRs queued until GitHub cancelled them.
+# The app in a docs-only commit is the one in the last commit that built. Nothing on main requires
+# these checks to pass; if that changes, docs PRs would wait for a check that never comes.
 on:
   push:
     branches: [main, beta]
-  # A pull request that only changes docs skips the build: there are few Xcode 27 machines, and a
-  # docs PR holding one left app PRs queued until GitHub cancelled them. Main still builds every
-  # push, so each commit there keeps its own IPA. Nothing on main requires these checks to pass;
-  # if that changes, a skipped run would leave docs PRs waiting for a check that never comes.
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.github/ISSUE_TEMPLATE/**'
   pull_request:
     paths-ignore:
       - '**.md'
