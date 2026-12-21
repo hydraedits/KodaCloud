@@ -31,6 +31,7 @@ public struct AccountVerdict: Sendable, Hashable {
 struct AccountTicket: Sendable {
     let profileID: UUID
     let generation: Int
+    var cacheScope: String { "\(profileID.uuidString)#\(generation)" }
     let cookies: YouTubeCookies
     let selection: YouTubeAccountSelection?
 }
@@ -124,8 +125,7 @@ public actor AccountSessions {
     /// What the page cache is keyed by, so one profile's signed-in pages are never
     /// served to another (or to the same profile signed in afresh).
     var cacheScope: String {
-        guard let activeID, let entry = entries[activeID] else { return "" }
-        return "\(activeID.uuidString)#\(entry.generation)"
+        ticket()?.cacheScope ?? ""
     }
 
     /// Fold a response's `Set-Cookie` headers into the cookies of the sign-in `ticket`

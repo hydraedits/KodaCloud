@@ -409,7 +409,7 @@ public final class Player {
         wantsToPlay = true
         activateAudioSession()
         if avPlayer.currentItem == nil || phase != .ready {
-            if case .failed = phase, let id = queue.current?.id { retried.remove(id) }
+            if case .failed = phase, let id = queue.current?.id { retried.remove(id); unavailableUpcoming.remove(id) }
             loadCurrent(at: timeAnchor.position)
         } else {
             prepareNext()
@@ -770,7 +770,9 @@ public final class Player {
         switch error as? MusicError {
         case .unplayable:
             // A verdict on this video; the rest of the queue is fine.
-            skipBroken(item, message: "This song isn't available")
+            let gated = (error as? MusicError) == StreamResolver.ageError
+            if gated { unavailableUpcoming.insert(item.id) }
+            skipBroken(item, message: gated ? StreamResolver.ageMessage : "This song isn't available")
         case .botCheck:
             phase = .failed("YouTube is refusing playback right now. Try again in a little while.")
             isBuffering = false
@@ -811,6 +813,20 @@ public final class Player {
         guard let item = nextPlayable(automatic: automatic) else { return nil }
         if queue.peekNext(automatic: automatic)?.id == item.id { return queue.advance(automatic: automatic) }
         return queue.jump(to: item.id) ? item : nil
+    }
+
+    /// A normal song keeps playing across profile changes. An account-only
+    /// selection stays in the queue but must be resolved again on Play.
+    public func youTubeSessionChanged() {
+        if currentStream?.requiresAccount == true, phase == .ready {
+            pause(from: "YouTube account changed")
+            clearLoadedAudio()
+            currentStream = nil
+            startup = nil
+            phase = .idle
+            updateNowPlaying()
+        }
+        resetQueuePreparation()
     }
 
     /// Account changes must not carry a signed URL into another profile.
@@ -991,7 +1007,7 @@ public final class Player {
         if let playlist = stream.indexedPlaylist {
             asset = IndexedAudio.asset(playlist: playlist, userAgent: stream.userAgent)
             AutoMixLog.note("queue indexed AAC preparing=\(preparing)")
-        } else if !stream.isHLS, !song.isSoundCloud, !stream.url.isFileURL, cachesWhileStreaming, !stream.isDataSaver, streamRewriter == nil, let audioStore,
+        } else if !stream.requiresAccount, !stream.isHLS, !song.isSoundCloud, !stream.url.isFileURL, cachesWhileStreaming, !stream.isDataSaver, streamRewriter == nil, let audioStore,
            let loader = CachingLoader(stream: stream, song: song, store: audioStore, preparing: preparing, metered: meteredConnection()) {
             asset = loader.makeAsset()
         } else {

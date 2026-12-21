@@ -61,6 +61,7 @@ extension AppModel {
         soundCloud.activate(profile: profile.id, directory: roster.folder(for: profile.id), library: library)
         enqueueAccountWork { [self] in
             await activateSession(for: profile)
+            resetAccountPlayback()
             if leaving.isSignedIn || profile.isSignedIn { await music.renewVisitorIdentity() }
         }
         stopSync()
@@ -125,7 +126,10 @@ extension AppModel {
         if profileID != source {
             switchProfile(to: profileID)
         } else {
-            enqueueAccountWork { [self] in await music.renewVisitorIdentity() }
+            enqueueAccountWork { [self] in
+                resetAccountPlayback()
+                await music.renewVisitorIdentity()
+            }
             syncAccount(force: true)
         }
     }
@@ -144,7 +148,10 @@ extension AppModel {
         try? FileManager.default.removeItem(at: mirrorFile(id))
         guard wasActive else { return }
         stopSync()
-        enqueueAccountWork { [self] in await music.renewVisitorIdentity() }
+        enqueueAccountWork { [self] in
+            resetAccountPlayback()
+            await music.renewVisitorIdentity()
+        }
     }
 
     /// Nothing more is sent or saved for the profile's account.
@@ -481,6 +488,11 @@ extension AppModel {
                 // A play that couldn't be filed isn't retried: history is a record of now.
             }
         }
+    }
+
+    private func resetAccountPlayback() {
+        player.youTubeSessionChanged()
+        videos.youTubeSessionChanged()
     }
 
     // MARK: Sessions

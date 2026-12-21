@@ -79,3 +79,8 @@ Home’s Music/Video selector matches the other tab title sizes, with its dropdo
 Phone Library categories open with full-size native large titles. Likes keeps its search drawer hidden until revealed and source scopes appear only while searching; it omits the count/duration summary. The regression checklist is in [docs/UI-REGRESSIONS.md](docs/UI-REGRESSIONS.md).
 
 Library headings move with each page during push/pop. Each list has one large heading in its scrolling content, without a compact replacement title after it scrolls away. This also keeps Likes opened from Home large while preserving the Music/Video selector.
+
+
+## Age-restricted YouTube playback
+
+KodaCloud asks for public streams first. When YouTube explicitly requires age verification, the selected YouTube account can request the same recording. YouTube decides eligibility. Without access, the queue continues to the next playable song or explains the restriction at the end. Account-only streams stay out of the shared audio cache and downloads.
