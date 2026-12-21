@@ -355,13 +355,13 @@ private final class SoundCloudFixtureProtocol: URLProtocol, @unchecked Sendable 
         var write = URLRequest(url: URL(string: "https://api-v2.soundcloud.com/users/7/track_likes/42")!)
         write.httpMethod = "PUT"
         var verification = SoundCloudVerification()
-        verification.requireCheck()
+        verification.requireCheck(for: write)
         let first = try #require(verification.id)
         #expect(!verification.permits(me, checking: nil))
         #expect(!verification.permits(write, checking: first))
         #expect(!verification.permits(write, checking: nil))
         #expect(verification.permits(me, checking: first))
-        verification.requireCheck()
+        verification.requireCheck(for: write)
         let second = try #require(verification.id)
         #expect(!verification.permits(me, checking: first))
         #expect(throws: CancellationError.self) { try verification.confirm(first, owner: "7", expected: "7") }
@@ -370,6 +370,27 @@ private final class SoundCloudFixtureProtocol: URLProtocol, @unchecked Sendable 
         try verification.confirm(second, owner: "7", expected: "7")
         #expect(verification.permits(write, checking: nil))
         #expect(!verification.permits(me, checking: second))
+    }
+
+    @Test func accountCheckThenLikesChallengeRequiresAnotherDeliberateAction() throws {
+        let me = URLRequest(url: URL(string: "https://api-v2.soundcloud.com/me")!)
+        for method in ["GET", "PUT", "DELETE"] {
+            var likes = URLRequest(url: URL(string: "https://api-v2.soundcloud.com/users/7/track_likes")!)
+            likes.httpMethod = method
+            var verification = SoundCloudVerification()
+            #expect(verification.shouldCheckAccount(manual: false))
+            verification.requireCheck(for: me)
+            #expect(verification.blocked == .account)
+            let check = try #require(verification.id)
+            try verification.confirm(check, owner: "7", expected: "7")
+            #expect(verification.blocked == nil)
+            verification.requireCheck(for: likes)
+            #expect(verification.blocked == (method == "GET" ? .readLikes : .saveLikes))
+            #expect(!verification.shouldCheckAccount(manual: false))
+            #expect(verification.shouldCheckAccount(manual: true))
+            #expect(!verification.permits(likes, checking: nil))
+            #expect(!verification.permits(me, checking: check))
+        }
     }
 
     @Test func onlyTrustedAccountPagesCanResume() {

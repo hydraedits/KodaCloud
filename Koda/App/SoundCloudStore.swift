@@ -51,6 +51,8 @@ final class SoundCloudStore {
     }
     private(set) var webSession: SoundCloudWebSession?
     var needsVerification: Bool { webSession?.needsVerification ?? false }
+    // A challenge on a write need not interrupt otherwise authorized incoming Likes.
+    var canRefreshLikes: Bool { !needsVerification || webSession?.blockedOperation == .saveLikes }
     private var state = SoundCloudState()
     private var writeFailure: String?
     @ObservationIgnored private var profileID: UUID?
@@ -167,7 +169,7 @@ final class SoundCloudStore {
         }
         state.mirror.queue(change)
         do { try persist() } catch { message = "The account change could not be saved. Please try again."; return }
-        _ = scheduleWrites()
+        if !needsVerification { _ = scheduleWrites() }
     }
 
     /// Manual sync and edits share the same chain, so a sync cannot replay a request
@@ -184,10 +186,10 @@ final class SoundCloudStore {
     }
 
     private func flush(_ stamp: UUID) async {
-        guard connected, let owner = state.profile else { return }
+        guard connected, !needsVerification, let owner = state.profile else { return }
         let client = client
         for change in state.mirror.pending {
-            guard stamp == generation, !Task.isCancelled, case .liked(let song, let on) = change, let trackID = song.soundCloudID else { return }
+            guard stamp == generation, !Task.isCancelled, !needsVerification, case .liked(let song, let on) = change, let trackID = song.soundCloudID else { return }
             do {
                 try await client.setLiked(trackID: trackID, userID: owner.id, liked: on)
                 guard stamp == generation else { return }
@@ -208,13 +210,13 @@ final class SoundCloudStore {
     func syncIfDue() {
         // Returning to the app or opening Likes checks for changes. A brief cooldown
         // also bounds retries after a failure; pulling to refresh bypasses it.
-        guard !syncing, connected || !state.publicURL.isEmpty,
+        guard !syncing, canRefreshLikes, connected || !state.publicURL.isEmpty,
               lastSyncAttempt.map({ Date().timeIntervalSince($0) >= 30 }) ?? true else { return }
         refresh = Task { [weak self] in await self?.sync() }
     }
 
     func sync() async {
-        guard !Task.isCancelled, !syncing, let library else { return }
+        guard !Task.isCancelled, !syncing, canRefreshLikes, let library else { return }
         lastSyncAttempt = Date()
         syncing = true; message = nil; notice = nil
         let stamp = generation, client = client, wasConnected = connected
@@ -222,7 +224,7 @@ final class SoundCloudStore {
         do {
             if !wasConnected { state.publicURL = try SoundCloudRules.profileURL(publicURL).absoluteString; try persist() }
             await scheduleWrites().value
-            guard stamp == generation, !Task.isCancelled else { return }
+            guard stamp == generation, !Task.isCancelled, canRefreshLikes else { return }
             let captured = state.mirror.pending
             let snapshot = try await client.likes(publicProfile: wasConnected ? nil : state.publicURL)
             guard stamp == generation, !Task.isCancelled else { return }

@@ -34,7 +34,7 @@ public enum SoundCloudError: LocalizedError, Equatable {
         case .incomplete: "SoundCloud did not return a complete Likes list. Your library has not changed."
         case .network: "SoundCloud could not be reached. Please try again."
         case .noMatch: "No confident full-length YouTube match was found for this SoundCloud upload."
-        case .verificationRequired: "SoundCloud requires browser verification before it can save account changes. Open SoundCloud settings to complete verification, then sync again."
+        case .verificationRequired: "SoundCloud needs verification. Your saved Likes are still here."
         case .requestFailed(429): "SoundCloud is limiting requests (HTTP 429). Try syncing again later."
         case .requestFailed(let status): "SoundCloud rejected the request (HTTP \(status))."
         case .secureStorage(let status): "Could not save SoundCloud sign-in securely on this device (Keychain error \(status))."
@@ -75,10 +75,23 @@ public struct SoundCloudSnapshot: Sendable {
 /// A pending challenge only permits an explicit account check. Concurrent syncs,
 /// stale results and writes must all wait for the current check to succeed.
 public struct SoundCloudVerification: Sendable {
+    public enum Operation: Sendable {
+        case account, readLikes, saveLikes
+    }
     public private(set) var id: UUID?
+    public private(set) var blocked: Operation?
     public init() {}
 
-    public mutating func requireCheck() { id = UUID() }
+    public mutating func requireCheck(for request: URLRequest) {
+        id = UUID()
+        if request.httpMethod != "GET" { blocked = .saveLikes }
+        else if request.url?.path != "/me" { blocked = .readLikes }
+        else { blocked = .account }
+    }
+
+    // A new challenge is a sync status, never a reason to present or submit a sheet.
+    // Ordinary sign-in still observes cookies without requiring a tap.
+    public func shouldCheckAccount(manual: Bool) -> Bool { id == nil || manual }
 
     public func permits(_ request: URLRequest, checking: UUID?) -> Bool {
         guard id == checking else { return false }
@@ -89,6 +102,7 @@ public struct SoundCloudVerification: Sendable {
         guard check == id else { throw CancellationError() }
         if check != nil, let expected, owner != expected { throw SoundCloudError.signedOut }
         id = nil
+        blocked = nil
     }
 }
 

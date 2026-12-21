@@ -38,7 +38,7 @@ struct SoundCloudSettingsView: View {
                         if cloud.syncing { ProgressView() }
                     }
                 }
-                .disabled(cloud.syncing || (!cloud.connected && cloud.publicURL.isEmpty))
+                .disabled(cloud.syncing || !cloud.canRefreshLikes || (!cloud.connected && cloud.publicURL.isEmpty))
                 NavigationLink { SavedSongsView(title: "Liked Songs", source: .liked, filter: .soundCloud).routeDestinations(zoomCollections: false) } label: {
                     LabeledContent("Liked Songs", value: "\(library.liked.filter(\.isSoundCloud).count)")
                 }
@@ -47,6 +47,15 @@ struct SoundCloudSettingsView: View {
                 }
                 if cloud.syncing {
                     Text("Refreshing your SoundCloud library…").font(.footnote).foregroundStyle(.secondary)
+                } else if let blocked = cloud.webSession?.blockedOperation {
+                    Group {
+                        switch blocked {
+                        case .account: Text("SoundCloud needs verification to confirm your account.")
+                        case .readLikes: Text("SoundCloud needs verification to refresh Likes.")
+                        case .saveLikes: Text("SoundCloud needs verification to save Likes.")
+                        }
+                    }
+                    .font(.footnote).foregroundStyle(.secondary)
                 } else if let message = cloud.message {
                     Text(message).font(.footnote).foregroundStyle(.secondary)
                 } else if cloud.pendingCount > 0 {
@@ -78,8 +87,8 @@ struct SoundCloudSettingsView: View {
                 .appEnvironment(app)
             }
         }
-        .onChange(of: cloud.needsVerification) { _, needed in if needed { signingIn = true } }
-        .onAppear { if cloud.needsVerification { signingIn = true } }
+        // Only the account button presents the sheet. A successful /me may be followed
+        // by another challenge on a Likes request, including during dismissal.
         .onChange(of: app.roster.activeID) { _, _ in signingOut = false; signingIn = false }
     }
 }
@@ -96,12 +105,11 @@ private struct SoundCloudSignIn: View {
     @State private var attemptedTokens: Set<String> = []
     @State private var manualAttempt = 0
     @State private var message: String?
-    @State private var triedVerification = false
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                if let message = message ?? (session.needsVerification ? "Complete the slider, then tap Check if this stays open." : nil) {
+                if let message = message ?? (session.needsVerification ? "Complete the slider, then tap Check." : nil) {
                     Text(message).font(.footnote).padding().frame(maxWidth: .infinity).background(.bar)
                 }
                 SoundCloudBrowser(webView: webView)
@@ -139,18 +147,14 @@ private struct SoundCloudSignIn: View {
         guard !checkingSession, !finished else { return }
         checkingSession = true
         defer { checkingSession = false; busy = false }
+        guard session.shouldCheckAccount(manual: manual) else { return }
         let check = session.verificationID
         if let check {
-            // Wait for a real SoundCloud page. A manual check also handles challenges
-            // that never redirect. A repeated denial must not start a polling loop.
-            guard manual || !triedVerification else { return }
-            if manual {
-                busy = true; message = "Checking verification…"
-                do { try await session.returnToSoundCloud(for: check) }
-                catch {
-                    if !Task.isCancelled { message = "Couldn’t reach SoundCloud. Tap Check to retry." }
-                    return
-                }
+            busy = true; message = "Checking verification…"
+            do { try await session.returnToSoundCloud(for: check) }
+            catch {
+                if !Task.isCancelled { message = "Couldn’t reach SoundCloud. Tap Check to retry." }
+                return
             }
         }
         guard SoundCloudRules.isAccountPage(webView.url), check == nil || !webView.isLoading else { return }
@@ -163,7 +167,6 @@ private struct SoundCloudSignIn: View {
         // A completed challenge need not change the account cookie.
         let candidates = tokens.filter { manual || check != nil || !attemptedTokens.contains($0) }
         guard !candidates.isEmpty else { return }
-        if check != nil { triedVerification = true }
         busy = true; message = check == nil ? "Connecting to SoundCloud…" : "Checking verification…"
         for token in candidates {
             guard !Task.isCancelled else { return }
@@ -178,7 +181,7 @@ private struct SoundCloudSignIn: View {
                 message = nil
                 return
             } catch SoundCloudError.verificationRequired {
-                message = check == nil ? nil : "SoundCloud still requires verification. Complete the slider and tap Check."
+                message = check == nil ? nil : "SoundCloud still requires verification. You can cancel and try later."
                 return
             } catch {
                 message = (error as? SoundCloudError)?.localizedDescription

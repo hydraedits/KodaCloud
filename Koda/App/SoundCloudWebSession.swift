@@ -23,6 +23,8 @@ final class SoundCloudWebSession {
     }()
     private var verification = SoundCloudVerification()
     var verificationID: UUID? { verification.id }
+    var blockedOperation: SoundCloudVerification.Operation? { verification.blocked }
+    func shouldCheckAccount(manual: Bool) -> Bool { verification.shouldCheckAccount(manual: manual) }
     var needsVerification: Bool { verificationID != nil }
 
     init(profile: UUID) {
@@ -101,7 +103,7 @@ final class SoundCloudWebSession {
            let address = object["url"] as? String, let challenge = URL(string: address),
            challenge.scheme == "https", challenge.user == nil, challenge.password == nil, challenge.port == nil,
            challenge.host == "captcha-delivery.com" || challenge.host?.hasSuffix(".captcha-delivery.com") == true {
-            verification.requireCheck()
+            verification.requireCheck(for: request)
             webView.load(URLRequest(url: challenge))
             throw SoundCloudError.verificationRequired
         }
