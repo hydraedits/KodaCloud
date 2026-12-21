@@ -52,7 +52,7 @@ struct SoundCloudSettingsView: View {
                         switch blocked {
                         case .account: Text("SoundCloud needs verification to confirm your account.")
                         case .readLikes: Text("SoundCloud needs verification to refresh Likes.")
-                        case .saveLikes: Text("SoundCloud needs verification to save Likes.")
+                        case .saveLikes: Text("SoundCloud paused saving Likes. They'll send automatically when it allows, or you can verify now.")
                         }
                     }
                     .font(.footnote).foregroundStyle(.secondary)
