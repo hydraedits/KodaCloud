@@ -71,6 +71,8 @@ struct NowPlayingView: View {
             setPanel(requested)
         }
         .playlistPicker(whenOnTop: true)
+        .songSharer(whenOnTop: true)
+        .spotifyImporter(whenOnTop: true)
     }
 
     /// The phone's player: one column, the cover giving way to lyrics or the queue.

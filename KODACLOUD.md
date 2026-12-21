@@ -58,7 +58,7 @@ Settings → About shows the installed version and build together (for example, 
 Published iPhone builds appear in the [KodaCloud SideStore source](https://raw.githubusercontent.com/hydraedits/KodaCloud/sidestore/source.json). See [SideStore updates](docs/sidestore.md) for setup and publication. Adding the source uses no App ID; update over the existing app with the same Apple Account and unchanged bundle identities. Signing refresh and installing a new published version are separate actions.
 
 - Authentication uses SoundCloud's website session and undocumented web API. It can require reconnecting when SoundCloud changes or expires the session. No Artist Pro developer app is embedded; no token is sent to Cloudflare or this repository.
-- Account changes use the signed-in browser session. If SoundCloud requires verification, complete it in the Verify SoundCloud window before syncing again; pending Likes remain saved.
+- Account changes use the signed-in browser session. If Settings asks for verification, tap Verify SoundCloud. Complete any check on the site, then tap Check. If the page has no prompt, you can open the pending track in the same browser. KodaCloud checks the account and reads all Likes before retrying blocked changes. Only edits still missing are sent. A further challenge pauses sending even after a restart. Incoming Likes can still refresh. Unconfirmed edits stay queued. The site decides whether verification succeeds.
 - This does not unlock Go+ tracks or manufacture lossless audio. Available quality depends on the account and provider.
 - SoundCloud downloads, offline caching and radio are not included; the existing YouTube versions remain available.
 - Full CarPlay browsing is not implemented or verified.
@@ -79,3 +79,7 @@ Home’s Music/Video selector matches the other tab title sizes, with its dropdo
 Phone Library categories open with full-size native large titles. Likes keeps its search drawer hidden until revealed and source scopes appear only while searching; it omits the count/duration summary. The regression checklist is in [docs/UI-REGRESSIONS.md](docs/UI-REGRESSIONS.md).
 
 Library headings move with each page during push/pop. Each list has one large heading in its scrolling content, without a compact replacement title after it scrolls away. This also keeps Likes opened from Home large while preserving the Music/Video selector.
+
+## iKoda v0.5 integration
+
+The integration branch adds Recap, Spotify links and playlist imports, multi-service sharing, YouTube playlist editing, video downloads, and the original seasonal settings and alternate icon. Settings → Koda Cloud starts the optional cross-device service. Device pairing and recovery require the linked Rust client. The fork still uses its existing bundle identifiers, update source, SoundCloud settings, search and playback pipeline. The release builds check for the client library, while simulator-only builds without it cannot pair devices.

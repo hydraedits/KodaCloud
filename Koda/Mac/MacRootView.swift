@@ -7,17 +7,21 @@ enum MacSection: Hashable {
     case recent, history, liked, albums, playlists, artists, downloads, offline, stats
     case lastFM
     case userPlaylist(UUID)
+    /// One of the YouTube Music account's own playlists, listed with Koda's own.
+    case accountPlaylist(PlaylistSummary)
     /// An album, playlist or artist pinned to the top of the sidebar.
     case pinned(Pin)
     /// YouTube: the Home feed, the subscriptions feed, and search results.
     case videos, subscriptions, watched, videoSearch
     /// YouTube: Watch Later or Liked Videos, a subscribed channel, a topic, every channel.
     case videoPlaylist(String), channel(String), explore(ExploreTopic), channels
+    /// Videos downloaded to watch without a connection.
+    case videoDownloads
 
     /// Video mode's places: the toolbar's search finds videos while one is open.
     var isVideo: Bool {
         switch self {
-        case .videos, .subscriptions, .watched, .videoSearch, .videoPlaylist, .channel, .explore, .channels: true
+        case .videos, .subscriptions, .watched, .videoSearch, .videoPlaylist, .channel, .explore, .channels, .videoDownloads: true
         default: false
         }
     }
@@ -60,7 +64,12 @@ struct MacRootView: View {
 
     var body: some View {
         dialogs(nowPlayingLayer(routing(searching(splitView))))
+            // In season, snow over the music side, settling on Home's covers and the player bar.
+            // Never over a video, and not behind Now Playing's lyrics.
+            .overlay { SnowfallOverlay(isWanted: showsSnow) }
             #if os(macOS)
+            // Space plays and pauses here, as in Music (issue #26); a video's page keeps it.
+            .playsOnSpaceBar(yieldsToVideoPage: true)
             // A daily check that finds a release opens Software Update, as Sparkle's apps do.
             .onChange(of: model.updates.offered) { _, release in
                 if release != nil { openWindow(id: SoftwareUpdateView.windowID) }
@@ -143,6 +152,12 @@ struct MacRootView: View {
         }
     }
 
+    private var showsSnow: Bool {
+        let videos = model.videos
+        let videoShows = videos.current != nil && (videos.isPlaying || videos.isOnItsPage)
+        return !(section ?? .home).isVideo && !showsNowPlaying && !showsVideoBar && !videoShows
+    }
+
     private var showsVideoBar: Bool {
         let videos = model.videos
         guard videos.current != nil, !videos.isOnItsPage else { return false }
@@ -217,7 +232,12 @@ struct MacRootView: View {
             search.clear()
             paths = [:]
             if case .userPlaylist = section { section = .home }
+            if case .accountPlaylist = section { section = .home }
             if case .pinned = section { section = .home }
+        }
+        // An account playlist deleted (here or on another device) leaves its row behind.
+        .onChange(of: library.accountPlaylists.map(\.id)) { _, ids in
+            if case .accountPlaylist(let playlist) = section, !ids.contains(playlist.id) { section = .playlists }
         }
         .sheet(isPresented: Binding(get: { model.isAddingProfile }, set: { model.isAddingProfile = $0 })) {
             AddProfileView().appEnvironment(model)
@@ -231,7 +251,7 @@ struct MacRootView: View {
             path.wrappedValue.append(route)
         }
         .onOpenURL { url in
-            if !model.open(url) { model.linkError = "Koda can open links to YouTube and YouTube Music: songs, videos, albums, playlists, artists and channels." }
+            if !model.open(url) { model.linkError = "Koda can open links to YouTube and YouTube Music (songs, videos, albums, playlists, artists and channels) and Spotify (songs, albums and playlists)." }
         }
     }
 
@@ -245,6 +265,9 @@ struct MacRootView: View {
         }
         .task(id: player.current?.artwork) { await model.nowPlayingPalette.load(player.current?.artwork) }
         .playlistPicker(whenOnTop: !showsNowPlaying)
+        .songSharer(whenOnTop: !showsNowPlaying)
+        .videoDownloader(whenOnTop: !showsNowPlaying)
+        .spotifyImporter(whenOnTop: !showsNowPlaying)
         // Settings is a window of its own on the Mac; one, brought forward if it's already open.
         .onChange(of: model.isProfilePresented) { _, asked in
             guard asked else { return }
@@ -263,6 +286,7 @@ struct MacRootView: View {
 
     private func dialogs<V: View>(_ content: V) -> some View {
         content
+        .modifier(SentOfferAlert())
         .alert("Couldn't Open Link", isPresented: Binding(get: { model.linkError != nil }, set: { if !$0 { model.linkError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -377,6 +401,7 @@ struct MacRootView: View {
                 sidebarRow("Search Results", "magnifyingglass", .videoSearch)
             }
             sidebarRow("Watch History", "clock.arrow.circlepath", .watched)
+            sidebarRow("Downloads", "arrow.down.circle", .videoDownloads)
             if signedIn {
                 sidebarRow("Watch Later", "clock", .videoPlaylist("WL"))
                 sidebarRow("Liked Videos", "hand.thumbsup", .videoPlaylist("LL"))
@@ -471,6 +496,10 @@ struct MacRootView: View {
                         Divider()
                         Button("Delete Playlist…", systemImage: "trash", role: .destructive) { deleting = playlist }
                     }
+            }
+            ForEach(library.accountPlaylists) { playlist in
+                sidebarRow(playlist.title, "music.note.list", .accountPlaylist(playlist))
+                    .contextMenu { CollectionMenuItems(item: .playlist(playlist)) }
             }
             sidebarAction("New Playlist", "plus", dimmed: true) {
                 draftName = ""
@@ -624,6 +653,7 @@ struct MacRootView: View {
         case .history: HistoryView()
         case .lastFM: MacLastFMView()
         case .userPlaylist(let id): UserPlaylistView(id: id).id(id)
+        case .accountPlaylist(let playlist): PlaylistView(summary: playlist).id(playlist.id)
         case .pinned(.album(let album)): AlbumView(summary: album).id(album.id)
         case .pinned(.playlist(let playlist)): PlaylistView(summary: playlist).id(playlist.id)
         case .pinned(.artist(let artist)): ArtistView(summary: artist).id(artist.id)
@@ -633,6 +663,7 @@ struct MacRootView: View {
         case .videos: VideoHomeView(feed: model.videoFeed(.home)).id(model.roster.activeID)
         case .subscriptions: VideoHomeView(feed: model.videoFeed(.subscriptions)).id(model.roster.activeID)
         case .watched: VideoLibraryView()
+        case .videoDownloads: VideoDownloadsView()
         case .videoPlaylist(let id): VideoPlaylistView(playlistId: id, title: id == "WL" ? "Watch Later" : "Liked Videos").id(id)
         case .channel(let id):
             ChannelView(channelId: id, name: model.subscribedChannels?.first { $0.id == id }?.name ?? "").id(id)
@@ -680,6 +711,11 @@ struct MacRootView: View {
         if let link = YouTubeLink(text: text) {
             search.query = ""
             model.openLink(link)
+            return
+        }
+        if let link = SpotifyLink(text: text) {
+            search.query = ""
+            model.openSpotify(link.url)
             return
         }
         guard !text.trimmingCharacters(in: .whitespaces).isEmpty else { return }
