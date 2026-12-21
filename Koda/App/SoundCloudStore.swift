@@ -241,6 +241,7 @@ final class SoundCloudStore {
     // challenges a write, the next Like, sync or return to the app tries the queue again,
     // at most once a minute. Verifying in Settings stays available but is never required.
     private static let writeRetryWait: TimeInterval = 60
+    private static let soundCloudSettleTime: TimeInterval = 120
     private func resumeBlockedWrites() { _ = webSession?.resumeWritesIfDue(after: Self.writeRetryWait) }
 
     func syncIfDue() {
@@ -271,7 +272,12 @@ final class SoundCloudStore {
             } else if wasConnected {
                 snapshot.confirmPendingLikes(in: &state.mirror, captured: captured)
             }
-            library.reconcile(with: AccountLibrary(liked: snapshot.songs), mirror: &state.mirror)
+            // SoundCloud's Likes list doesn't lag a write the way YouTube's does, and the owner
+            // wants an unlike made on SoundCloud to leave Koda at the next sync. So a sent Like
+            // still missing after two minutes was unliked there. SoundCloud also leaves out some
+            // uploads it can't serve, so a Like of one of those leaves Koda too (#94).
+            library.reconcile(with: AccountLibrary(liked: snapshot.songs), mirror: &state.mirror,
+                              settleTime: Self.soundCloudSettleTime)
             if state.mirror.pending.isEmpty { writeFailure = nil }
             library.flush(force: true)
             state.profile = snapshot.profile; state.lastSync = Date(); try persist()
