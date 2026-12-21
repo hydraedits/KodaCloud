@@ -237,10 +237,12 @@ struct VideoMenuItems: View {
             Divider()
         }
         WatchLaterButton(video: video)
+        VideoDownloadMenuItem(video: video)
         Divider()
         ShareLink(item: video.watchURL, subject: Text(video.title)) { Label("Share", systemImage: "square.and.arrow.up") }
         Button("Copy Link", systemImage: "link") { PlatformImages.copy(video.watchURL) }
         Button("Open on YouTube", systemImage: "safari") { openURL(video.watchURL) }
+        if !video.id.hasPrefix("placeholder") { SendToDeviceMenu(item: CloudSendItem(video: video)) }
         if let channel = video.channel, let id = channel.id {
             Button("Go to Channel", systemImage: "person.crop.square") { app.open(.channel(id: id, name: channel.name)) }
         }

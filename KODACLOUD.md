@@ -79,3 +79,7 @@ Home’s Music/Video selector matches the other tab title sizes, with its dropdo
 Phone Library categories open with full-size native large titles. Likes keeps its search drawer hidden until revealed and source scopes appear only while searching; it omits the count/duration summary. The regression checklist is in [docs/UI-REGRESSIONS.md](docs/UI-REGRESSIONS.md).
 
 Library headings move with each page during push/pop. Each list has one large heading in its scrolling content, without a compact replacement title after it scrolls away. This also keeps Likes opened from Home large while preserving the Music/Video selector.
+
+## iKoda v0.5 integration
+
+The integration branch adds Recap, Spotify links and playlist imports, multi-service sharing, YouTube playlist editing, video downloads, and the original seasonal settings and alternate icon. Settings → Koda Cloud starts the optional cross-device service. Device pairing and recovery require the linked Rust client. The fork still uses its existing bundle identifiers, update source, SoundCloud settings, search and playback pipeline. The release builds check for the client library, while simulator-only builds without it cannot pair devices.

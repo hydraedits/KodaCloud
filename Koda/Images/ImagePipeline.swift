@@ -25,6 +25,7 @@ actor ImagePipeline {
     /// The key in `memory` of each picture's largest size, under its address without a size.
     private nonisolated(unsafe) let largest = NSCache<NSString, NSString>()
     private var inFlight: [String: Task<PlatformImage?, Never>] = [:]
+    private var warming: Set<URL> = []
 
     init() {
         let config = URLSessionConfiguration.default
@@ -84,6 +85,15 @@ actor ImagePipeline {
             }
         }
         return image
+    }
+
+    /// Download into the disk cache without decoding: for pictures wanted soon, not yet, so they
+    /// draw from disk when they're shown without holding memory until then.
+    func warm(_ url: URL) async {
+        guard !warming.contains(url), session.configuration.urlCache?.cachedResponse(for: URLRequest(url: url)) == nil else { return }
+        warming.insert(url)
+        _ = try? await session.data(from: url)
+        warming.remove(url)
     }
 
     /// The request handler runs on a MediaPlayer queue, so it must not be main-actor isolated.
