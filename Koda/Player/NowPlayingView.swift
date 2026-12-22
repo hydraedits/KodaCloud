@@ -19,7 +19,7 @@ struct NowPlayingView: View {
     // queue or fetch lyrics on every song change behind the artwork.
     @State private var contentPanel: Panel?
     @ScaledMetric(relativeTo: .title3) private var detailsHeight: CGFloat = 50
-    @State private var flight = PlayerArtworkFlight()
+    var flight = PlayerArtworkFlight()
     @Namespace private var artworkSpace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Room for the cover and the lyrics or queue side by side: a Mac window, an iPad in landscape.

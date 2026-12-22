@@ -10,6 +10,7 @@ struct MiniPlayer: View {
     /// when that view's own state changes (see `RootView.showsNowPlaying`).
     /// Where Now Playing's zoom source is, on the thumbnail.
     let zoom: Namespace.ID
+    let flight: PlayerArtworkFlight
     let open: () -> Void
     @Environment(Player.self) private var player
     @Environment(\.tabViewBottomAccessoryPlacement) private var placement
@@ -25,6 +26,10 @@ struct MiniPlayer: View {
         HStack(spacing: 12) {
             HStack(spacing: 8) {
                 ArtworkView(artwork: player.current?.artwork, size: isInline ? 26 : 30, cornerRadius: isInline ? 6 : 7)
+                    // Keep the source in the layout, but let the traveling cover be the only
+                    // visible copy while UIKit brings the whole accessory back into view.
+                    .opacity(flight.isMoving ? 0 : 1)
+                    .animation(nil, value: flight.isMoving)
                     .playerZoomThumbnail(in: zoom)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(player.current?.title ?? "Not Playing")

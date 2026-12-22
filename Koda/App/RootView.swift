@@ -13,6 +13,7 @@ struct RootView: View {
     @State private var watchedPath: [Route] = []
     @State private var videoSearchPath: [Route] = []
     @Namespace private var playerTransition
+    @State private var playerFlight = PlayerArtworkFlight()
     /// Now Playing's presentation, owned here rather than bound to the model: when the cover's
     /// binding comes from an @Observable model, the zoom out of the tab bar accessory finds no
     /// source view and falls back to a plain slide up (FB20772137, iOS 26.1 on). The model's
@@ -163,7 +164,7 @@ struct RootView: View {
                 RemoteMiniPlayer(peer: remote) { remoteSheet = RemoteSheetID(id: remote.id) }
             } else {
                 // The zoom starts from the thumbnail, which grows into the player's cover (#77).
-                MiniPlayer(zoom: playerTransition) {
+                MiniPlayer(zoom: playerTransition, flight: playerFlight) {
                     #if os(iOS)
                     PlayerCoverZoom.rememberThumbnail()
                     #endif
@@ -180,7 +181,7 @@ struct RootView: View {
             RemotePlayerSheet(peerID: sheet.id).appEnvironment(model)
         }
         .fullScreenCover(isPresented: $showsNowPlaying) {
-            NowPlayingView()
+            NowPlayingView(flight: playerFlight)
                 .appEnvironment(model)
                 .navigationTransition(.zoom(sourceID: "player", in: playerTransition))
                 .background { PlayerZoomLineUp().frame(width: 0, height: 0) }
