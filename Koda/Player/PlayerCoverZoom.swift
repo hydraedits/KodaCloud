@@ -67,24 +67,25 @@ final class PlayerArtworkFlight {
             if oldValue != artwork { stop() }
         }
     }
-    @ObservationIgnored private var movingImage: UIImageView?
+    @ObservationIgnored private var movingImage: UIView?
+    @ObservationIgnored private var draggedPage: UIView?
 
     @ObservationIgnored private var displayLink: CADisplayLink?
-    @ObservationIgnored private weak var viewport: CALayer?
-    @ObservationIgnored private var updateFrame: (() -> Void)?
+    @ObservationIgnored private var attachCover: (() -> Void)?
     @ObservationIgnored private weak var lastCoordinator: AnyObject?
 
-    @objc private func follow() { updateFrame?() }
+    @objc private func tryAttach() { attachCover?() }
 
-    private func stopFollowing() {
+    private func stopLooking() {
         displayLink?.invalidate()
         displayLink = nil
-        updateFrame = nil
-        viewport = nil
+        attachCover = nil
     }
 
     private func stop() {
-        stopFollowing()
+        stopLooking()
+        draggedPage?.removeFromSuperview()
+        draggedPage = nil
         movingImage?.removeFromSuperview()
         movingImage = nil
         isMoving = false
@@ -103,33 +104,44 @@ final class PlayerArtworkFlight {
         guard small.width > 0, large.width > small.width, window.bounds.intersects(small) else { return }
         lastCoordinator = coordinator
         stop()
-        let moving = UIImageView(image: image)
+        let moving = UIView(frame: CGRect(origin: .zero, size: large.size))
         moving.isUserInteractionEnabled = false
-        moving.isAccessibilityElement = false
-        moving.contentMode = .scaleAspectFill
-        moving.clipsToBounds = true
+        moving.accessibilityElementsHidden = true
+        let picture = UIImageView(image: image)
+        picture.frame = moving.bounds
+        picture.contentMode = .scaleAspectFill
+        picture.clipsToBounds = true
         if ArtworkView.isLetterboxed(image, url: artwork) {
-            moving.layer.contentsRect = CGRect(x: 0.125, y: 0.125, width: 0.75, height: 0.75)
+            picture.layer.contentsRect = CGRect(x: 0.125, y: 0.125, width: 0.75, height: 0.75)
         }
-        moving.layer.cornerCurve = .continuous
-        let radius: CGFloat = target.width < 90 ? 8 : 18 * (PlayerCoverZoom.cover?.scale ?? 1)
+        picture.layer.cornerCurve = .continuous
+        moving.addSubview(picture)
+        let compact = target.width < 90
+        let factor = PlayerCoverZoom.cover?.scale ?? 1
+        let radius: CGFloat = compact ? 8 : 18 * factor
         let thumbRadius = (small.width * 0.23).rounded()
-        func place(_ frame: CGRect) {
-            UIView.performWithoutAnimation {
-                moving.frame = frame
-                moving.layer.cornerRadius = opening ? thumbRadius : radius * frame.width / large.width
-                if moving.superview == nil {
-                    movingImage = moving
-                    window.addSubview(moving)
-                    isMoving = true
-                }
-            }
+        // Match floatingArtwork. The outer view casts the shadow while the image
+        // clips its own corners. Scaling the pair keeps their proportions intact.
+        moving.layer.shadowColor = UIColor.black.cgColor
+        moving.layer.shadowRadius = (compact ? 8 : 30) * factor
+        moving.layer.shadowOffset = CGSize(width: 0, height: (compact ? 4 : 18) * factor)
+        func position(_ frame: CGRect, thumbnail: Bool) {
+            let scale = frame.width / large.width
+            moving.center = CGPoint(x: frame.midX, y: frame.midY)
+            moving.transform = CGAffineTransform(scaleX: scale, y: scale)
+            picture.layer.cornerRadius = thumbnail ? thumbRadius / scale : radius
+            moving.layer.shadowOpacity = thumbnail ? 0 : (compact ? 0.25 : 0.35)
         }
-        func settle(expanded: Bool) {
+        func travel(from frame: CGRect) {
+            UIView.performWithoutAnimation {
+                position(frame, thumbnail: opening)
+                movingImage = moving
+                window.addSubview(moving)
+                isMoving = true
+            }
             UIView.animate(springDuration: 0.42, bounce: 0, initialSpringVelocity: 0, delay: 0,
                            options: [.beginFromCurrentState, .allowUserInteraction]) {
-                moving.frame = expanded ? large : small
-                moving.layer.cornerRadius = expanded ? radius : thumbRadius
+                position(opening ? large : small, thumbnail: !opening)
             } completion: { [weak self] _ in
                 moving.removeFromSuperview()
                 guard self?.movingImage === moving else { return }
@@ -137,61 +149,87 @@ final class PlayerArtworkFlight {
             }
         }
         guard coordinator.isInteractive, !opening else {
-            place(opening ? small : large)
-            settle(expanded: opening)
+            travel(from: opening ? small : large)
             return
         }
-        // The native crop can change while a finger is stationary. Keep the picture
-        // pinned to the top of the moving player, even during that change.
-        updateFrame = { [weak self] in
-            guard let self, let rect = self.draggedCover(target, in: view, window: window) else { return }
-            place(rect)
+        // UIKit animates a clipped copy of the player. Pin one still of the
+        // whole page to that viewport. The system moves it with the gesture, so
+        // the artwork, its shadow and the controls share a single transform.
+        guard let page = view.snapshotView(afterScreenUpdates: false) else { return }
+        page.isUserInteractionEnabled = false
+        page.accessibilityElementsHidden = true
+        let clip = UIView()
+        clip.clipsToBounds = true
+        clip.layer.cornerCurve = .continuous
+        clip.isUserInteractionEnabled = false
+        clip.accessibilityElementsHidden = true
+        clip.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        clip.addSubview(page)
+        attachCover = { [weak self] in
+            guard let self, let host = Self.dragHost(for: view, in: window) else { return }
+            self.stopLooking()
+            UIView.performWithoutAnimation {
+                clip.frame = host.bounds
+                // The system may draw the rounded edge inside the viewport rather
+                // than masking its subviews. Keep the still inside the same outline.
+                let radius = host.layer.cornerRadius
+                clip.layer.cornerRadius = radius > 0 ? radius : min(view.safeAreaInsets.top, view.bounds.width / 8)
+                page.frame = view.bounds
+                host.addSubview(clip)
+                self.draggedPage = clip
+                self.isMoving = true
+            }
         }
-        let link = CADisplayLink(target: self, selector: #selector(follow))
+        let link = CADisplayLink(target: self, selector: #selector(tryAttach))
         displayLink = link
         link.add(to: .main, forMode: .common)
-        coordinator.notifyWhenInteractionChanges { [weak self] context in
-            guard let self, self.displayLink === link else { return }
-            self.stopFollowing()
-            if self.movingImage === moving { settle(expanded: context.isCancelled) }
+        coordinator.notifyWhenInteractionChanges { [weak self, weak coordinator] context in
+            guard let self, self.lastCoordinator === coordinator else { return }
+            self.stopLooking()
+            guard !context.isCancelled, self.draggedPage === clip else { return }
+            // Only the last leg, after a committed release, needs a separate image.
+            guard let live = page.layer.presentation(), let base = window.layer.presentation() else {
+                self.stop()
+                return
+            }
+            let frame = live.convert(target, to: base)
+            clip.removeFromSuperview()
+            self.draggedPage = nil
+            travel(from: frame)
         }
-        coordinator.animate(alongsideTransition: nil) { [weak self] _ in
-            if self?.displayLink === link { self?.stop() }
+        coordinator.animate(alongsideTransition: nil) { [weak self, weak coordinator] context in
+            guard let self, self.lastCoordinator === coordinator else { return }
+            self.stopLooking()
+            if context.isCancelled || self.draggedPage === clip { self.stop() }
         }
     }
 
-    /// The controller's layer stays full size. UIKit moves a clipped copy above the tabs.
-    /// Track the outer viewport's top edge and scale. Its inner full-height
-    /// content can extend above the clip. If the system layout differs, keep its native zoom.
-    private func draggedCover(_ target: CGRect, in view: UIView, window: UIWindow) -> CGRect? {
+    /// The presented controller stays full size while UIKit moves a clipped copy.
+    /// Only use the outer, uniformly scaled player above the stationary root.
+    /// Keep the native artwork if that viewport is unavailable.
+    private static func dragHost(for view: UIView, in window: UIWindow) -> UIView? {
         guard let base = window.layer.presentation() else { return nil }
         let width = view.bounds.width
-        if let live = viewport?.presentation(), live.superlayer != nil {
-            let frame = live.convert(live.bounds, to: base)
-            let scale = frame.width / width
-            return target.applying(CGAffineTransform(scaleX: scale, y: scale))
-                .offsetBy(dx: frame.minX, dy: frame.minY)
-        }
-        let root = window.rootViewController?.viewIfLoaded?.layer.presentation()
-        func project(_ layer: CALayer) -> CGRect? {
-            guard layer !== root, !layer.isHidden, layer.opacity > 0 else { return nil }
+        let root = window.rootViewController?.viewIfLoaded?.layer
+        @MainActor func find(_ layer: CALayer) -> UIView? {
+            let model = layer.model()
+            guard model !== root, model !== view.layer, !layer.isHidden, layer.opacity > 0 else { return nil }
             let bounds = layer.bounds
-            if bounds.width == width, bounds.height > 0 {
+            if bounds.width == width, bounds.height > 0, let host = model.delegate as? UIView,
+               host.layer === model, host.window === window {
                 let frame = layer.convert(bounds, to: base)
                 let scale = frame.width / width
                 if scale > 0, scale < 1, frame.minY > 0,
                    abs(scale - frame.height / bounds.height) < 0.001 {
-                    viewport = layer.model()
-                    return target.applying(CGAffineTransform(scaleX: scale, y: scale))
-                        .offsetBy(dx: frame.minX, dy: frame.minY)
+                    return host
                 }
             }
             for child in layer.sublayers ?? [] {
-                if let rect = project(child) { return rect }
+                if let host = find(child) { return host }
             }
             return nil
         }
-        return project(base)
+        return find(base)
     }
 }
 
