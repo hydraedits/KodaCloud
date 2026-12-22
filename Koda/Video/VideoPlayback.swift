@@ -716,7 +716,7 @@ final class VideoPlayback {
         switch error {
         case .unplayable(let reason): reason ?? "This video isn't available."
         case .network: "Couldn't connect. Check your connection and try again."
-        case .ageRestricted: "YouTube age-restricts this video, so it can't be played here."
+        case .ageRestricted: "YouTube age-restricts this video. Sign in with a YouTube account that's 18 or over to watch it."
         case .botCheck: "YouTube is asking Koda to wait a moment. Try again shortly."
         default: "This video couldn't be played."
         }
