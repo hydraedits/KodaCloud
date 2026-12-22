@@ -39,6 +39,19 @@ actor ImagePipeline {
         largest.countLimit = 2048
     }
 
+    #if DEBUG && targetEnvironment(simulator)
+    // A paused UI fixture with a bundled cover. Never request music or cover art from a provider.
+    @MainActor func playerFixture() -> Artwork {
+        let url = URL(string: "fixture://player/cover")!
+        if let image = UIImage(named: "KodaIcon") {
+            let key = Self.key(url, Int(image.size.width)) as NSString
+            memory.setObject(image, forKey: key)
+            largest.setObject(key, forKey: Self.sizeless(url))
+        }
+        return Artwork(url: url)
+    }
+    #endif
+
     /// Bytes of artwork kept on disk.
     func diskUsage() -> Int {
         session.configuration.urlCache?.currentDiskUsage ?? 0
