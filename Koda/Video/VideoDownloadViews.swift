@@ -154,6 +154,8 @@ struct VideoDownloadSheet: View {
             self.options = options
         } catch MusicError.unplayable(let reason) {
             failure = reason ?? "YouTube won't give this video."
+        } catch MusicError.ageRestricted(_) {
+            failure = "YouTube age-restricts this video, so it can't be downloaded."
         } catch {
             failure = "Koda couldn't reach YouTube. Check the connection and try again."
         }

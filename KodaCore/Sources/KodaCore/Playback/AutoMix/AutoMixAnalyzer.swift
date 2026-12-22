@@ -32,6 +32,8 @@ actor AutoMixAnalyzer {
 
     /// The song's measurements, or nil when its audio can't be had.
     func analysis(for stream: ResolvedStream, title: String) async -> TrackAnalysis? {
+        // Analysis may fetch a whole file to disk. Account streams are playback-only.
+        guard !stream.requiresAccount else { return nil }
         let id = stream.videoId
         if let known = memory[id] { return known }
         if let saved = load(id) {
