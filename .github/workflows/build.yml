@@ -1,9 +1,21 @@
 name: Build
 
+# A change that only touches docs skips the build, on main and in pull requests: there are few
+# Xcode 27 machines, and a docs PR holding one left app PRs queued until GitHub cancelled them.
+# The app in a docs-only commit is the one in the last commit that built. Nothing on main requires
+# these checks to pass; if that changes, docs PRs would wait for a check that never comes.
 on:
   push:
     branches: [main, beta]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.github/ISSUE_TEMPLATE/**'
   pull_request:
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.github/ISSUE_TEMPLATE/**'
   workflow_dispatch:
 
 concurrency:
