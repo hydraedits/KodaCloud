@@ -16,6 +16,8 @@ public struct ResolvedStream: Sendable, Equatable {
     public var isDataSaver = false
     /// HLS is handed directly to AVFoundation, never to the progressive file cache.
     public var isHLS = false
+    /// Served to the signed-in account alone, so never kept as a file other profiles could play.
+    public var requiresAccount = false
     /// Per-playback, in-memory playlist. Never stored in the resolver cache.
     var indexedPlaylist: String? = nil
 
@@ -39,8 +41,10 @@ public enum StreamQuality: String, CaseIterable, Sendable {
 /// player is handed a URL that would stall a minute in. A replacement that is
 /// refused too means the verdict is on the network, so it is not repeated.
 actor StreamResolver {
-    private let session: URLSession
+    private let api: InnerTube
+    private var session: URLSession { api.session }
     private let identity: VisitorIdentity
+    private let script: PlayerScript
     /// Both formats come from one `/player` answer, so both are kept and either is served.
     private struct Choices {
         var best: ResolvedStream
@@ -54,9 +58,10 @@ actor StreamResolver {
     private var videoCache: [String: VideoStream] = [:]
     private var downloadCache: [String: VideoDownloadOptions] = [:]
 
-    init(session: URLSession, identity: VisitorIdentity) {
-        self.session = session
+    init(api: InnerTube, identity: VisitorIdentity) {
+        self.api = api
         self.identity = identity
+        script = PlayerScript(session: api.session)
     }
 
     func resolve(_ videoId: String, quality: StreamQuality = .high) async throws -> ResolvedStream {
@@ -65,10 +70,57 @@ actor StreamResolver {
         let task = Task { try await self.fetch(videoId) }
         inFlight[videoId] = task
         defer { inFlight[videoId] = nil }
-        let choices = try await task.value
+        let choices: Choices
+        do { choices = try await task.value }
+        catch MusicError.ageRestricted(let length) { return try await accountStream(videoId, quality: quality, length: length) }
         cache[videoId] = choices
         if cache.count > 200 { cache = cache.filter { $0.value.best.isFresh() } }
         return choices.pick(quality)
+    }
+
+    // MARK: Age-restricted
+
+    /// An age-restricted song as the signed-in account gets it on YouTube Music. Asked for each
+    /// time rather than cached, so another profile is never handed it. Anything short of a
+    /// working link leaves the song age-restricted, for the player to find elsewhere.
+    private func accountStream(_ videoId: String, quality: StreamQuality, length: TimeInterval?) async throws -> ResolvedStream {
+        do {
+            let scope = await api.accounts.cacheScope
+            let root = try await accountAnswer(videoId)
+            guard let format = Self.audioFormat(root, quality: quality, scrambled: true) else { throw MusicError.unplayable(nil) }
+            var stream = Self.stream(format, url: try await script.link(for: format), root: root, videoId: videoId, quality: quality, userAgent: Clients.browserUserAgent)
+            stream.requiresAccount = true
+            guard await api.accounts.cacheScope == scope, await servesLastByte(stream) != false else { throw MusicError.unplayable(nil) }
+            return stream
+        } catch {
+            try Task.checkCancellation()
+            throw MusicError.ageRestricted(length)
+        }
+    }
+
+    /// Its picture and sound in one 360p file: the account's sharper pictures come apart from their
+    /// sound, which AVPlayer can't join.
+    private func accountVideo(_ videoId: String, length: TimeInterval?) async throws -> VideoStream {
+        do {
+            let scope = await api.accounts.cacheScope
+            let root = try await accountAnswer(videoId)
+            guard let format = root["streamingData"]["formats"].array.first(where: { ($0["mimeType"].string ?? "").hasPrefix("video/mp4") }) else { throw MusicError.unplayable(nil) }
+            var video = VideoStream(videoId: videoId, url: try await script.link(for: format), isLive: false,
+                                    expiresAt: root["streamingData"]["expiresInSeconds"].double.map { Date().addingTimeInterval($0) })
+            video.storyboard = root["storyboards"]["playerStoryboardSpecRenderer"]["spec"].string.flatMap(VideoStoryboard.init(spec:))
+            guard await api.accounts.cacheScope == scope else { throw MusicError.unplayable(nil) }
+            return video
+        } catch {
+            try Task.checkCancellation()
+            throw MusicError.ageRestricted(length)
+        }
+    }
+
+    private func accountAnswer(_ videoId: String) async throws -> JSON {
+        guard await api.accounts.ticket()?.cookies.sapisid != nil else { throw MusicError.signedOut }
+        let root = try await api.accountPlayer(videoId, timestamp: try await script.timestamp())
+        guard root["playabilityStatus"]["status"].string == "OK", root["videoDetails"]["videoId"].string == videoId else { throw MusicError.unplayable(nil) }
+        return root
     }
 
     // MARK: Video
@@ -78,7 +130,9 @@ actor StreamResolver {
     func resolveVideo(_ videoId: String) async throws -> VideoStream {
         if let cached = videoCache[videoId], cached.isFresh() { return cached }
         guard let token = await identity.current() else { throw MusicError.network }
-        var stream = try await videoAttempt(videoId, token: token)
+        var stream: VideoStream?
+        do { stream = try await videoAttempt(videoId, token: token) }
+        catch MusicError.ageRestricted(let length) { return try await accountVideo(videoId, length: length) }
         if stream == nil {
             guard let fresh = await identity.replace(token), fresh != token else { throw MusicError.botCheck }
             stream = try await videoAttempt(videoId, token: fresh)
@@ -260,27 +314,34 @@ actor StreamResolver {
         }
     }
 
+    static func pickAudio(_ root: JSON, videoId: String, quality: StreamQuality = .high) -> ResolvedStream? {
+        guard let best = audioFormat(root, quality: quality), let url = best["url"].string.flatMap(URL.init(string:)) else { return nil }
+        return stream(best, url: url, root: root, videoId: videoId, quality: quality, userAgent: Clients.VisionOS.userAgent)
+    }
+
     /// The best AAC/M4A audio-only format of the original soundtrack, or with Data Saver the
     /// lightest. AVPlayer cannot play the Opus/WebM formats, so they are never candidates.
-    static func pickAudio(_ root: JSON, videoId: String, quality: StreamQuality = .high) -> ResolvedStream? {
+    private static func audioFormat(_ root: JSON, quality: StreamQuality, scrambled: Bool = false) -> JSON? {
         let formats = root["streamingData"]["adaptiveFormats"].array.filter {
             let mime = $0["mimeType"].string ?? ""
-            return mime.hasPrefix("audio/mp4") && $0["url"].nonEmpty != nil
+            return mime.hasPrefix("audio/mp4") && ($0["url"].nonEmpty != nil || scrambled && $0["signatureCipher"].nonEmpty != nil)
         }
         // A dubbed video carries several audio tracks; keep the default one.
         let originals = formats.filter { $0["audioTrack"]["audioIsDefault"].bool == true }
         let candidates = originals.isEmpty ? formats.filter { !$0["audioTrack"].exists } : originals
         let pool = candidates.isEmpty ? formats : candidates
         let byBitrate: (JSON, JSON) -> Bool = { ($0["bitrate"].int ?? 0) < ($1["bitrate"].int ?? 0) }
-        guard let best = quality == .high ? pool.max(by: byBitrate) : pool.min(by: byBitrate),
-              let url = best["url"].string.flatMap(URL.init(string:)) else { return nil }
+        return quality == .high ? pool.max(by: byBitrate) : pool.min(by: byBitrate)
+    }
+
+    private static func stream(_ best: JSON, url: URL, root: JSON, videoId: String, quality: StreamQuality, userAgent: String) -> ResolvedStream {
         let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         let expire = query.first { $0.name == "expire" }?.value.flatMap(Double.init).map(Date.init(timeIntervalSince1970:))
         let durationMs = best["approxDurationMs"].double
         return ResolvedStream(
             videoId: videoId,
             url: url,
-            userAgent: Clients.VisionOS.userAgent,
+            userAgent: userAgent,
             itag: best["itag"].int ?? 0,
             contentLength: best["contentLength"].string.flatMap { Int64($0) },
             duration: durationMs.map { $0 / 1000 } ?? root["videoDetails"]["lengthSeconds"].double,

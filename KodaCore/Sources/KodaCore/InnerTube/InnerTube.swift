@@ -52,6 +52,15 @@ struct InnerTube: Sendable {
         try await call(.web, endpoint, payload, signing: signing)
     }
 
+    /// The active account's own answer for an age-restricted song, with the site's "I understand and
+    /// wish to proceed". Whether the account is old enough stays YouTube's decision.
+    func accountPlayer(_ videoId: String, timestamp: Int) async throws -> JSON {
+        var payload = HistoryPing.playerPayload(videoId: videoId, cpn: HistoryPing.cpn(), signatureTimestamp: timestamp)
+        payload["contentCheckOk"] = true
+        payload["racyCheckOk"] = true
+        return try await call(.music, "player", payload, signing: .required)
+    }
+
     private func call(_ site: Site, _ endpoint: String, _ payload: [String: Any], signing: Signing) async throws -> JSON {
         let ticket: AccountTicket?
         if signing == .anonymous { ticket = nil } else { ticket = await accounts.ticket() }
@@ -162,7 +171,7 @@ public final class YouTubeMusic: Sendable {
         let identity = VisitorIdentity(session: session, suite: defaultsSuite)
         self.accounts = accounts
         api = InnerTube(session: session, identity: identity, accounts: accounts)
-        streams = StreamResolver(session: session, identity: identity)
+        streams = StreamResolver(api: api, identity: identity)
         signatures = PlayerSignatureTimestamp(session: session, suite: defaultsSuite)
     }
 
