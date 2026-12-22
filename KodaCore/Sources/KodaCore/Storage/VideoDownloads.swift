@@ -258,6 +258,9 @@ public final class VideoDownloads {
             } catch MusicError.unplayable(let reason) {
                 states[id] = .failed(reason ?? "YouTube won't give this video.")
                 return
+            } catch MusicError.ageRestricted(_) {
+                states[id] = .failed("YouTube age-restricts this video, so it can't be downloaded.")
+                return
             } catch {
                 if Task.isCancelled { return }
                 if !refreshed, (error as? URLError)?.code == .badServerResponse {

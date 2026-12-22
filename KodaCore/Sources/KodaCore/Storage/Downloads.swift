@@ -214,6 +214,9 @@ public final class Downloads {
                 // A verdict on the video: it can never be downloaded.
                 remove([song])
                 return
+            } catch MusicError.ageRestricted(_) {
+                remove([song])
+                return
             } catch {
                 if Task.isCancelled { return }
                 if !refreshedURL, (error as? URLError)?.code == .badServerResponse {
