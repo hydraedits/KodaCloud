@@ -112,6 +112,7 @@ enum SoundCloudFallback {
                         return resolved
                     } catch is CancellationError { throw CancellationError() }
                     catch MusicError.unplayable { continue }
+                    catch MusicError.ageRestricted { continue }
                 }
             }
         }
