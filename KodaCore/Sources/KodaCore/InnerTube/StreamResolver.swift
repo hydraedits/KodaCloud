@@ -128,7 +128,7 @@ actor StreamResolver {
                 // actual last byte rather than trusting a playable opening.
                 if stream.contentLength == nil { stream.contentLength = await mediaLength(stream) }
                 guard let size = stream.contentLength, size > 0,
-                      await servesLastByte(stream, evenIfShort: true) == true else { continue }
+                      await servesLastByte(stream) == true else { continue }
             } else if await servesLastByte(stream) == false {
                 continue
             }
@@ -352,11 +352,12 @@ actor StreamResolver {
         return json
     }
 
-    /// The last byte is refused under a walled token and served under a good
-    /// one. Nil when the answer would prove nothing: no length, or a clip short
-    /// enough to fit inside the window googlevideo serves either way.
-    private func servesLastByte(_ stream: ResolvedStream, evenIfShort: Bool = false) async -> Bool? {
-        guard let length = stream.contentLength, length > 0, evenIfShort || (stream.duration ?? 0) >= 120 else { return nil }
+    /// A short public clip cannot reliably validate the visitor for other songs.
+    /// For account playback we are testing this exact file, even if under two
+    /// minutes. The server can refuse its end after serving the first minute.
+    private func servesLastByte(_ stream: ResolvedStream) async -> Bool? {
+        guard let length = stream.contentLength, length > 0,
+              stream.requiresAccount || (stream.duration ?? 0) >= 120 else { return nil }
         var request = URLRequest(url: stream.url)
         request.timeoutInterval = 6
         request.setValue(stream.userAgent, forHTTPHeaderField: "User-Agent")

@@ -20,6 +20,8 @@ private final class AgeRestrictedProtocol: URLProtocol, @unchecked Sendable {
         }
         switch (url.host ?? "", url.path) {
         case (_, let path) where path.hasSuffix("/visitor_id"): reply(#"{"responseContext":{"visitorData":"fixture-visitor"}}"#)
+        case ("music.youtube.com", _) where mode == "partial-short":
+            reply(Self.signedAnswer.replacingOccurrences(of: "191", with: "119"))
         case ("music.youtube.com", _): reply(mode == "underage" ? #"{"playabilityStatus":{"status":"AGE_CHECK_REQUIRED"}}"# : Self.signedAnswer)
         case (_, "/iframe_api"): reply(#"var scriptUrl = 'https:\/\/www.youtube.com\/s\/player\/0123abcd\/www-widgetapi.vflset\/www-widgetapi.js';"#)
         case (_, "/s/player/0123abcd/player_es6_tcl.vflset/en_US/base.js"): reply(Self.playerScript)
@@ -27,10 +29,10 @@ private final class AgeRestrictedProtocol: URLProtocol, @unchecked Sendable {
             let query = Dictionary(uniqueKeysWithValues: URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems!.map { ($0.name, $0.value ?? "") })
             #expect(query["n"] == "654321nn" && query["sig"] == "=cba")
             let isCombined = query["itag"] == "18"
-            if mode == "refused" || (mode == "partial" && !isCombined) {
+            if mode == "refused" || (mode.hasPrefix("partial") && !isCombined) {
                 reply("", code: 403)
             } else if isCombined {
-                #expect(mode == "partial")
+                #expect(mode.hasPrefix("partial"))
                 let range = request.value(forHTTPHeaderField: "Range")
                 #expect(range == "bytes=0-0" || range == "bytes=8499999-8499999")
                 reply("x", code: 206, headers: ["Content-Range": range == "bytes=0-0" ? "bytes 0-0/8500000" : "bytes 8499999-8499999/8500000"])
@@ -134,14 +136,15 @@ struct AgeRestrictedTests {
         await #expect(throws: MusicError.accountAudioUnavailable(191)) { try await allowed.stream(for: "recording") }
     }
 
-    @Test func refusedAACUsesTheSameAuthorizedRecordingsCombinedFile() async throws {
+    @Test(arguments: ["partial", "partial-short"])
+    func refusedAACUsesTheSameAuthorizedRecordingsCombinedFile(mode: String) async throws {
         let suite = "koda.age-partial-\(UUID())"
         defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
-        let music = try await Self.signedIn("partial", suite: suite)
+        let music = try await Self.signedIn(mode, suite: suite)
         let stream = try await music.stream(for: "recording")
         #expect(stream.requiresAccount && stream.containsVideo && !stream.isHLS)
         #expect(stream.videoId == "recording" && stream.itag == 18)
-        #expect(stream.contentLength == 8_500_000 && stream.duration == 191)
+        #expect(stream.contentLength == 8_500_000 && stream.duration == (mode == "partial-short" ? 119 : 191))
         await music.accounts.deactivate()
         await #expect(throws: MusicError.ageRestricted(191)) { try await music.stream(for: "recording") }
     }
