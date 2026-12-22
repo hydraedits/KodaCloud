@@ -824,6 +824,8 @@ public final class Player {
         case .unplayable:
             // A verdict on this video; the rest of the queue is fine.
             skipBroken(item, message: "This song isn't available")
+        case .accountAudioUnavailable:
+            skipBroken(item, message: "YouTube couldn't deliver this recording. Try again.")
         case .ageRestricted:
             skipBroken(item, message: "YouTube age-restricts this song, and Koda couldn't play it with your account or find the artist's upload on SoundCloud.")
         case .botCheck:
@@ -1030,13 +1032,18 @@ public final class Player {
         var stream: ResolvedStream
         do {
             stream = try await music.stream(for: song.id, quality: quality)
-        } catch MusicError.ageRestricted(let length) {
+        } catch let error as MusicError {
+            let length: TimeInterval?
+            switch error {
+            case .ageRestricted(let seconds), .accountAudioUnavailable(let seconds): length = seconds
+            default: throw error
+            }
             try Task.checkCancellation()
-            guard let ageRestrictedStream else { throw MusicError.ageRestricted(length) }
+            guard let ageRestrictedStream else { throw error }
             var known = song
             known.duration = length ?? song.duration
             do { stream = try await ageRestrictedStream(known, quality) }
-            catch SoundCloudError.noMatch { throw MusicError.ageRestricted(length) }
+            catch SoundCloudError.noMatch { throw error }
             playingElsewhere.insert(song.id)
             return stream
         }
@@ -1044,7 +1051,7 @@ public final class Player {
         try Task.checkCancellation()
         // AVAudioMix needs the progressive asset. Keep the original path for
         // effects, on Wi-Fi, for downloads, and as a one-time recovery path.
-        if useIndex, meteredConnection() || lowDataMode(), !usesChannels,
+        if useIndex, !stream.containsVideo, meteredConnection() || lowDataMode(), !usesChannels,
            !stream.isHLS, !stream.url.isFileURL, streamRewriter == nil {
             stream.indexedPlaylist = await IndexedAudio.load(stream)
             try Task.checkCancellation()
@@ -1059,7 +1066,7 @@ public final class Player {
         if let playlist = stream.indexedPlaylist {
             asset = IndexedAudio.asset(playlist: playlist, userAgent: stream.userAgent)
             AutoMixLog.note("queue indexed AAC preparing=\(preparing)")
-        } else if !stream.isHLS, !song.isSoundCloud, !playingElsewhere.contains(song.id), !stream.url.isFileURL, cachesWhileStreaming, !stream.isDataSaver, streamRewriter == nil, let audioStore,
+        } else if !stream.requiresAccount, !stream.isHLS, !song.isSoundCloud, !playingElsewhere.contains(song.id), !stream.url.isFileURL, cachesWhileStreaming, !stream.isDataSaver, streamRewriter == nil, let audioStore,
            let loader = CachingLoader(stream: stream, song: song, store: audioStore, preparing: preparing, metered: meteredConnection()) {
             asset = loader.makeAsset()
         } else {

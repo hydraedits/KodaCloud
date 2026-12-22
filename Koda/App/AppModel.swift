@@ -166,7 +166,7 @@ final class AppModel {
         motionArtwork = MotionArtwork(directory: URL.cachesDirectory.appending(path: "MotionArtwork")) { [music] id in
             try await music.songDetails(id)?.album
         }
-        player = Player(music: music, storageDirectory: directory)
+        player = Player(music: music, storageDirectory: UITestConfiguration.pausedPlayer ? nil : directory)
         videos = VideoPlayback(music: music)
         // Before profiles the name lived in the defaults and the library at the top of the folder;
         // the roster moves both into the first profile.
@@ -182,6 +182,14 @@ final class AppModel {
         let settings = settings
         #if DEBUG
         if UITestConfiguration.enabled {
+            #if targetEnvironment(simulator)
+            if UITestConfiguration.pausedPlayer {
+                var queue = PlayQueue()
+                let art = ImagePipeline.shared.playerFixture()
+                queue.replace(with: [Song(id: "ui-paused-player", title: "Zoom Fixture", artistLine: "Demo", duration: 240, artwork: art)])
+                player.take(queue, at: 32, playing: false)
+            }
+            #endif
             settings.hasSeenOnboarding = true
             settings.videoModeEnabled = true
             settings.mode = .music

@@ -26,8 +26,21 @@ private final class AgeRestrictedProtocol: URLProtocol, @unchecked Sendable {
         case ("media.googlevideo.com", _):
             let query = Dictionary(uniqueKeysWithValues: URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems!.map { ($0.name, $0.value ?? "") })
             #expect(query["n"] == "654321nn" && query["sig"] == "=cba")
-            reply("", code: mode == "refused" ? 403 : 206)
-        case (_, let path) where path.hasSuffix("/player"): reply(mode == "bot" ? bot : gate)
+            let isCombined = query["itag"] == "18"
+            if mode == "refused" || (mode == "partial" && !isCombined) {
+                reply("", code: 403)
+            } else if isCombined {
+                #expect(mode == "partial")
+                let range = request.value(forHTTPHeaderField: "Range")
+                #expect(range == "bytes=0-0" || range == "bytes=8499999-8499999")
+                reply("x", code: 206, headers: ["Content-Range": range == "bytes=0-0" ? "bytes 0-0/8500000" : "bytes 8499999-8499999/8500000"])
+            } else {
+                reply("x", code: 206)
+            }
+        case (_, let path) where path.hasSuffix("/player"):
+            // Keep the public lookup in flight while the second caller joins it.
+            if mode == "overlap" { Thread.sleep(forTimeInterval: 0.12) }
+            reply(mode == "bot" ? bot : gate)
         case ("api-v2.soundcloud.com", "/search/tracks"):
             let copies = [track(1, "Fuck My Computer", by: "Some Reuploads"), track(2, "Fuck My Computer (Remix)", by: "Ninajirachi")]
             reply(#"{"collection":["# + (mode == "copies" ? copies : copies + [track(3, "Fuck My Computer", by: "Ninajirachi")]).joined(separator: ",") + "]}")
@@ -49,8 +62,8 @@ private final class AgeRestrictedProtocol: URLProtocol, @unchecked Sendable {
     })(_yt_player);
     """#
 
-    private func reply(_ body: String, code: Int = 200) {
-        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: code, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+    private func reply(_ body: String, code: Int = 200, headers: [String: String] = [:]) {
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: code, httpVersion: nil, headerFields: headers)!, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(body.utf8))
         client?.urlProtocolDidFinishLoading(self)
     }
@@ -99,11 +112,37 @@ struct AgeRestrictedTests {
         await #expect(throws: MusicError.ageRestricted(191)) { try await music.videoStream("recording") }
     }
 
-    @Test(arguments: ["underage", "refused"])
-    func aRefusedAccountLeavesTheSongAgeRestricted(mode: String) async throws {
+    @Test func aTapJoiningQueuePreparationAlsoGetsAccountPlayback() async throws {
+        let suite = "koda.age-join-\(UUID())"
+        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        let music = try await Self.signedIn("overlap", suite: suite)
+        async let queued = music.stream(for: "recording", quality: .dataSaver)
+        async let tapped = music.stream(for: "recording", quality: .high)
+        let (first, second) = try await (queued, tapped)
+        #expect(first.requiresAccount && second.requiresAccount)
+        #expect(first.isDataSaver && !second.isDataSaver)
+        await music.accounts.deactivate()
+        await #expect(throws: MusicError.ageRestricted(191)) { try await music.stream(for: "recording") }
+    }
+
+    @Test func accountDenialAndUnavailableMediaAreDifferent() async throws {
         let suite = "koda.age-refused-\(UUID())"
         defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
-        let music = try await Self.signedIn(mode, suite: suite)
+        let denied = try await Self.signedIn("underage", suite: suite)
+        await #expect(throws: MusicError.ageRestricted(191)) { try await denied.stream(for: "recording") }
+        let allowed = try await Self.signedIn("refused", suite: suite)
+        await #expect(throws: MusicError.accountAudioUnavailable(191)) { try await allowed.stream(for: "recording") }
+    }
+
+    @Test func refusedAACUsesTheSameAuthorizedRecordingsCombinedFile() async throws {
+        let suite = "koda.age-partial-\(UUID())"
+        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        let music = try await Self.signedIn("partial", suite: suite)
+        let stream = try await music.stream(for: "recording")
+        #expect(stream.requiresAccount && stream.containsVideo && !stream.isHLS)
+        #expect(stream.videoId == "recording" && stream.itag == 18)
+        #expect(stream.contentLength == 8_500_000 && stream.duration == 191)
+        await music.accounts.deactivate()
         await #expect(throws: MusicError.ageRestricted(191)) { try await music.stream(for: "recording") }
     }
 
@@ -117,6 +156,7 @@ struct AgeRestrictedTests {
         #expect(!matches("Fuck My Computer", by: "Ninajirachi Fans"))
         #expect(!matches("Fuck My Computer", by: ""))
         #expect(!matches("Fuck My Computer (Frost Children Remix)", by: "Ninajirachi"))
+        #expect(!matches("Fuck My Computer (2007 Remaster)", by: "Ninajirachi"))
         #expect(!matches("Fuck My Computer (sped up)", by: "Ninajirachi"))
         #expect(!matches("Fuck My Computer", by: "Ninajirachi", length: 30))
         #expect(!matches("Fuck My Computer", by: "Ninajirachi", length: nil))

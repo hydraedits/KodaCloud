@@ -13,6 +13,7 @@ struct RootView: View {
     @State private var watchedPath: [Route] = []
     @State private var videoSearchPath: [Route] = []
     @Namespace private var playerTransition
+    @State private var playerFlight = PlayerArtworkFlight()
     /// Now Playing's presentation, owned here rather than bound to the model: when the cover's
     /// binding comes from an @Observable model, the zoom out of the tab bar accessory finds no
     /// source view and falls back to a plain slide up (FB20772137, iOS 26.1 on). The model's
@@ -162,10 +163,17 @@ struct RootView: View {
                 // Another of the profile's devices plays and this one doesn't: show and control it there.
                 RemoteMiniPlayer(peer: remote) { remoteSheet = RemoteSheetID(id: remote.id) }
             } else {
-                MiniPlayer { showsNowPlaying = true }
-                    .matchedTransitionSource(id: "player", in: playerTransition)
+                // The zoom starts from the thumbnail, which grows into the player's cover (#77).
+                MiniPlayer(zoom: playerTransition, flight: playerFlight) {
+                    #if os(iOS)
+                    PlayerCoverZoom.rememberThumbnail()
+                    #endif
+                    showsNowPlaying = true
+                }
             }
         })
+        // The tabs stay where they are behind the player's zoom, as behind an album's (#77).
+        .background { PlayerZoomStillTabs(isOpen: showsNowPlaying) }
         // In season, snow over the music side, settling on Home's cards and the mini player.
         // Never over a video; a full-screen cover such as Now Playing pauses it.
         .overlay { SnowfallOverlay(isWanted: showsSnow, isPaused: showsNowPlaying || recapStory != nil || model.onboarding != nil) }
@@ -173,11 +181,17 @@ struct RootView: View {
             RemotePlayerSheet(peerID: sheet.id).appEnvironment(model)
         }
         .fullScreenCover(isPresented: $showsNowPlaying) {
-            NowPlayingView()
+            NowPlayingView(flight: playerFlight)
                 .appEnvironment(model)
                 .navigationTransition(.zoom(sourceID: "player", in: playerTransition))
+                .background { PlayerZoomLineUp().frame(width: 0, height: 0) }
         }
-        .onChange(of: model.isNowPlayingPresented) { _, shown in showsNowPlaying = shown }
+        .onChange(of: model.isNowPlayingPresented) { _, shown in
+            #if os(iOS)
+            if shown && !showsNowPlaying { PlayerCoverZoom.rememberThumbnail() }
+            #endif
+            showsNowPlaying = shown
+        }
         .onChange(of: showsNowPlaying) { _, shown in model.isNowPlayingPresented = shown }
         // Now Playing opens already in the song's colours, rather than fading into them mid-zoom.
         .task(id: player.defersArtworkEffects ? nil : player.current?.artwork) {

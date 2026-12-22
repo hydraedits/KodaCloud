@@ -215,7 +215,7 @@ public final class Downloads {
                 // A verdict on the video: it can never be downloaded.
                 remove([song])
                 return
-            } catch MusicError.ageRestricted(_) {
+            } catch MusicError.ageRestricted(_), MusicError.accountAudioUnavailable(_) {
                 remove([song])
                 return
             } catch {

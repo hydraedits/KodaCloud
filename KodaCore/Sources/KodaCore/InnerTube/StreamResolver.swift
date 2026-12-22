@@ -18,6 +18,9 @@ public struct ResolvedStream: Sendable, Equatable {
     public var isHLS = false
     /// Served to the signed-in account alone, so never kept as a file other profiles could play.
     public var requiresAccount = false
+    /// The same recording served as a single MP4 containing both picture and audio.
+    /// AVPlayer can play it directly, but the AAC-only segment index does not apply.
+    var containsVideo = false
     /// Per-playback, in-memory playlist. Never stored in the resolver cache.
     var indexedPlaylist: String? = nil
 
@@ -65,37 +68,89 @@ actor StreamResolver {
     }
 
     func resolve(_ videoId: String, quality: StreamQuality = .high) async throws -> ResolvedStream {
-        if let cached = cache[videoId], cached.best.isFresh() { return cached.pick(quality) }
-        if let running = inFlight[videoId] { return try await running.value.pick(quality) }
+        do {
+            return try await publicChoices(videoId).pick(quality)
+        } catch MusicError.ageRestricted(let length) {
+            try Task.checkCancellation()
+            return try await accountStream(videoId, quality: quality, length: length)
+        }
+    }
+
+    /// A tap can join a request started by queue preparation. Share only the public
+    /// lookup so every caller handles the age gate with its own account and quality.
+    private func publicChoices(_ videoId: String) async throws -> Choices {
+        if let cached = cache[videoId], cached.best.isFresh() { return cached }
+        if let running = inFlight[videoId] { return try await running.value }
         let task = Task { try await self.fetch(videoId) }
         inFlight[videoId] = task
         defer { inFlight[videoId] = nil }
-        let choices: Choices
-        do { choices = try await task.value }
-        catch MusicError.ageRestricted(let length) { return try await accountStream(videoId, quality: quality, length: length) }
+        let choices = try await task.value
         cache[videoId] = choices
         if cache.count > 200 { cache = cache.filter { $0.value.best.isFresh() } }
-        return choices.pick(quality)
+        return choices
     }
 
     // MARK: Age-restricted
 
-    /// An age-restricted song as the signed-in account gets it on YouTube Music. Asked for each
-    /// time rather than cached, so another profile is never handed it. Anything short of a
-    /// working link leaves the song age-restricted, for the player to find elsewhere.
+    /// Only the authorized answer for this exact video can supply either format.
+    /// Its AAC can be refused partway through even when the combined MP4 is available.
     private func accountStream(_ videoId: String, quality: StreamQuality, length: TimeInterval?) async throws -> ResolvedStream {
+        let scope = await api.accounts.cacheScope
+        let root: JSON
         do {
-            let scope = await api.accounts.cacheScope
-            let root = try await accountAnswer(videoId)
-            guard let format = Self.audioFormat(root, quality: quality, scrambled: true) else { throw MusicError.unplayable(nil) }
-            var stream = Self.stream(format, url: try await script.link(for: format), root: root, videoId: videoId, quality: quality, userAgent: Clients.browserUserAgent)
-            stream.requiresAccount = true
-            guard await api.accounts.cacheScope == scope, await servesLastByte(stream) != false else { throw MusicError.unplayable(nil) }
-            return stream
+            root = try await accountAnswer(videoId)
         } catch {
             try Task.checkCancellation()
+            if let failure = error as? MusicError {
+                switch failure {
+                case .network, .rateLimited, .badResponse, .botCheck: throw failure
+                default: break
+                }
+            }
             throw MusicError.ageRestricted(length)
         }
+        let duration = root["videoDetails"]["lengthSeconds"].double ?? length
+        let audio = Self.audioFormat(root, quality: quality, scrambled: true)
+        // Only itag 18 is the known combined 360p/AAC file. Never pick a silent
+        // adaptive video track or a different upload returned by search.
+        let combined = root["streamingData"]["formats"].array.first {
+            $0["itag"].int == 18 && ($0["mimeType"].string ?? "").hasPrefix("video/mp4")
+        }
+        for format in [audio, combined].compactMap({ $0 }) {
+            try Task.checkCancellation()
+            guard await api.accounts.cacheScope == scope else { throw CancellationError() }
+            guard let url = try? await script.link(for: format) else { continue }
+            var stream = Self.stream(format, url: url, root: root, videoId: videoId, quality: quality, userAgent: Clients.browserUserAgent)
+            stream.requiresAccount = true
+            stream.containsVideo = stream.itag == 18
+            if stream.containsVideo {
+                // Combined files often omit contentLength. Verify the server's
+                // actual last byte rather than trusting a playable opening.
+                if stream.contentLength == nil { stream.contentLength = await mediaLength(stream) }
+                guard let size = stream.contentLength, size > 0,
+                      await servesLastByte(stream, evenIfShort: true) == true else { continue }
+            } else if await servesLastByte(stream) == false {
+                continue
+            }
+            try Task.checkCancellation()
+            guard await api.accounts.cacheScope == scope else { throw CancellationError() }
+            return stream
+        }
+        try Task.checkCancellation()
+        guard await api.accounts.cacheScope == scope else { throw CancellationError() }
+        throw MusicError.accountAudioUnavailable(duration)
+    }
+
+    private func mediaLength(_ stream: ResolvedStream) async -> Int64? {
+        var request = URLRequest(url: stream.url, timeoutInterval: 6)
+        request.setValue(stream.userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("bytes=0-0", forHTTPHeaderField: "Range")
+        guard let (bytes, response) = try? await session.bytes(for: request) else { return nil }
+        defer { bytes.task.cancel() }
+        guard let http = response as? HTTPURLResponse, http.statusCode == 206,
+              let range = http.value(forHTTPHeaderField: "Content-Range"),
+              range.lowercased().hasPrefix("bytes 0-0/") else { return nil }
+        return Int64(range.dropFirst("bytes 0-0/".count))
     }
 
     /// Its picture and sound in one 360p file: the account's sharper pictures come apart from their
@@ -300,13 +355,14 @@ actor StreamResolver {
     /// The last byte is refused under a walled token and served under a good
     /// one. Nil when the answer would prove nothing: no length, or a clip short
     /// enough to fit inside the window googlevideo serves either way.
-    private func servesLastByte(_ stream: ResolvedStream) async -> Bool? {
-        guard let length = stream.contentLength, length > 0, (stream.duration ?? 0) >= 120 else { return nil }
+    private func servesLastByte(_ stream: ResolvedStream, evenIfShort: Bool = false) async -> Bool? {
+        guard let length = stream.contentLength, length > 0, evenIfShort || (stream.duration ?? 0) >= 120 else { return nil }
         var request = URLRequest(url: stream.url)
         request.timeoutInterval = 6
         request.setValue(stream.userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("bytes=\(length - 1)-\(length - 1)", forHTTPHeaderField: "Range")
-        guard let (_, response) = try? await session.data(for: request) else { return nil }
+        guard let (bytes, response) = try? await session.bytes(for: request) else { return nil }
+        defer { bytes.task.cancel() }
         switch (response as? HTTPURLResponse)?.statusCode {
         case 206: return true
         case 403: return false

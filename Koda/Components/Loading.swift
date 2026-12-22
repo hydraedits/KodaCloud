@@ -20,6 +20,7 @@ extension Error {
         case .network: "Check your connection and try again."
         case .botCheck: "YouTube is refusing requests right now. Try again in a little while."
         case .unplayable(let reason): reason ?? "This isn't available."
+        case .accountAudioUnavailable: "YouTube couldn't deliver this recording. Try again."
         case .ageRestricted: "YouTube age-restricts this. Sign in with a YouTube account that's 18 or over to open it."
         case .badResponse: "YouTube sent something unexpected. Try again."
         case .signedOut: "YouTube signed this account out. Sign in again to continue."

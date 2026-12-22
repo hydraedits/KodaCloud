@@ -10,6 +10,8 @@ public enum MusicError: Error, Sendable, Equatable {
     /// YouTube wants the viewer's age. Not the bot check: a fresh identity gets the same answer.
     /// Carries the video's length when YouTube gave it, to match the recording elsewhere.
     case ageRestricted(TimeInterval?)
+    /// YouTube authorized this recording but supplied no usable audio for this device.
+    case accountAudioUnavailable(TimeInterval?)
     /// The bot check refused even a fresh identity; another one will not help right now.
     case botCheck
     /// An account call with no session, or one YouTube answered as signed out.
