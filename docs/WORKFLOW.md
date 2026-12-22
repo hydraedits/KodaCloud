@@ -12,21 +12,25 @@ Repository issues and attachments are public. Remove account credentials and pri
 
 ## Board stages
 
-| Stage | Meaning |
-| --- | --- |
-| Backlog | Saved ideas; no deadline or commitment. New open issues join the project automatically. |
-| Next | Ready to work on when you choose. Put the most important item first. |
-| Working | The single issue currently being implemented. |
-| Test on iPhone | Build ready, with steps for you to try. Leave the issue open. |
-| Done | Acceptance checks confirmed; close the issue. Documentation-only tasks do not need a phone check. |
+| Stage | Meaning | Who moves it there |
+| --- | --- | --- |
+| Backlog | Saved ideas; no deadline or commitment. | New open issues join automatically. |
+| Next | Ready to work on. The most important item is first. | The agent, when you say something should be done soon. |
+| Working | The single issue currently being implemented. | The agent, when it starts (also automatic when a PR is linked). |
+| Test on iPhone | Build on your phone, with steps for you to try. | The agent, when it installs the build. |
+| Done | You confirmed it works; the PR is merged and the issue closed. | The agent, after merging. Moving to Done closes the issue. |
 
-The project's default repository is KodaCloud. Automatic issue closure and the PR-merged completion workflow are disabled so they cannot skip your phone test. Closing an accepted issue can move it to Done. Link PRs using `Refs #N` while testing is pending; closing keywords in a PR can still close an issue independently of the project settings.
+You only test and say whether it works. Codex and Claude move the cards, merge their own PRs once the checks pass and you've confirmed the phone test, and close the issue. They may ask "Merge #N?" first; your yes is enough, and they do the merge. They don't merge a device change before you've tried it. The rules are in [AGENTS.md](../AGENTS.md#board-merging-and-loops).
+
+**Stuck work:** an agent stops after the same approach fails three times and writes on the issue what it tried and what it will do differently. The Watchdog workflow checks open PRs every three hours and comments, with a `stuck` label, when the last three builds failed or nothing has happened for a day.
+
+The project's default repository is KodaCloud. Link PRs using `Refs #N` while testing is pending; closing keywords in a PR can close an issue before your phone test.
 
 ## Pick up work with Codex or Claude
 
 Paste this, replacing the number:
 
-> Work on https://github.com/hydraedits/KodaCloud/issues/NUMBER. Read AGENTS.md, CLAUDE.md, the full issue discussion, and linked PRs. Check for upstream iKoda changes, but keep upstream integration separate. Work only on this issue, preserve unrelated changes, run the relevant checks, and provide a CI IPA and short iPhone test steps if app code changes. Keep the issue open until I confirm the phone checks. Save progress and the next action in GitHub so another session can resume.
+> Work on https://github.com/hydraedits/KodaCloud/issues/NUMBER. Read AGENTS.md, CLAUDE.md, the full issue discussion, and linked PRs. Check for upstream iKoda changes, but keep upstream integration separate. Work only on this issue, preserve unrelated changes, run the relevant checks, and provide a CI IPA and short iPhone test steps if app code changes. Keep the board current, merge once the checks pass and I've confirmed the phone test, then close the issue. Save progress and the next action in GitHub so another session can resume.
 
 To resume unfinished work:
 
