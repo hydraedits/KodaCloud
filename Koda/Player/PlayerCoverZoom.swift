@@ -18,7 +18,8 @@ enum PlayerCoverZoom {
     fileprivate static var sourceBounds: CGRect = .zero
     fileprivate static var origin: CGRect = .zero
 
-    static func rememberThumbnail() {
+    static func rememberThumbnail(_ flight: PlayerArtworkFlight, artwork: URL?) {
+        flight.artwork = artwork
         sourceWindow = thumbnail?.window
         guard let thumbnail, let window = sourceWindow else { return }
         sourceBounds = window.bounds
@@ -64,9 +65,18 @@ final class PlayerArtworkFlight {
     private(set) var isMoving = false
     @ObservationIgnored var artwork: URL? {
         didSet {
-            if oldValue != artwork { stop() }
+            if oldValue != artwork {
+                stop()
+                retainedCover = nil
+            }
+            if let artwork, let image = ImagePipeline.shared.cachedAtAnySize(artwork) {
+                retainedCover = image
+            }
         }
     }
+    // Keep one picture for the lifetime of this selection. The image cache
+    // can evict a large cover while the player or its queue is on screen.
+    @ObservationIgnored private var retainedCover: UIImage?
     @ObservationIgnored private var movingImage: UIView?
     @ObservationIgnored private var draggedPage: UIView?
 
@@ -93,7 +103,7 @@ final class PlayerArtworkFlight {
 
     fileprivate func prepare(_ player: UIViewController, target: CGRect) {
         guard !UIAccessibility.isReduceMotionEnabled, let artwork,
-              let image = ImagePipeline.shared.cachedAtAnySize(artwork),
+              let image = ImagePipeline.shared.cachedAtAnySize(artwork) ?? retainedCover,
               let coordinator = player.transitionCoordinator, let view = player.viewIfLoaded,
               let window = view.window, window === PlayerCoverZoom.sourceWindow,
               window.bounds == PlayerCoverZoom.sourceBounds, lastCoordinator !== coordinator else { return }
@@ -102,8 +112,10 @@ final class PlayerArtworkFlight {
         let small = PlayerCoverZoom.origin
         let large = view.convert(target, to: window)
         guard small.width > 0, large.width > small.width, window.bounds.intersects(small) else { return }
+        let interrupted = movingImage?.layer.presentation()?.frame
         lastCoordinator = coordinator
         stop()
+        retainedCover = image
         let moving = UIView(frame: CGRect(origin: .zero, size: large.size))
         moving.isUserInteractionEnabled = false
         moving.accessibilityElementsHidden = true
@@ -119,6 +131,8 @@ final class PlayerArtworkFlight {
         let compact = target.width < 90
         let factor = PlayerCoverZoom.cover?.scale ?? 1
         let radius: CGFloat = compact ? 8 : 18 * factor
+        // A known outline avoids offscreen alpha sampling while the image scales.
+        moving.layer.shadowPath = UIBezierPath(roundedRect: moving.bounds, cornerRadius: radius).cgPath
         let thumbRadius = (small.width * 0.23).rounded()
         // Match floatingArtwork. The outer view casts the shadow while the image
         // clips its own corners. Scaling the pair keeps their proportions intact.
@@ -149,24 +163,24 @@ final class PlayerArtworkFlight {
             }
         }
         guard coordinator.isInteractive, !opening else {
-            travel(from: opening ? small : large)
+            travel(from: interrupted ?? (opening ? small : large))
             return
         }
         // UIKit animates a clipped copy of the player. Pin one still of the
         // whole page to that viewport. The system moves it with the gesture, so
         // the artwork, its shadow and the controls share a single transform.
-        guard let page = view.snapshotView(afterScreenUpdates: false) else { return }
-        page.isUserInteractionEnabled = false
-        page.accessibilityElementsHidden = true
+        let page = view.snapshotView(afterScreenUpdates: false)
+        page?.isUserInteractionEnabled = false
+        page?.accessibilityElementsHidden = true
         let clip = UIView()
         clip.clipsToBounds = true
         clip.layer.cornerCurve = .continuous
         clip.isUserInteractionEnabled = false
         clip.accessibilityElementsHidden = true
         clip.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        clip.addSubview(page)
+        if let page { clip.addSubview(page) }
         attachCover = { [weak self] in
-            guard let self, let host = Self.dragHost(for: view, in: window) else { return }
+            guard let self, let page, let host = Self.dragHost(for: view, in: window) else { return }
             self.stopLooking()
             UIView.performWithoutAnimation {
                 clip.frame = host.bounds
@@ -180,19 +194,26 @@ final class PlayerArtworkFlight {
                 self.isMoving = true
             }
         }
-        let link = CADisplayLink(target: self, selector: #selector(tryAttach))
-        displayLink = link
-        link.add(to: .main, forMode: .common)
+        if page != nil {
+            let link = CADisplayLink(target: self, selector: #selector(tryAttach))
+            displayLink = link
+            link.add(to: .main, forMode: .common)
+        }
         coordinator.notifyWhenInteractionChanges { [weak self, weak coordinator] context in
             guard let self, self.lastCoordinator === coordinator else { return }
             self.stopLooking()
-            guard !context.isCancelled, self.draggedPage === clip else { return }
-            // Only the last leg, after a committed release, needs a separate image.
-            guard let live = page.layer.presentation(), let base = window.layer.presentation() else {
-                self.stop()
-                return
+            guard !context.isCancelled else { return }
+            // A quick release can beat the display link or the new page's
+            // first frame. Always finish a committed return with the cover.
+            // Sample the native viewport only once, never while dragging.
+            var frame = interrupted ?? large
+            if let base = window.layer.presentation() {
+                let live = self.draggedPage === clip ? page?.layer.presentation() : nil
+                if let layer = live ?? Self.dragHost(for: view, in: window)?.layer.presentation() {
+                    let displayed = layer.convert(target, to: base)
+                    if displayed.width > 0, window.bounds.intersects(displayed) { frame = displayed }
+                }
             }
-            let frame = live.convert(target, to: base)
             clip.removeFromSuperview()
             self.draggedPage = nil
             travel(from: frame)
@@ -296,6 +317,11 @@ struct PlayerZoomLineUp: UIViewControllerRepresentable {
         override func willMove(toParent parent: UIViewController?) {
             super.willMove(toParent: parent)
             lineUp(from: parent)
+        }
+
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            lineUp()
         }
 
         override func viewWillDisappear(_ animated: Bool) {

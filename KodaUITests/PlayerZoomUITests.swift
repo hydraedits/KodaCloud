@@ -37,6 +37,16 @@ final class PlayerZoomUITests: XCTestCase {
         XCTAssertTrue(title.isHittable)
         capture("after-drag")
 
+        // No pause at the bottom. Fast releases may precede the first
+        // presentation-layer sample of the system's zoom viewport.
+        title.tap()
+        XCTAssertTrue(close.waitForExistence(timeout: 6))
+        start.press(forDuration: 0.01, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 315)),
+                    withVelocity: .fast, thenHoldForDuration: 0)
+        XCTAssertTrue(close.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(title.isHittable)
+        capture("after-flick")
+
         app.tabBars.buttons["Library"].firstMatch.tap()
         app.swipeUp()
         capture("inline")

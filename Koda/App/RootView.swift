@@ -166,7 +166,7 @@ struct RootView: View {
                 // The zoom starts from the thumbnail, which grows into the player's cover (#77).
                 MiniPlayer(zoom: playerTransition, flight: playerFlight) {
                     #if os(iOS)
-                    PlayerCoverZoom.rememberThumbnail()
+                    PlayerCoverZoom.rememberThumbnail(playerFlight, artwork: player.current?.artwork?.url)
                     #endif
                     showsNowPlaying = true
                 }
@@ -174,6 +174,7 @@ struct RootView: View {
         })
         // The tabs stay where they are behind the player's zoom, as behind an album's (#77).
         .background { PlayerZoomStillTabs(isOpen: showsNowPlaying) }
+        .background { PlayerWarmUp(isOpen: showsNowPlaying) }
         // In season, snow over the music side, settling on Home's cards and the mini player.
         // Never over a video; a full-screen cover such as Now Playing pauses it.
         .overlay { SnowfallOverlay(isWanted: showsSnow, isPaused: showsNowPlaying || recapStory != nil || model.onboarding != nil) }
@@ -188,7 +189,7 @@ struct RootView: View {
         }
         .onChange(of: model.isNowPlayingPresented) { _, shown in
             #if os(iOS)
-            if shown && !showsNowPlaying { PlayerCoverZoom.rememberThumbnail() }
+            if shown && !showsNowPlaying { PlayerCoverZoom.rememberThumbnail(playerFlight, artwork: player.current?.artwork?.url) }
             #endif
             showsNowPlaying = shown
         }

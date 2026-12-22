@@ -22,7 +22,7 @@ SoundCloud's Like timestamp can distinguish a new Like made there after an Unlik
 
 ## Search and playback
 
-On iPhone, tap the mini-player to expand Now Playing. Drag down to return or reverse the drag to stay in Now Playing. The cover moves between the two sizes when the image is cached and both positions are available. Reduce Motion uses the system transition.
+On iPhone, tap the mini-player to expand Now Playing. Drag down to return or reverse the drag to stay in Now Playing. The player keeps a still of the selected cover for the return to the thumbnail, including a quick flick or a song with animated artwork. If the image or its position is unavailable, iOS handles the transition. Reduce Motion uses the system transition.
 
 On iPhone, album, artist and playlist pages zoom from the selected cover in Home, Library and Search. While details load, these pages show the cover and title above lightweight placeholder rows. With Reduce Motion enabled or when browsing inside Profile and Settings sheets, these pages use standard navigation. The interrupted zoom uses an optional UIKit setting that can change with iOS. Fast swipe-back behavior needs a physical phone check after system updates.
 

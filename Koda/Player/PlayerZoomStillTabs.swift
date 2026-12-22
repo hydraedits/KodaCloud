@@ -20,6 +20,7 @@ struct PlayerZoomStillTabs: UIViewRepresentable {
 
     func makeUIView(context: Context) -> Watcher { Watcher() }
     func updateUIView(_ watcher: Watcher, context: Context) {
+        if watcher.isOpen != isOpen { watcher.keepFullRate() }
         watcher.isOpen = isOpen
         watcher.watch()
     }
@@ -28,6 +29,22 @@ struct PlayerZoomStillTabs: UIViewRepresentable {
         var isOpen = false
         private var observation: NSKeyValueObservation?
         private weak var watched: CALayer?
+        private var fullRate: CADisplayLink?
+
+        /// Asks for 120 Hz while the player opens or closes. Left to itself iOS moved between 120
+        /// and 60 within one opening, about ten late frames each time, where a finger on the
+        /// screen always gets 120. Measured on an iPhone 14 Pro Max: none late when asked (#77).
+        func keepFullRate() {
+            fullRate?.invalidate()
+            let link = CADisplayLink(target: self, selector: #selector(tick))
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+            link.add(to: .main, forMode: .common)
+            fullRate = link
+            // The link keeps this view alive until it stops, so it always stops.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { link.invalidate() }
+        }
+
+        @objc private func tick() {}
 
         override init(frame: CGRect) {
             super.init(frame: frame)
