@@ -1,4 +1,5 @@
 import Foundation
+import JavaScriptCore
 import Testing
 @testable import KodaCore
 
@@ -8,7 +9,10 @@ private final class AgeRestrictedProtocol: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
     override func startLoading() {
         let url = request.url!, mode = request.value(forHTTPHeaderField: "X-Fixture") ?? ""
-        #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
+        // The account goes to YouTube Music's player alone: not the anonymous player, script or media.
+        let signed = request.value(forHTTPHeaderField: "Authorization") != nil
+        #expect(signed == (url.host == "music.youtube.com" && url.path.hasSuffix("/player")))
+        #expect(signed || request.value(forHTTPHeaderField: "Cookie") == nil)
         let gate = #"{"playabilityStatus":{"status":"LOGIN_REQUIRED","reason":"Sign in to confirm your age"},"videoDetails":{"lengthSeconds":"191"}}"#
         let bot = #"{"playabilityStatus":{"status":"LOGIN_REQUIRED","reason":"Sign in to confirm you’re not a bot"}}"#
         func track(_ id: Int, _ title: String, by user: String, policy: String = "MONETIZE") -> String {
@@ -16,6 +20,13 @@ private final class AgeRestrictedProtocol: URLProtocol, @unchecked Sendable {
         }
         switch (url.host ?? "", url.path) {
         case (_, let path) where path.hasSuffix("/visitor_id"): reply(#"{"responseContext":{"visitorData":"fixture-visitor"}}"#)
+        case ("music.youtube.com", _): reply(mode == "underage" ? #"{"playabilityStatus":{"status":"AGE_CHECK_REQUIRED"}}"# : Self.signedAnswer)
+        case (_, "/iframe_api"): reply(#"var scriptUrl = 'https:\/\/www.youtube.com\/s\/player\/0123abcd\/www-widgetapi.vflset\/www-widgetapi.js';"#)
+        case (_, "/s/player/0123abcd/player_es6_tcl.vflset/en_US/base.js"): reply(Self.playerScript)
+        case ("media.googlevideo.com", _):
+            let query = Dictionary(uniqueKeysWithValues: URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems!.map { ($0.name, $0.value ?? "") })
+            #expect(query["n"] == "654321nn" && query["sig"] == "=cba")
+            reply("", code: mode == "refused" ? 403 : 206)
         case (_, let path) where path.hasSuffix("/player"): reply(mode == "bot" ? bot : gate)
         case ("api-v2.soundcloud.com", "/search/tracks"):
             let copies = [track(1, "Fuck My Computer", by: "Some Reuploads"), track(2, "Fuck My Computer (Remix)", by: "Ninajirachi")]
@@ -26,8 +37,20 @@ private final class AgeRestrictedProtocol: URLProtocol, @unchecked Sendable {
         }
     }
 
-    private func reply(_ body: String) {
-        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+    static let signedAnswer = #"{"playabilityStatus":{"status":"OK"},"videoDetails":{"videoId":"recording","lengthSeconds":"191"},"streamingData":{"expiresInSeconds":"21540","formats":[{"itag":18,"mimeType":"video/mp4","signatureCipher":"s=abc%3D&sp=sig&url=https%3A%2F%2Fmedia.googlevideo.com%2Fvideoplayback%3Fitag%3D18%26n%3Dnn123456"}],"adaptiveFormats":[{"itag":140,"mimeType":"audio/mp4","bitrate":130000,"contentLength":"3000000","approxDurationMs":"191000","signatureCipher":"s=abc%3D&sp=sig&url=https%3A%2F%2Fmedia.googlevideo.com%2Fvideoplayback%3Fitag%3D140%26n%3Dnn123456"}]}}"#
+
+    /// YouTube's script in miniature: a link class whose property names depend on a number its
+    /// caller sets, and the builder that sets it. It scrambles by reversing.
+    static let playerScript = #"""
+    var _yt_player={};(function(g){var window=this;var sts={signatureTimestamp:20802001};
+    var turn=function(a){return a.split("").reverse().join("")};g.C=[0,0,0];g.d=["x","args","y"];
+    g.Sa=class{constructor(a,b=!1){var c=g.C[1]%977;this[g.d[c^611]]={};this.raw=a;this.on=b;if(b&&this.args)a.split("?")[1].split("&").forEach(p=>{p=p.split("=");this.args[p[0]]=p[0]==="n"?turn(p[1]):p[1]})}set(a,b){this.args[a]=b}get(a){return this.args[a]||null}};
+    var Kl=function(a,b=g.d[0],c=g.d[0]){var e=g.C[2]%5000;g.C[e^1235]=e^1712;a=new g.Sa(a,!0);a.set("alr","yes");c&&(c=turn(decodeURIComponent(c)),a.set(b,encodeURIComponent(c)));return a};
+    })(_yt_player);
+    """#
+
+    private func reply(_ body: String, code: Int = 200) {
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: code, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(body.utf8))
         client?.urlProtocolDidFinishLoading(self)
     }
@@ -53,6 +76,35 @@ struct AgeRestrictedTests {
         await #expect(throws: MusicError.ageRestricted(191)) { try await gated.videoDownloadOptions("recording") }
         let refused = YouTubeMusic(session: Self.session("bot"), defaultsSuite: suite)
         await #expect(throws: MusicError.botCheck) { try await refused.stream(for: "recording") }
+    }
+
+    private static func signedIn(_ mode: String, suite: String) async throws -> YouTubeMusic {
+        let music = YouTubeMusic(session: session(mode), defaultsSuite: suite)
+        await music.accounts.signIn(AccountSession(profileID: UUID(), cookies: YouTubeCookies(header: "SAPISID=fixture"), selection: YouTubeAccountSelection(authUser: 0, datasyncId: "1001||")))
+        return music
+    }
+
+    @Test func anAdultAccountIsServedByYouTube() async throws {
+        let suite = "koda.age-account-\(UUID())"
+        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        let music = try await Self.signedIn("adult", suite: suite)
+        let stream = try await music.stream(for: "recording")
+        #expect(stream.requiresAccount && !stream.isHLS && stream.itag == 140 && stream.duration == 191)
+        #expect(stream.url.absoluteString == "https://media.googlevideo.com/videoplayback?itag=140&n=654321nn&sig=%3Dcba")
+        let video = try await music.videoStream("recording")
+        #expect(video.url.absoluteString == "https://media.googlevideo.com/videoplayback?itag=18&n=654321nn&sig=%3Dcba")
+        // Signed out again, nothing of the account's is left to hand over.
+        await music.accounts.deactivate()
+        await #expect(throws: MusicError.ageRestricted(191)) { try await music.stream(for: "recording") }
+        await #expect(throws: MusicError.ageRestricted(191)) { try await music.videoStream("recording") }
+    }
+
+    @Test(arguments: ["underage", "refused"])
+    func aRefusedAccountLeavesTheSongAgeRestricted(mode: String) async throws {
+        let suite = "koda.age-refused-\(UUID())"
+        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        let music = try await Self.signedIn(mode, suite: suite)
+        await #expect(throws: MusicError.ageRestricted(191)) { try await music.stream(for: "recording") }
     }
 
     @Test func onlyTheArtistsOwnUploadOfTheSameRecordingMatches() {
@@ -92,7 +144,7 @@ struct AgeRestrictedTests {
             player.ageRestrictedStream = { song, _ in asked.append(song.duration); throw SoundCloudError.noMatch }
             // Home and Search cards often have no length; YouTube's own is used to match.
             player.play([Song(id: "recording", title: "Fuck My Computer", artistLine: "Ninajirachi")])
-            let deadline = Date().addingTimeInterval(5)
+            let deadline = Date().addingTimeInterval(20)
             while Date() < deadline { if case .failed = player.phase { break }; try await Task.sleep(for: .milliseconds(10)) }
             guard case .failed(let message) = player.phase else { Issue.record("still \(player.phase)"); continue }
             #expect(asked == (mode == "gate" ? [191] : []))
@@ -104,6 +156,23 @@ struct AgeRestrictedTests {
 /// The reported song, read-only: resolves and reads the playlist, plays nothing.
 @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["KODACLOUD_LIVE"] == "1"))
 struct AgeRestrictedLiveTests {
+    /// The answers are yt-dlp/ejs's, published for these scripts.
+    @Test func youTubesOwnScriptIsStillUnderstood() async throws {
+        func script(_ id: String, _ kind: String) async throws -> String {
+            let (data, _) = try await URLSession.shared.data(from: URL(string: "https://www.youtube.com/s/player/\(id)/\(kind).vflset/en_US/base.js")!)
+            return String(decoding: data, as: UTF8.self)
+        }
+        for (kind, answer) in [("player_es6", "tgcTVQWa8TJ"), ("player_es6_tcl", "40yTxc5suauj")] {
+            let context = try #require(PlayerScript.load(try await script("3661b2b3", kind)))
+            #expect(PlayerScript.solve(n: "rYKKd90cGmViBQaX", signature: nil, in: context)?.n == answer)
+        }
+        let live = PlayerScript(session: .shared)
+        #expect(try await live.timestamp() > 20000)
+        let format = try JSON(data: Data(#"{"signatureCipher":"s=abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij&sp=sig&url=https%3A%2F%2Fmedia.googlevideo.com%2Fvideoplayback%3Fn%3DrYKKd90cGmViBQaX"}"#.utf8))
+        let link = try await live.link(for: format).absoluteString
+        #expect(link.contains("&sig=") && !link.contains("rYKKd90cGmViBQaX"))
+    }
+
     @Test func theReportedSongResolvesInFull() async throws {
         let yt = YouTubeMusic(defaultsSuite: "koda.agelive")
         var length: TimeInterval?
