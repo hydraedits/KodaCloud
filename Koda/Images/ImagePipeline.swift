@@ -25,6 +25,7 @@ actor ImagePipeline {
     /// The key in `memory` of each picture's largest size, under its address without a size.
     private nonisolated(unsafe) let largest = NSCache<NSString, NSString>()
     private var inFlight: [String: Task<PlatformImage?, Never>] = [:]
+    private var warming: Set<URL> = []
 
     init() {
         let config = URLSessionConfiguration.default
@@ -37,6 +38,19 @@ actor ImagePipeline {
         memory.totalCostLimit = 80 << 20
         largest.countLimit = 2048
     }
+
+    #if DEBUG && targetEnvironment(simulator)
+    // A paused UI fixture with a bundled cover. Never request music or cover art from a provider.
+    @MainActor func playerFixture() -> Artwork {
+        let url = URL(string: "fixture://player/cover")!
+        if let image = UIImage(named: "KodaIcon") {
+            let key = Self.key(url, Int(image.size.width)) as NSString
+            memory.setObject(image, forKey: key)
+            largest.setObject(key, forKey: Self.sizeless(url))
+        }
+        return Artwork(url: url)
+    }
+    #endif
 
     /// Bytes of artwork kept on disk.
     func diskUsage() -> Int {
@@ -84,6 +98,15 @@ actor ImagePipeline {
             }
         }
         return image
+    }
+
+    /// Download into the disk cache without decoding: for pictures wanted soon, not yet, so they
+    /// draw from disk when they're shown without holding memory until then.
+    func warm(_ url: URL) async {
+        guard !warming.contains(url), session.configuration.urlCache?.cachedResponse(for: URLRequest(url: url)) == nil else { return }
+        warming.insert(url)
+        _ = try? await session.data(from: url)
+        warming.remove(url)
     }
 
     /// The request handler runs on a MediaPlayer queue, so it must not be main-actor isolated.

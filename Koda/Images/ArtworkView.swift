@@ -58,7 +58,7 @@ struct ArtworkView: View {
                         .scaledToFill()
                         // A video's thumbnail is 4:3 with the 16:9 picture letterboxed inside: enlarged
                         // to the picture's height, the bars fall outside the square instead of edging it.
-                        .scaleEffect(isLetterboxed(shown) ? 4.0 / 3.0 : 1)
+                        .scaleEffect(Self.isLetterboxed(shown, url: url) ? 4.0 / 3.0 : 1)
                         .transition(.opacity)
                 }
             }
@@ -106,7 +106,7 @@ struct ArtworkView: View {
     }
 
     /// YouTube's video thumbnails (i.ytimg.com) come 4:3, with black bars above and below the picture.
-    private func isLetterboxed(_ image: PlatformImage) -> Bool {
+    static func isLetterboxed(_ image: PlatformImage, url: URL?) -> Bool {
         guard let host = url?.host(), host.contains("ytimg.com"), image.size.height > 0 else { return false }
         return abs(image.size.width / image.size.height - 4.0 / 3.0) < 0.02
     }

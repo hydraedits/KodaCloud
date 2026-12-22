@@ -19,6 +19,7 @@ struct NowPlayingView: View {
     // queue or fetch lyrics on every song change behind the artwork.
     @State private var contentPanel: Panel?
     @ScaledMetric(relativeTo: .title3) private var detailsHeight: CGFloat = 50
+    @State private var flight = PlayerArtworkFlight()
     @Namespace private var artworkSpace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Room for the cover and the lyrics or queue side by side: a Mac window, an iPad in landscape.
@@ -61,6 +62,11 @@ struct NowPlayingView: View {
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)
+        #if os(iOS)
+        .onChange(of: showsMotionArt || player.mixing != nil ? nil : player.current?.artwork?.url, initial: true) {
+            _, url in flight.artwork = url
+        }
+        #endif
         .onChange(of: player.current?.id) { _, _ in
             if panel == .artwork && !isPanelAnimating { contentPanel = nil }
         }
@@ -71,6 +77,8 @@ struct NowPlayingView: View {
             setPanel(requested)
         }
         .playlistPicker(whenOnTop: true)
+        .songSharer(whenOnTop: true)
+        .spotifyImporter(whenOnTop: true)
     }
 
     /// The phone's player: one column, the cover giving way to lyrics or the queue.
@@ -141,7 +149,7 @@ struct NowPlayingView: View {
 
                 Color.clear
                     .frame(width: expanded ? coverSide : 64, height: expanded ? coverSide : 64)
-                    .playerZoomCover(scale: expanded && !player.wantsToPlay ? 0.84 : 1)
+                    .playerZoomCover(scale: expanded && !player.wantsToPlay ? 0.84 : 1, flight: flight)
                     .matchedGeometryEffect(id: "artwork", in: artworkSpace)
                     .position(x: expanded ? width / 2 : 32,
                               y: expanded ? 12 + coverSpace / 2 : headerHeight / 2)
@@ -283,7 +291,7 @@ struct NowPlayingView: View {
             let side = min(geometry.size.width, geometry.size.height)
             Color.clear
                 .frame(width: side, height: side)
-                .playerZoomCover(scale: player.wantsToPlay ? 1 : 0.84)
+                .playerZoomCover(scale: player.wantsToPlay ? 1 : 0.84, flight: flight)
                 .matchedGeometryEffect(id: "artwork", in: artworkSpace)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -308,6 +316,7 @@ struct NowPlayingView: View {
             // The full-screen loop takes the square cover's place.
             .opacity(showsMotionArt && (isWide || panel == .artwork) ? 0 : 1)
             .animation(.smooth(duration: 0.6), value: hasTallArt)
+            .opacity(flight.isMoving ? 0 : 1)
             // The visible compact placeholder owns the button's actual hit area.
             .allowsHitTesting(false)
             .accessibilityHidden(true)

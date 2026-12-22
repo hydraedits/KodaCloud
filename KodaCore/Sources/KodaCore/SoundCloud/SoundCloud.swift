@@ -34,7 +34,7 @@ public enum SoundCloudError: LocalizedError, Equatable {
         case .incomplete: "SoundCloud did not return a complete Likes list. Your library has not changed."
         case .network: "SoundCloud could not be reached. Please try again."
         case .noMatch: "No confident full-length YouTube match was found for this SoundCloud upload."
-        case .verificationRequired: "SoundCloud requires browser verification before it can save account changes. Open SoundCloud settings to complete verification, then sync again."
+        case .verificationRequired: "SoundCloud needs verification. Your saved Likes are still here."
         case .requestFailed(429): "SoundCloud is limiting requests (HTTP 429). Try syncing again later."
         case .requestFailed(let status): "SoundCloud rejected the request (HTTP \(status))."
         case .secureStorage(let status): "Could not save SoundCloud sign-in securely on this device (Keychain error \(status))."
@@ -72,8 +72,66 @@ public struct SoundCloudSnapshot: Sendable {
     }
 }
 
+/// A pending challenge only permits an explicit account check. Concurrent syncs,
+/// stale results and writes must all wait for the current check to succeed.
+public struct SoundCloudVerification: Sendable {
+    public enum Operation: Sendable {
+        case account, readLikes, saveLikes
+    }
+    public private(set) var id: UUID?
+    public private(set) var blocked: Operation?
+    private var blockedAt: Date?
+    public init() {}
+
+    public mutating func requireCheck(for request: URLRequest, at now: Date = Date()) {
+        id = UUID()
+        blockedAt = now
+        if request.httpMethod != "GET" { blocked = .saveLikes }
+        else if request.url?.path != "/me" { blocked = .readLikes }
+        else { blocked = .account }
+    }
+
+    /// A write challenge only pauses sending. Queued Likes retry on their own after a short
+    /// wait, as they did before #94, rather than waiting for the owner to verify by hand.
+    /// Account and Likes-list challenges still wait for a deliberate check.
+    public mutating func resumeWrites(now: Date = Date(), after wait: TimeInterval) -> Bool {
+        guard blocked == .saveLikes, let blockedAt, now.timeIntervalSince(blockedAt) >= wait else { return false }
+        self = SoundCloudVerification()
+        return true
+    }
+
+    // A new challenge is a sync status, never a reason to present or submit a sheet.
+    // Ordinary sign-in still observes cookies without requiring a tap.
+    public func shouldCheckAccount(manual: Bool) -> Bool { id == nil || manual }
+
+    public func permits(_ request: URLRequest, checking: UUID?) -> Bool {
+        guard id == checking else { return false }
+        return id == nil || (request.httpMethod == "GET" && request.url?.path == "/me")
+    }
+
+    public mutating func confirm(_ check: UUID?, owner: String, expected: String?) throws {
+        guard check == id else { throw CancellationError() }
+        if check != nil, let expected, owner != expected { throw SoundCloudError.signedOut }
+        id = nil
+        blocked = nil
+    }
+}
+
 /// Shared parsing and matching rules are also used by the fixture tests.
 public enum SoundCloudRules {
+    public static func isAccountPage(_ url: URL?) -> Bool {
+        guard let url, url.scheme == "https", url.user == nil, url.password == nil, url.port == nil else { return false }
+        return ["soundcloud.com", "m.soundcloud.com", "www.soundcloud.com"].contains(url.host ?? "")
+    }
+
+    /// Never navigate to arbitrary URLs from track metadata or copy private link parameters.
+    public static func verificationTrackURL(_ url: URL?) -> URL? {
+        guard let url, isAccountPage(url), url.query == nil, url.fragment == nil,
+              url.path(percentEncoded: true).range(of: #"^/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+$"#,
+                                                   options: .regularExpression) != nil else { return nil }
+        return url
+    }
+
     /// Mobile sign-in sets a host-scoped cookie rather than the desktop domain cookie.
     public static func sessionTokens(from cookies: [HTTPCookie]) -> [String] {
         let hosts: Set<String> = ["soundcloud.com", "www.soundcloud.com", "m.soundcloud.com", "secure.soundcloud.com"]
@@ -267,7 +325,7 @@ public actor SoundCloudClient {
 
     private func api(_ path: String, query: [URLQueryItem] = [], method: String = "GET", authenticated: Bool = false,
                      anonymous: Bool = false, body: Data? = nil, decodeResponse: Bool = true,
-                     timeout: TimeInterval? = nil) async throws -> JSON {
+                     timeout: TimeInterval? = nil, browserCheck: Bool = false) async throws -> JSON {
         let host = method != "GET" && token.flatMap(SoundCloudRules.sessionClientID) != nil ? "api-mobi.soundcloud.com" : "api-v2.soundcloud.com"
         guard var url = URLComponents(string: path.hasPrefix("https:") ? path : "https://" + host + path),
               url.scheme == "https", url.host == host, url.user == nil, url.password == nil, url.port == nil else { throw SoundCloudError.incomplete }
@@ -295,7 +353,11 @@ public actor SoundCloudClient {
             }
             if let requestToken { request.setValue("OAuth " + requestToken, forHTTPHeaderField: "Authorization") }
             var data: Data, status: Int
-            if authenticated, method != "GET", let accountWrite {
+            if browserCheck {
+                guard authenticated, method == "GET", path == "/me", let accountRead else { throw SoundCloudError.verificationRequired }
+                let result = try await accountRead(request)
+                data = result.data; status = result.status
+            } else if authenticated, method != "GET", let accountWrite {
                 let result = try await accountWrite(request)
                 data = result.data; status = result.status
             } else {
@@ -304,12 +366,12 @@ public actor SoundCloudClient {
             }
             // Some account reads require the same verified browser context as writes.
             // Public search, streams and arbitrary API paths never enter this transport.
-            if status == 403, requestToken != nil, method == "GET", let accountRead,
+            if !browserCheck, status == 403, requestToken != nil, method == "GET", let accountRead,
                url.path == "/me" || url.path.range(of: #"^/users/[0-9]+/track_likes$"#, options: .regularExpression) != nil {
                 let result = try await accountRead(request)
                 data = result.data; status = result.status
             }
-            if status == 401, let requestToken, sessionRefresh != nil, attempt == 0 {
+            if !browserCheck, status == 401, let requestToken, sessionRefresh != nil, attempt == 0 {
                 try await renewSession(replacing: requestToken)
                 continue
             }
@@ -338,6 +400,11 @@ public actor SoundCloudClient {
                                  reportedLikes: value["track_likes_count"].int ?? value["likes_count"].int)
     }
 
+    /// A successful URLSession read alone says nothing about the browser's challenge.
+    public func verifyBrowserAccount() async throws -> SoundCloudProfile {
+        try profile(await api("/me", authenticated: true, browserCheck: true))
+    }
+
     public func me() async throws -> SoundCloudProfile { try profile(await api("/me", authenticated: true)) }
 
     public func search(_ text: String) async throws -> [Song] {
@@ -354,6 +421,17 @@ public actor SoundCloudClient {
         let owner: SoundCloudProfile
         if let publicProfile { owner = try profile(await api("/resolve", query: [.init(name: "url", value: try SoundCloudRules.profileURL(publicProfile).absoluteString)])) }
         else { owner = try await me() }
+        return try await likes(of: owner)
+    }
+
+    /// Use the verified browser owner for every page. No writes until the whole read succeeds.
+    public func verifyBrowserLikes(expectedOwner: String) async throws -> SoundCloudSnapshot {
+        let owner = try await verifyBrowserAccount()
+        guard owner.id == expectedOwner else { throw SoundCloudError.signedOut }
+        return try await likes(of: owner)
+    }
+
+    private func likes(of owner: SoundCloudProfile) async throws -> SoundCloudSnapshot {
         let expected = "/users/\(owner.id)/track_likes"
         var page: String? = expected + "?limit=200&linked_partitioning=1"
         var visited = Set<String>(), seen = Set<String>(), songs: [Song] = [], likeDates: [String: Date] = [:]

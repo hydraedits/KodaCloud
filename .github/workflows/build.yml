@@ -49,6 +49,22 @@ jobs:
             ${{ runner.temp }}/koda-ui-${{ github.run_id }}-${{ github.run_attempt }}/results.xcresult
             ${{ runner.temp }}/koda-ui-${{ github.run_id }}-${{ github.run_attempt }}/screenshots
           retention-days: 7
+      # Koda Cloud's client (Rust, koda-cloud/client), linked in as a static library
+      # (CloudFFI/README.md). Without it the app still builds, with Koda Cloud left out.
+      - uses: actions/checkout@v7
+        with:
+          repository: Ivorisnoob/koda-cloud
+          ref: 092e4f43a7b53f64d245a0f8dae15c3ec331cf53
+          persist-credentials: false
+          path: koda-cloud
+
+      - name: Build the Koda Cloud client
+        run: |
+          set -euo pipefail
+          command -v rustup >/dev/null || curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustup target add aarch64-apple-ios
+          CloudFFI/build-client.sh "$PWD/koda-cloud" ios
 
       - name: Build unsigned app
         run: |
@@ -57,12 +73,18 @@ jobs:
           xcodebuild -project Koda.xcodeproj -scheme Koda -configuration Release \
             -destination 'generic/platform=iOS' -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            'SWIFT_INCLUDE_PATHS="$(SRCROOT)/CloudFFI/include"' 'LIBRARY_SEARCH_PATHS="$(SRCROOT)/CloudFFI/lib/ios"' \
             build 2>&1 | tee build.log | tail -n 40 \
             || { echo "::group::Errors"; grep -E "error:" build.log | sort -u | head -100; echo "::endgroup::"; exit 1; }
 
       - name: Check live public SoundCloud search, stream and artwork
         working-directory: KodaCore
         run: KODACLOUD_LIVE=1 swift test --filter SoundCloudLiveTests
+      - name: Check the Koda Cloud client is in the app
+        run: |
+          # One of the protocol's context strings: present only when the client is linked in.
+          grep -q "koda-cloud/v1/chain-link-hash" build/Build/Products/Release-iphoneos/Koda.app/Koda \
+            || { echo "::error::the app was built without the Koda Cloud client"; exit 1; }
 
       # The app and its widgets share a folder (an App Group) so the Now Playing widget can show
       # what's playing. The installer's signer only gives the app what the bundle says it wants,
@@ -103,7 +125,10 @@ jobs:
   # The Mac app: SwiftUI on AppKit (target KodaMac), one binary for Apple silicon and Intel.
   # Ad-hoc signed: Apple silicon refuses to run unsigned code, and without a Developer ID there
   # is nothing better to sign with. Same bundle id as the Catalyst app it replaced, so it opens
-  # the same library, settings and Keychain items.
+  # the same library, settings and Keychain items. macos-latest (macOS 26, Apple silicon), a
+  # different pool from the iPhone job's xcode-27 image, since a mac job on xcode-27 kept waiting
+  # the queue's whole 15 minutes for a machine while the iPhone job had one. It still builds both
+  # architectures, and the deployment target, not the runner, sets the oldest macOS the app runs on.
   mac:
     # Match the allocated iOS toolchain pool; macos-26 repeatedly exhausted hosted capacity.
     runs-on: xcode-27
@@ -111,15 +136,33 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - uses: actions/checkout@v7
+        with:
+          repository: Ivorisnoob/koda-cloud
+          ref: 092e4f43a7b53f64d245a0f8dae15c3ec331cf53
+          persist-credentials: false
+          path: koda-cloud
+
+      - name: Build the Koda Cloud client
+        run: |
+          set -euo pipefail
+          command -v rustup >/dev/null || curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          CloudFFI/build-client.sh "$PWD/koda-cloud" mac
+
       - name: Build universal Mac app
         run: |
           set -o pipefail
           xcodebuild -project Koda.xcodeproj -scheme KodaMac -configuration Release \
             -destination 'generic/platform=macOS' -derivedDataPath build \
             ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO \
+            'SWIFT_INCLUDE_PATHS="$(SRCROOT)/CloudFFI/include"' 'LIBRARY_SEARCH_PATHS="$(SRCROOT)/CloudFFI/lib/mac"' \
             build 2>&1 | tee build.log | tail -n 40 \
             || { echo "::group::Errors"; grep -E "error:" build.log | sort -u | head -100; echo "::endgroup::"; exit 1; }
           lipo -info build/Build/Products/Release/Koda.app/Contents/MacOS/Koda
+          grep -q "koda-cloud/v1/chain-link-hash" build/Build/Products/Release/Koda.app/Contents/MacOS/Koda \
+            || { echo "::error::the Mac app was built without the Koda Cloud client"; exit 1; }
 
       # The install window: Koda and Applications laid out on Packaging/dmg-background.tiff
       # by Finder, the disk wearing Koda's icon (see Packaging/make-dmg.sh).
