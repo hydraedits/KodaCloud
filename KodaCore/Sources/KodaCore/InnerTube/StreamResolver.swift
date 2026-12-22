@@ -96,6 +96,7 @@ actor StreamResolver {
     /// Nil for the bot check's two signatures: LOGIN_REQUIRED, and OK with nothing to stream.
     private func videoAttempt(_ videoId: String, token: String) async throws -> VideoStream? {
         let root = try await player(videoId, token: token)
+        if Self.ageGate(root["playabilityStatus"]) { throw MusicError.ageRestricted(root["videoDetails"]["lengthSeconds"].double) }
         let status = root["playabilityStatus"]["status"].string ?? ""
         if status == "LOGIN_REQUIRED" { return nil }
         if !status.isEmpty, status != "OK" {
@@ -130,6 +131,7 @@ actor StreamResolver {
     /// Nil for the bot check's two signatures, as for the stream.
     private func downloadAttempt(_ videoId: String, token: String) async throws -> VideoDownloadOptions? {
         let root = try await player(videoId, token: token)
+        if Self.ageGate(root["playabilityStatus"]) { throw MusicError.ageRestricted(root["videoDetails"]["lengthSeconds"].double) }
         let status = root["playabilityStatus"]["status"].string ?? ""
         if status == "LOGIN_REQUIRED" { return nil }
         if !status.isEmpty, status != "OK" {
@@ -173,6 +175,7 @@ actor StreamResolver {
 
     private func attempt(_ videoId: String, token: String) async throws -> Attempt {
         let root = try await player(videoId, token: token)
+        if Self.ageGate(root["playabilityStatus"]) { throw MusicError.ageRestricted(root["videoDetails"]["lengthSeconds"].double) }
         let status = root["playabilityStatus"]["status"].string ?? ""
         if status == "LOGIN_REQUIRED" { return .refused }
         if !status.isEmpty, status != "OK" {
@@ -191,6 +194,16 @@ actor StreamResolver {
         case .none: break
         }
         return .stream(choices)
+    }
+
+    /// Checked before LOGIN_REQUIRED is read as the bot check, which shares that status.
+    static func ageGate(_ status: JSON) -> Bool {
+        let code = status["status"].string
+        guard code != "OK" else { return false }
+        if code == "AGE_CHECK_REQUIRED" || code == "AGE_VERIFICATION_REQUIRED" ||
+            (status["desktopLegacyAgeGateReason"].int ?? 0) > 0 || status["ageGateRenderer"].isObject { return true }
+        let reason = (status["reason"].string ?? "").lowercased()
+        return ["confirm your age", "verify your age", "age-restricted", "age restricted"].contains(where: reason.contains)
     }
 
     private func player(_ videoId: String, token: String) async throws -> JSON {

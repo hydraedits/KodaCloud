@@ -7,6 +7,9 @@ public enum MusicError: Error, Sendable, Equatable {
     case badResponse(Int)
     /// A verdict on the video itself: removed, private, region-blocked.
     case unplayable(String?)
+    /// YouTube wants the viewer's age. Not the bot check: a fresh identity gets the same answer.
+    /// Carries the video's length when YouTube gave it, to match the recording elsewhere.
+    case ageRestricted(TimeInterval?)
     /// The bot check refused even a fresh identity; another one will not help right now.
     case botCheck
     /// An account call with no session, or one YouTube answered as signed out.
