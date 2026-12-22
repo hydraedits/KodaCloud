@@ -264,7 +264,8 @@ public final class Player {
     @ObservationIgnored public var externalStream: (@MainActor (Song, StreamQuality) async throws -> ResolvedStream)?
     /// The same recording from elsewhere, for a song YouTube age-restricts. Gets the length YouTube gave.
     @ObservationIgnored public var ageRestrictedStream: (@MainActor (Song, StreamQuality) async throws -> ResolvedStream)?
-    /// Songs whose audio came from there, by id.
+    /// Songs whose audio came from there or as the signed-in account, by id: never kept as a
+    /// file, and no fault of the anonymous identity when they fail.
     @ObservationIgnored private var playingElsewhere: Set<String> = []
     private var generation = 0
     @ObservationIgnored private var preparations: [UUID: QueuePreparation] = [:]
@@ -824,7 +825,7 @@ public final class Player {
             // A verdict on this video; the rest of the queue is fine.
             skipBroken(item, message: "This song isn't available")
         case .ageRestricted:
-            skipBroken(item, message: "YouTube age-restricts this song, and the artist's own upload wasn't found on SoundCloud.")
+            skipBroken(item, message: "YouTube age-restricts this song, and Koda couldn't play it with your account or find the artist's upload on SoundCloud.")
         case .botCheck:
             phase = .failed("YouTube is refusing playback right now. Try again in a little while.")
             isBuffering = false
@@ -1039,7 +1040,7 @@ public final class Player {
             playingElsewhere.insert(song.id)
             return stream
         }
-        playingElsewhere.remove(song.id)
+        if stream.requiresAccount { playingElsewhere.insert(song.id) } else { playingElsewhere.remove(song.id) }
         try Task.checkCancellation()
         // AVAudioMix needs the progressive asset. Keep the original path for
         // effects, on Wi-Fi, for downloads, and as a one-time recovery path.
