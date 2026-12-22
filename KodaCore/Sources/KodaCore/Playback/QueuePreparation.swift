@@ -57,6 +57,7 @@ final class QueuePreparation {
 
     static func unavailable(_ error: Error) -> Bool {
         if case .unplayable = error as? MusicError { return true }
+        if case .ageRestricted = error as? MusicError { return true }
         return (error as? SoundCloudError) == .noMatch
     }
 
