@@ -86,6 +86,7 @@ Root toolbar rows must use a concrete width measured from the page, not a contai
 - Next to Music on the same phone, paused: the card stays as wide as the screen and goes straight down with the finger, whatever the finger does sideways. The cover never moves within it. The page behind stays still and brightens.
 - Let go: card, cover, title and buttons reach the mini-player together, with no second thumbnail, blank bar or jump in the title at the end. Check both tab bar sizes, and that the title can be read all the way in the light appearance.
 - Start the pull on the cover, the title, a button and empty space, at an angle too. Each must take the card, and a button under the finger must not fire. The progress and volume bars keep the finger. In Up Next and Lyrics the list scrolls unless it is at the top.
+- With a tall and a square moving cover: no second cover while pulling, the card keeps the page's colours, and the mini-player's glass neither blinks nor turns milky as the card makes way for it. Swipe down from the bottom button row too; it must close.
 - Tap the mini-player and flick down at once; the mini-player must not disappear afterwards. Tap it while the card is still landing; the cover must not flash at full size.
 - Let go early, and catch the card on its way back up.
 
