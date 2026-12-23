@@ -88,6 +88,17 @@ struct RootView: View {
         }
     }
 
+    // A full-screen presentation can force an in-flight navigation zoom to
+    // its final size. Only coordinate overlapping taps. Ordinary taps stay synchronous.
+    private func openPlayer() {
+        PlayerCoverZoom.whenReady { [self] in
+            guard !showsNowPlaying, player.current != nil, model.live.remote == nil,
+                  model.settings.mode == .music, !showsVideoBar else { return }
+            PlayerCoverZoom.rememberThumbnail(playerFlight, artwork: player.current?.artwork?.url)
+            showsNowPlaying = true
+        }
+    }
+
     private var phone: some View {
         @Bindable var model = model
         return TabView(selection: $model.selectedTab) {
@@ -164,12 +175,7 @@ struct RootView: View {
                 RemoteMiniPlayer(peer: remote) { remoteSheet = RemoteSheetID(id: remote.id) }
             } else {
                 // The zoom starts from the thumbnail, which grows into the player's cover (#77).
-                MiniPlayer(zoom: playerTransition, flight: playerFlight) {
-                    #if os(iOS)
-                    PlayerCoverZoom.rememberThumbnail(playerFlight, artwork: player.current?.artwork?.url)
-                    #endif
-                    showsNowPlaying = true
-                }
+                MiniPlayer(zoom: playerTransition, flight: playerFlight) { openPlayer() }
             }
         })
         // The tabs stay where they are behind the player's zoom, as behind an album's (#77).

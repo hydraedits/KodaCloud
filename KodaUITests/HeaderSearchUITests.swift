@@ -328,6 +328,8 @@ final class HeaderSearchUITests: XCTestCase {
                                withVelocity: XCUIGestureVelocity(rawValue: index == 0 ? 120 : 1600), thenHoldForDuration: index == 0 ? 0.5 : 0)
                     if index == 0 {
                         XCTAssertTrue(back.waitForExistence(timeout: 5), "A cancelled swipe must keep the artist page")
+                        XCTAssertTrue(back.isHittable, "A cancelled zoom must restore the outgoing toolbar")
+                        XCTAssertTrue(app.navigationBars.buttons["More"].firstMatch.isHittable)
                         screenshot("artist-after-cancelled-back")
                         back.tap()
                     }

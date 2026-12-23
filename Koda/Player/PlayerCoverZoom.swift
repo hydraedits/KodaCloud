@@ -20,6 +20,37 @@ enum PlayerCoverZoom {
     /// The bar the thumbnail sits in, which the card grows out of.
     fileprivate static var bar: CGRect = .zero
 
+    private static weak var arriving: UIViewControllerTransitionCoordinator?
+    private static weak var stack: UINavigationController?
+    private static var arrivalTime: CFTimeInterval = 0
+
+    static func noteArrival(_ transition: UIViewControllerTransitionCoordinator, in nav: UINavigationController) {
+        guard arriving !== transition else { return }
+        arriving = transition
+        stack = nav
+        arrivalTime = CACurrentMediaTime()
+    }
+
+    // UIKit keeps a navigation coordinator for the long spring tail. Wait
+    // only for the visible expansion, and never hold up a settled page.
+    static func whenReady(_ present: @escaping @MainActor () -> Void) {
+        let remaining = 0.24 - (CACurrentMediaTime() - arrivalTime)
+        guard remaining > 0, let transition = arriving, let nav = stack,
+              let window = thumbnail?.window, nav.viewIfLoaded?.window === window,
+              nav.transitionCoordinator === transition, !transition.isInteractive,
+              !transition.isCancelled, let destination = transition.viewController(forKey: .to),
+              destination === nav.topViewController
+        else { present(); return }
+        Task { @MainActor [weak nav, weak window] in
+            try? await Task.sleep(for: .seconds(remaining))
+            guard let window, let nav, nav.viewIfLoaded?.window === window,
+                  thumbnail?.window === window, !transition.isCancelled, !transition.isInteractive,
+                  destination === nav.topViewController,
+                  nav.presentedViewController == nil else { return }
+            present()
+        }
+    }
+
     static func rememberThumbnail(_ flight: PlayerArtworkFlight, artwork: URL?) {
         flight.releaseFrame = nil
         flight.artwork = artwork
@@ -201,7 +232,14 @@ final class PlayerArtworkFlight {
         let small = PlayerCoverZoom.origin
         let large = view.convert(target, to: window)
         guard small.width > 0, large.width > small.width, window.bounds.intersects(small) else { return }
-        let interrupted = releaseFrame ?? movingImage?.layer.presentation()?.frame
+        // A caught opening may have reparented the cover to the scaled
+        // viewport. Its local frame is no longer a window rectangle.
+        let interrupted = releaseFrame ?? movingImage.flatMap { image -> CGRect? in
+            guard let layer = image.layer.presentation(), let base = window.layer.presentation() else {
+                return image.convert(image.bounds, to: window)
+            }
+            return layer.convert(layer.bounds, to: base)
+        }
         releaseFrame = nil
         lastCoordinator = coordinator
         stop()
@@ -386,13 +424,16 @@ final class PlayerArtworkFlight {
             self.stopLooking()
             guard context.isCancelled == opening else { return }
             released = true
+            // A very short interruption can end before the first interactive
+            // display tick. Never let the opening follower move the cover again.
+            self.stopFollowing()
             // A quick release can beat the display link or the new page's
             // first frame. Always finish a committed return with the cover.
             // Sample the native viewport only once, never while dragging.
-            var frame = self.movingImage?.layer.presentation()?.frame ?? interrupted ?? large
+            var frame = interrupted ?? large
             if let base = window.layer.presentation() {
                 let live = self.draggedPage === clip ? page?.layer.presentation() : nil
-                if moving.superview != nil, moving.superview !== window, let layer = moving.layer.presentation() {
+                if moving.superview != nil, let layer = moving.layer.presentation() {
                     frame = layer.convert(layer.bounds, to: base)
                 } else if let layer = live ?? Self.dragHost(for: view, in: window)?.layer.presentation() {
                     let displayed = layer.convert(target, to: base)
