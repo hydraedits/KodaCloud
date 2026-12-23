@@ -1,10 +1,10 @@
 import XCTest
 
 final class PlayerZoomUITests: XCTestCase {
-    // Neither drag reached UIKit's interactive dismissal on build 145.
-    // Inspect the recorded release as well. The destination alone cannot
-    // tell us if the artwork jumped back to full size before shrinking.
-    @MainActor func testDiagonalReturn() throws {
+    // The card is pulled from anywhere but its bars, whichever way the finger sets off, and goes
+    // straight down, as Music's. Inspect the recording as well: the end state alone can't tell
+    // whether the card tilted or the cover came away from it.
+    @MainActor func testCardIsPulledFromAnywhere() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchEnvironment["KODA_UI_SMOKE"] = "1"
@@ -13,16 +13,56 @@ final class PlayerZoomUITests: XCTestCase {
         let title = app.staticTexts["Zoom Fixture"].firstMatch
         let close = app.buttons["Close"].firstMatch
         XCTAssertTrue(title.waitForExistence(timeout: 15))
+        func at(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
+            app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y))
+        }
+        func pull(_ from: XCUICoordinate, _ to: XCUICoordinate, _ speed: CGFloat, hold: TimeInterval = 0) {
+            from.press(forDuration: 0.03, thenDragTo: to, withVelocity: XCUIGestureVelocity(rawValue: speed), thenHoldForDuration: hold)
+        }
+        func open() {
+            title.tap()
+            XCTAssertTrue(close.waitForExistence(timeout: 6))
+        }
+
+        open()
+        pull(at(0.22, 0.25), at(0.86, 0.36), 380, hold: 0.4)
+        XCTAssertTrue(close.isHittable, "A short sideways pull goes back up")
+        pull(at(0.22, 0.25), at(0.87, 0.87), 470, hold: 0.2)
+        XCTAssertTrue(close.waitForNonExistence(timeout: 6), "A diagonal pull closes it")
+
+        // From a button, which must not also be pressed.
+        open()
+        let play = app.buttons["Play"].firstMatch
+        XCTAssertTrue(play.isHittable)
+        let button = play.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        pull(button, button.withOffset(CGVector(dx: 0, dy: 60)), 200, hold: 0.4)
+        XCTAssertTrue(close.isHittable)
+        XCTAssertTrue(app.buttons["Play"].firstMatch.exists, "The pull pressed the button under it")
+        pull(button, at(0.5, 0.97), 1200)
+        XCTAssertTrue(close.waitForNonExistence(timeout: 6))
+
+        // As soon as it is tapped, before the opening has settled.
         title.tap()
-        XCTAssertTrue(close.waitForExistence(timeout: 6))
-        let upper = app.coordinate(withNormalizedOffset: CGVector(dx: 0.22, dy: 0.25))
-        let right = app.coordinate(withNormalizedOffset: CGVector(dx: 0.86, dy: 0.43))
-        let low = app.coordinate(withNormalizedOffset: CGVector(dx: 0.87, dy: 0.87))
-        upper.press(forDuration: 0.05, thenDragTo: right,
-                    withVelocity: XCUIGestureVelocity(rawValue: 380), thenHoldForDuration: 0.4)
-        XCTAssertTrue(close.isHittable, "The short sideways pull should cancel")
-        upper.press(forDuration: 0.05, thenDragTo: low,
-                    withVelocity: XCUIGestureVelocity(rawValue: 470), thenHoldForDuration: 0.2)
+        pull(at(0.5, 0.3), at(0.5, 0.8), 1500)
+        XCTAssertTrue(close.waitForNonExistence(timeout: 6), "A swipe during the opening closes it")
+        XCTAssertTrue(title.isHittable)
+
+        // The queue: from its header, and from the list's top.
+        open()
+        app.buttons["Queue"].firstMatch.tap()
+        pull(at(0.5, 0.45), at(0.5, 0.9), 900)
+        XCTAssertTrue(close.waitForNonExistence(timeout: 6), "The list's top pulls the card")
+        XCTAssertTrue(title.isHittable)
+
+        // The progress bar keeps its finger.
+        open()
+        let bar = app.otherElements["Position"].firstMatch
+        if bar.exists {
+            let spot = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+            pull(spot, spot.withOffset(CGVector(dx: 10, dy: 250)), 900)
+            XCTAssertTrue(close.isHittable, "The bar's drag moved the card")
+        }
+        close.tap()
         XCTAssertTrue(close.waitForNonExistence(timeout: 6))
         XCTAssertTrue(title.isHittable)
     }
