@@ -77,66 +77,13 @@ final class PlayerArtworkFlight {
     // Keep one picture for the lifetime of this selection. The image cache
     // can evict a large cover while the player or its queue is on screen.
     @ObservationIgnored private var retainedCover: UIImage?
-    @ObservationIgnored private var animator: UIViewPropertyAnimator?
+    @ObservationIgnored private var flightID = 0
     @ObservationIgnored private var movingImage: UIView?
     @ObservationIgnored private var draggedPage: UIView?
 
     @ObservationIgnored private var displayLink: CADisplayLink?
     @ObservationIgnored private var attachCover: (() -> Void)?
     @ObservationIgnored private weak var lastCoordinator: AnyObject?
-
-    // Start on touch-up. Creating the full-screen SwiftUI hierarchy can take
-    // several frames. Give Core Animation the cover before doing that work.
-    @ObservationIgnored private var pendingOpen: (() -> Void)?
-
-    func open(_ present: @escaping () -> Void) {
-        guard pendingOpen == nil else { return }
-        let small = PlayerCoverZoom.origin
-        guard !UIAccessibility.isReduceMotionEnabled,
-              let window = PlayerCoverZoom.sourceWindow, small.width > 0,
-              window.bounds.intersects(small), let artwork, let image = retainedCover else {
-            present()
-            return
-        }
-        let start = movingImage?.layer.presentation()?.frame ?? small
-        stop()
-        let lift = Self.picture(image, artwork: artwork)
-        lift.isUserInteractionEnabled = false
-        lift.accessibilityElementsHidden = true
-        UIView.performWithoutAnimation {
-            lift.frame = start
-            lift.layer.cornerRadius = (small.width * 0.23).rounded()
-            window.addSubview(lift)
-            movingImage = lift
-            isMoving = true
-        }
-        // Aim through the whole trip so even a slow first layout cannot
-        // strand the picture halfway up. Hand off at its presentation frame
-        // to the measured cover, including the pause scale and safe areas.
-        let towards = CGPoint(x: window.bounds.midX, y: window.bounds.height * 0.32)
-        let size = min(window.bounds.width - 48, window.bounds.height * 0.4) * 0.9
-        UIView.animate(withDuration: 0.42, delay: 0, options: [.curveEaseInOut, .allowUserInteraction]) {
-            lift.center = towards
-            lift.bounds.size = CGSize(width: size, height: size)
-            lift.layer.cornerRadius = 16
-        }
-        pendingOpen = present
-        let link = CADisplayLink(target: self, selector: #selector(presentPlayer(_:)))
-        link.add(to: .main, forMode: .common)
-    }
-
-    @objc private func presentPlayer(_ link: CADisplayLink) {
-        link.invalidate()
-        let present = pendingOpen
-        pendingOpen = nil
-        let lift = movingImage
-        present?()
-        // A system interruption can prevent presentation entirely.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self, weak lift] in
-            guard let self, let lift, self.movingImage === lift else { return }
-            self.stop()
-        }
-    }
 
     private static func picture(_ image: UIImage, artwork: URL) -> UIImageView {
         let picture = UIImageView(image: image)
@@ -161,8 +108,6 @@ final class PlayerArtworkFlight {
         stopLooking()
         draggedPage?.removeFromSuperview()
         draggedPage = nil
-        if animator?.state == .active { animator?.stopAnimation(true) }
-        animator = nil
         movingImage?.removeFromSuperview()
         movingImage = nil
         isMoving = false
@@ -200,43 +145,53 @@ final class PlayerArtworkFlight {
         moving.layer.shadowColor = UIColor.black.cgColor
         moving.layer.shadowRadius = (compact ? 8 : 30) * factor
         moving.layer.shadowOffset = CGSize(width: 0, height: (compact ? 4 : 18) * factor)
-        func position(_ frame: CGRect, thumbnail: Bool) {
-            let scale = frame.width / large.width
-            moving.center = CGPoint(x: frame.midX, y: frame.midY)
-            moving.transform = CGAffineTransform(scaleX: scale, y: scale)
-            picture.layer.cornerRadius = thumbnail ? thumbRadius / scale : radius
-            moving.layer.shadowOpacity = thumbnail ? 0 : (compact ? 0.25 : 0.35)
-        }
+        // One render-server timeline for the entire trip. Set the final
+        // model state once. Neither SwiftUI layout nor the system zoom's
+        // remaining time should advance the cover a second time.
         func travel(from frame: CGRect, returning: Bool) {
-            UIView.performWithoutAnimation {
-                position(frame, thumbnail: !returning)
-                movingImage = moving
-                window.addSubview(moving)
-                isMoving = true
+            flightID += 1
+            let id = flightID
+            let end = returning ? small : large
+            let startScale = frame.width / large.width
+            let endScale = end.width / large.width
+            let startRadius = returning ? radius : thumbRadius / startScale
+            let endRadius = returning ? thumbRadius / endScale : radius
+            let shadow: Float = compact ? 0.25 : 0.35
+            let duration = 0.38
+            // Ease away from the last rendered drag frame. A fast initial
+            // sideways velocity looks like a jump on low releases.
+            let timing = returning
+                ? CAMediaTimingFunction(controlPoints: 0.23, 0.04, 0.20, 1)
+                : CAMediaTimingFunction(controlPoints: 0.21, 0.54, 0.22, 1)
+            func animate(_ layer: CALayer, _ key: String, from: Any, to: Any) {
+                let animation = CABasicAnimation(keyPath: key)
+                animation.fromValue = from
+                animation.toValue = to
+                animation.duration = duration
+                animation.timingFunction = timing
+                animation.preferredFrameRateRange = .init(minimum: 80, maximum: 120, preferred: 120)
+                layer.add(animation, forKey: key)
             }
-            // UIKit can finish a high-velocity zoom in the very callback
-            // that reports finger-up. Its remaining duration, clip and opacity
-            // must never control the artwork's final trip to the bar.
-            let destination = returning ? small : large
-            let motion: UIViewPropertyAnimator
-            if returning && frame.midY > window.bounds.midY {
-                // At the bottom most of the visible trip is sideways. Spread
-                // the shrink over that trip instead of snapping down to size.
-                motion = UIViewPropertyAnimator(duration: 0.30,
-                    controlPoint1: CGPoint(x: 0.22, y: 0.38),
-                    controlPoint2: CGPoint(x: 0.24, y: 1), animations: nil)
-            } else {
-                motion = UIViewPropertyAnimator(duration: 0.42, dampingRatio: 1, animations: nil)
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            moving.center = CGPoint(x: end.midX, y: end.midY)
+            moving.transform = CGAffineTransform(scaleX: endScale, y: endScale)
+            moving.layer.shadowOpacity = returning ? 0 : shadow
+            picture.layer.cornerRadius = endRadius
+            movingImage = moving
+            window.addSubview(moving)
+            isMoving = true
+            CATransaction.setCompletionBlock { [weak self, weak moving] in
+                MainActor.assumeIsolated {
+                    guard let self, self.flightID == id, let moving, self.movingImage === moving else { return }
+                    self.stop()
+                }
             }
-            motion.addAnimations { position(destination, thumbnail: returning) }
-            motion.isUserInteractionEnabled = true
-            motion.addCompletion { [weak self] _ in
-                moving.removeFromSuperview()
-                guard self?.movingImage === moving else { return }
-                self?.stop()
-            }
-            animator = motion
-            motion.startAnimation()
+            animate(moving.layer, "position", from: CGPoint(x: frame.midX, y: frame.midY), to: moving.center)
+            animate(moving.layer, "transform.scale", from: startScale, to: endScale)
+            animate(moving.layer, "shadowOpacity", from: returning ? shadow : 0, to: moving.layer.shadowOpacity)
+            animate(picture.layer, "cornerRadius", from: startRadius, to: endRadius)
+            CATransaction.commit()
         }
         if !coordinator.isInteractive {
             travel(from: interrupted ?? (opening ? small : large), returning: !opening)
@@ -293,15 +248,17 @@ final class PlayerArtworkFlight {
                 if let layer = live ?? Self.dragHost(for: view, in: window)?.layer.presentation() {
                     let displayed = layer.convert(target, to: base)
                     if displayed.width > small.width, displayed.width <= large.width + 1 {
+                        // Keep even a partly offscreen origin at release.
+                        // Clamping it to the screen made the first frame leap.
                         frame = displayed
-                        // A downward throw can carry the system's viewport off
-                        // screen. Start at the last visible position, not below
-                        // the display or back up at the full-size cover.
-                        frame.origin.y = min(frame.minY, window.bounds.maxY - frame.height)
                     }
                 }
             }
-            self.stop()
+            self.draggedPage?.removeFromSuperview()
+            self.draggedPage = nil
+            self.movingImage?.removeFromSuperview()
+            moving.layer.removeAllAnimations()
+            picture.layer.removeAllAnimations()
             travel(from: frame, returning: true)
         }
         let beganInteractive = coordinator.isInteractive

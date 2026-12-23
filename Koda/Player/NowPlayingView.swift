@@ -43,7 +43,7 @@ struct NowPlayingView: View {
 
     var body: some View {
         ZStack {
-            MeshBackground(palette: app.nowPlayingPalette.palette, isAnimating: player.wantsToPlay && app.settings.animatesPlayerBackground)
+            MeshBackground(palette: app.nowPlayingPalette.palette, isAnimating: startMotionArt && player.wantsToPlay && app.settings.animatesPlayerBackground)
             if startMotionArt, isWide, player.current != nil, !player.defersArtworkEffects {
                 SideMotionArt(song: player.current, isPlaying: player.wantsToPlay, beside: panel != .artwork) { hasTallArt = $0 }
                     .opacity(showsMotionArt ? 1 : 0)
