@@ -77,12 +77,77 @@ final class PlayerArtworkFlight {
     // Keep one picture for the lifetime of this selection. The image cache
     // can evict a large cover while the player or its queue is on screen.
     @ObservationIgnored private var retainedCover: UIImage?
+    @ObservationIgnored private var animator: UIViewPropertyAnimator?
     @ObservationIgnored private var movingImage: UIView?
     @ObservationIgnored private var draggedPage: UIView?
 
     @ObservationIgnored private var displayLink: CADisplayLink?
     @ObservationIgnored private var attachCover: (() -> Void)?
     @ObservationIgnored private weak var lastCoordinator: AnyObject?
+
+    // Start on touch-up. Creating the full-screen SwiftUI hierarchy can take
+    // several frames. Give Core Animation the cover before doing that work.
+    @ObservationIgnored private var pendingOpen: (() -> Void)?
+
+    func open(_ present: @escaping () -> Void) {
+        guard pendingOpen == nil else { return }
+        let small = PlayerCoverZoom.origin
+        guard !UIAccessibility.isReduceMotionEnabled,
+              let window = PlayerCoverZoom.sourceWindow, small.width > 0,
+              window.bounds.intersects(small), let artwork, let image = retainedCover else {
+            present()
+            return
+        }
+        let start = movingImage?.layer.presentation()?.frame ?? small
+        stop()
+        let lift = Self.picture(image, artwork: artwork)
+        lift.isUserInteractionEnabled = false
+        lift.accessibilityElementsHidden = true
+        UIView.performWithoutAnimation {
+            lift.frame = start
+            lift.layer.cornerRadius = (small.width * 0.23).rounded()
+            window.addSubview(lift)
+            movingImage = lift
+            isMoving = true
+        }
+        // Aim through the whole trip so even a slow first layout cannot
+        // strand the picture halfway up. Hand off at its presentation frame
+        // to the measured cover, including the pause scale and safe areas.
+        let towards = CGPoint(x: window.bounds.midX, y: window.bounds.height * 0.32)
+        let size = min(window.bounds.width - 48, window.bounds.height * 0.4) * 0.9
+        UIView.animate(withDuration: 0.42, delay: 0, options: [.curveEaseInOut, .allowUserInteraction]) {
+            lift.center = towards
+            lift.bounds.size = CGSize(width: size, height: size)
+            lift.layer.cornerRadius = 16
+        }
+        pendingOpen = present
+        let link = CADisplayLink(target: self, selector: #selector(presentPlayer(_:)))
+        link.add(to: .main, forMode: .common)
+    }
+
+    @objc private func presentPlayer(_ link: CADisplayLink) {
+        link.invalidate()
+        let present = pendingOpen
+        pendingOpen = nil
+        let lift = movingImage
+        present?()
+        // A system interruption can prevent presentation entirely.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self, weak lift] in
+            guard let self, let lift, self.movingImage === lift else { return }
+            self.stop()
+        }
+    }
+
+    private static func picture(_ image: UIImage, artwork: URL) -> UIImageView {
+        let picture = UIImageView(image: image)
+        picture.contentMode = .scaleAspectFill
+        picture.clipsToBounds = true
+        if ArtworkView.isLetterboxed(image, url: artwork) {
+            picture.layer.contentsRect = CGRect(x: 0.125, y: 0.125, width: 0.75, height: 0.75)
+        }
+        picture.layer.cornerCurve = .continuous
+        return picture
+    }
 
     @objc private func tryAttach() { attachCover?() }
 
@@ -96,6 +161,8 @@ final class PlayerArtworkFlight {
         stopLooking()
         draggedPage?.removeFromSuperview()
         draggedPage = nil
+        if animator?.state == .active { animator?.stopAnimation(true) }
+        animator = nil
         movingImage?.removeFromSuperview()
         movingImage = nil
         isMoving = false
@@ -119,14 +186,8 @@ final class PlayerArtworkFlight {
         let moving = UIView(frame: CGRect(origin: .zero, size: large.size))
         moving.isUserInteractionEnabled = false
         moving.accessibilityElementsHidden = true
-        let picture = UIImageView(image: image)
+        let picture = Self.picture(image, artwork: artwork)
         picture.frame = moving.bounds
-        picture.contentMode = .scaleAspectFill
-        picture.clipsToBounds = true
-        if ArtworkView.isLetterboxed(image, url: artwork) {
-            picture.layer.contentsRect = CGRect(x: 0.125, y: 0.125, width: 0.75, height: 0.75)
-        }
-        picture.layer.cornerCurve = .continuous
         moving.addSubview(picture)
         let compact = target.width < 90
         let factor = PlayerCoverZoom.cover?.scale ?? 1
@@ -146,30 +207,48 @@ final class PlayerArtworkFlight {
             picture.layer.cornerRadius = thumbnail ? thumbRadius / scale : radius
             moving.layer.shadowOpacity = thumbnail ? 0 : (compact ? 0.25 : 0.35)
         }
-        func travel(from frame: CGRect) {
+        func travel(from frame: CGRect, returning: Bool) {
             UIView.performWithoutAnimation {
-                position(frame, thumbnail: opening)
+                position(frame, thumbnail: !returning)
                 movingImage = moving
                 window.addSubview(moving)
                 isMoving = true
             }
-            UIView.animate(springDuration: 0.42, bounce: 0, initialSpringVelocity: 0, delay: 0,
-                           options: [.beginFromCurrentState, .allowUserInteraction]) {
-                position(opening ? large : small, thumbnail: !opening)
-            } completion: { [weak self] _ in
+            // UIKit can finish a high-velocity zoom in the very callback
+            // that reports finger-up. Its remaining duration, clip and opacity
+            // must never control the artwork's final trip to the bar.
+            let destination = returning ? small : large
+            let motion: UIViewPropertyAnimator
+            if returning && frame.midY > window.bounds.midY {
+                // At the bottom most of the visible trip is sideways. Spread
+                // the shrink over that trip instead of snapping down to size.
+                motion = UIViewPropertyAnimator(duration: 0.30,
+                    controlPoint1: CGPoint(x: 0.22, y: 0.38),
+                    controlPoint2: CGPoint(x: 0.24, y: 1), animations: nil)
+            } else {
+                motion = UIViewPropertyAnimator(duration: 0.42, dampingRatio: 1, animations: nil)
+            }
+            motion.addAnimations { position(destination, thumbnail: returning) }
+            motion.isUserInteractionEnabled = true
+            motion.addCompletion { [weak self] _ in
                 moving.removeFromSuperview()
                 guard self?.movingImage === moving else { return }
                 self?.stop()
             }
+            animator = motion
+            motion.startAnimation()
         }
-        guard coordinator.isInteractive, !opening else {
-            travel(from: interrupted ?? (opening ? small : large))
-            return
+        if !coordinator.isInteractive {
+            travel(from: interrupted ?? (opening ? small : large), returning: !opening)
         }
+        guard opening || coordinator.isInteractive else { return }
+        // A finger can catch the opening zoom. In that case UIKit cancels
+        // the *presentation* instead of starting a dismissal coordinator.
+        // Listen for both directions and keep a single authoritative release.
         // UIKit animates a clipped copy of the player. Pin one still of the
         // whole page to that viewport. The system moves it with the gesture, so
         // the artwork, its shadow and the controls share a single transform.
-        let page = view.snapshotView(afterScreenUpdates: false)
+        let page = !opening && coordinator.isInteractive ? view.snapshotView(afterScreenUpdates: false) : nil
         page?.isUserInteractionEnabled = false
         page?.accessibilityElementsHidden = true
         let clip = UIView()
@@ -199,29 +278,39 @@ final class PlayerArtworkFlight {
             displayLink = link
             link.add(to: .main, forMode: .common)
         }
-        coordinator.notifyWhenInteractionChanges { [weak self, weak coordinator] context in
-            guard let self, self.lastCoordinator === coordinator else { return }
+        var released = false
+        let release: (UIViewControllerTransitionCoordinatorContext) -> Void = { [weak self, weak coordinator] context in
+            guard let self, self.lastCoordinator === coordinator, !context.isInteractive, !released else { return }
             self.stopLooking()
-            guard !context.isCancelled else { return }
+            guard context.isCancelled == opening else { return }
+            released = true
             // A quick release can beat the display link or the new page's
             // first frame. Always finish a committed return with the cover.
             // Sample the native viewport only once, never while dragging.
-            var frame = interrupted ?? large
+            var frame = self.movingImage?.layer.presentation()?.frame ?? interrupted ?? large
             if let base = window.layer.presentation() {
                 let live = self.draggedPage === clip ? page?.layer.presentation() : nil
                 if let layer = live ?? Self.dragHost(for: view, in: window)?.layer.presentation() {
                     let displayed = layer.convert(target, to: base)
-                    if displayed.width > 0, window.bounds.intersects(displayed) { frame = displayed }
+                    if displayed.width > small.width, displayed.width <= large.width + 1 {
+                        frame = displayed
+                        // A downward throw can carry the system's viewport off
+                        // screen. Start at the last visible position, not below
+                        // the display or back up at the full-size cover.
+                        frame.origin.y = min(frame.minY, window.bounds.maxY - frame.height)
+                    }
                 }
             }
-            clip.removeFromSuperview()
-            self.draggedPage = nil
-            travel(from: frame)
+            self.stop()
+            travel(from: frame, returning: true)
         }
+        let beganInteractive = coordinator.isInteractive
+        coordinator.notifyWhenInteractionChanges(release)
         coordinator.animate(alongsideTransition: nil) { [weak self, weak coordinator] context in
             guard let self, self.lastCoordinator === coordinator else { return }
             self.stopLooking()
-            if context.isCancelled || self.draggedPage === clip { self.stop() }
+            if beganInteractive || (opening && context.isCancelled) { release(context) }
+            if !released && self.draggedPage === clip { self.stop() }
         }
     }
 

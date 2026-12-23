@@ -47,6 +47,19 @@ final class PlayerZoomUITests: XCTestCase {
         XCTAssertTrue(title.isHittable)
         capture("after-flick")
 
+        // A high-velocity release near the home indicator can have almost
+        // no native transition time left. Check the recorded motion here,
+        // not just the end state, which also passes for a disappearing cover.
+        title.tap()
+        XCTAssertTrue(close.waitForExistence(timeout: 6))
+        let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.18))
+        let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.96))
+        top.press(forDuration: 0.05, thenDragTo: bottom,
+                  withVelocity: XCUIGestureVelocity(rawValue: 1800), thenHoldForDuration: 0)
+        XCTAssertTrue(close.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(title.isHittable)
+        capture("after-bottom-flick")
+
         app.tabBars.buttons["Library"].firstMatch.tap()
         app.swipeUp()
         capture("inline")

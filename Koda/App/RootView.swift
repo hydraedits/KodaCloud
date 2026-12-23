@@ -167,8 +167,10 @@ struct RootView: View {
                 MiniPlayer(zoom: playerTransition, flight: playerFlight) {
                     #if os(iOS)
                     PlayerCoverZoom.rememberThumbnail(playerFlight, artwork: player.current?.artwork?.url)
-                    #endif
+                    playerFlight.open { showsNowPlaying = true }
+                    #else
                     showsNowPlaying = true
+                    #endif
                 }
             }
         })
