@@ -6,8 +6,6 @@ import SwiftUI
 /// When the tab bar shrinks on scroll the system moves the accessory inline
 /// beside it, where there is room for less, so the subtitle and skip go.
 struct MiniPlayer: View {
-    /// Opens Now Playing. Set by the view that presents it: the zoom from here only runs
-    /// when that view's own state changes (see `RootView.showsNowPlaying`).
     /// Where Now Playing's zoom source is, on the thumbnail.
     let zoom: Namespace.ID
     let flight: PlayerArtworkFlight

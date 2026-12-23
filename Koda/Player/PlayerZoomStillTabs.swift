@@ -6,7 +6,7 @@ import UIKit
 /// Keeps the tabs still behind Now Playing while it zooms out of the mini-player and back (#77).
 ///
 /// For a presented zoom UIKit shrinks the tab bar controller's content behind the new screen,
-/// with a scale on its layer; the zoom of a pushed page (an album, a playlist) leaves the page
+/// with a scale on its layer, though the player is in a window of its own (`PlayerWindow`); the zoom of a pushed page (an album, a playlist) leaves the page
 /// behind where it is, and so does Music's player. Nothing in `ZoomOptions` turns the shrink
 /// off, and the tabs cannot be the root of an outer stack to push the player onto: their own
 /// navigation bars go. So the scale is taken off again as it is set. The zoom itself, its
@@ -20,13 +20,17 @@ struct PlayerZoomStillTabs: UIViewRepresentable {
 
     func makeUIView(context: Context) -> Watcher { Watcher() }
     func updateUIView(_ watcher: Watcher, context: Context) {
-        if watcher.isOpen != isOpen { watcher.keepFullRate() }
+        if watcher.isOpen != isOpen {
+            watcher.keepFullRate()
+            watcher.changed = CACurrentMediaTime()
+        }
         watcher.isOpen = isOpen
         watcher.watch()
     }
 
     final class Watcher: UIView {
         var isOpen = false
+        var changed: CFTimeInterval = 0
         private var observation: NSKeyValueObservation?
         private weak var watched: CALayer?
         private var fullRate: CADisplayLink?
@@ -79,10 +83,8 @@ struct PlayerZoomStillTabs: UIViewRepresentable {
             UIView.performWithoutAnimation { layer.sublayerTransform = CATransform3DIdentity }
         }
 
-        /// Only the player's zoom: open, or closing after the Close button has cleared `isOpen`.
-        private var isPlayerTransition: Bool {
-            isOpen || window?.rootViewController?.presentedViewController?.isBeingDismissed == true
-        }
+        /// Only the player's zoom: open, or closing, which starts after `isOpen` is cleared.
+        private var isPlayerTransition: Bool { isOpen || CACurrentMediaTime() - changed < 1.5 }
 
         private static func tabBarController(in controller: UIViewController) -> UITabBarController? {
             if let tabs = controller as? UITabBarController { return tabs }

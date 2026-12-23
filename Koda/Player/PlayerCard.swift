@@ -58,7 +58,6 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
         guard self.player !== player, let view = player.viewIfLoaded else { return }
         self.player = player
         self.flight = flight
-        flight.card = self
         let pan = CardPan(target: self, action: #selector(drag))
         pan.maximumNumberOfTouches = 1
         pan.delegate = self
@@ -394,7 +393,7 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
             cover?.land(on: landing.thumbnail)
         }
         flight.isLanding = landing != nil && line != nil
-        if flight.isLanding { flight.coverBar(in: window) }
+        if flight.isLanding { flight.coverBar() }
         UIView.animate(springDuration: Self.response, bounce: 0, initialSpringVelocity: Self.start(speed, over: end - offset),
                        options: [.allowUserInteraction]) {
             animator()

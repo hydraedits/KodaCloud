@@ -14,107 +14,12 @@ import UIKit
 @MainActor
 enum PlayerCoverZoom {
     // Measure before UIKit lifts the bar. Its inline and regular placements differ.
-    fileprivate static weak var sourceWindow: UIWindow?
+    /// The app's window, which the mini-player is in. Now Playing has its own over it.
+    private(set) static weak var sourceWindow: UIWindow?
     fileprivate static var sourceBounds: CGRect = .zero
     fileprivate static var origin: CGRect = .zero
     /// The bar the thumbnail sits in, which the card grows out of.
     fileprivate static var bar: CGRect = .zero
-
-    private static weak var navigation: UIViewControllerTransitionCoordinator?
-    private static weak var stack: UINavigationController?
-    private static var pendingOpen: UIUpdateLink?
-
-    enum Motion { case opening, returning(CoverZoom?), slide }
-    private static var motion = Motion.slide
-
-    static func noteNavigation(_ transition: UIViewControllerTransitionCoordinator, in nav: UINavigationController, motion: Motion) {
-        // Both pages report the same transition. On a pop the outgoing page
-        // knows which cover to follow, even if the parent appeared first.
-        if navigation === transition {
-            if case .returning = motion { self.motion = motion }
-            return
-        }
-        self.motion = motion
-        navigation = transition
-        stack = nav
-        if let pendingOpen {
-            pendingOpen.isEnabled = false
-            self.pendingOpen = nil
-            openingSince = nil
-        }
-    }
-
-    // Presenting the player takes a still of the tabs and can force the
-    // current navigation to its endpoint. Defer only an overlapping tap.
-    // A replacement transition invalidates the request, as does cancelling
-    // the gesture that was still in progress when the user tapped.
-    static func whenReady(_ present: @escaping @MainActor () -> Void) {
-        guard let transition = navigation, let nav = stack,
-              let window = thumbnail?.window, nav.viewIfLoaded?.window === window,
-              nav.transitionCoordinator === transition else { present(); return }
-        let reversing = transition.isCancelled
-        guard let destination = transition.viewController(forKey: reversing ? .from : .to),
-              pendingOpen == nil else { return }
-        openingSince = CACurrentMediaTime()
-        let link = UIUpdateLink(view: window)
-        pendingOpen = link
-        let finish: @MainActor () -> Void = { [weak link, weak nav, weak window] in
-            guard let link, pendingOpen === link else { return }
-            link.isEnabled = false
-            pendingOpen = nil
-            openingSince = nil
-            guard let window, let nav, nav.viewIfLoaded?.window === window,
-                  thumbnail?.window === window, transition.isCancelled == reversing, !transition.isInteractive,
-                  destination === nav.topViewController, nav.presentedViewController == nil else { return }
-            present()
-        }
-        // UIKit completion also handles an absent or replaced zoom layer.
-        guard transition.animate(alongsideTransition: nil, completion: { _ in finish() }) else {
-            finish()
-            return
-        }
-        // Standard slides run inside the stack. Zooms use a separate moving
-        // layer whose spring can run long after the visible movement ends.
-        guard !reversing else { return }
-        let landing: CoverZoom?
-        switch motion {
-        case .slide, .returning(nil): return
-        case .returning(let cover): landing = cover
-        case .opening: landing = nil
-        }
-        weak var card: CALayer?
-        var checkedPreviousFrame = false
-        link.addAction(to: .beforeCATransactionCommit) { [weak window] _, _ in
-            MainActor.assumeIsolated {
-                guard let window, !transition.isCancelled else {
-                    finish()
-                    return
-                }
-                guard !transition.isInteractive else { return }
-                if let landing {
-                    guard let target = landing.returnTarget, target.window === window else { return }
-                    let end = target.convert(target.bounds, to: window)
-                    if card == nil { card = PlayerArtworkFlight.zoomCard(in: window, returningTo: end) }
-                    guard let shown = card?.presentation(), let base = window.layer.presentation() else { return }
-                    if end.insetBy(dx: -3, dy: -3).contains(shown.convert(shown.bounds, to: base)) { finish() }
-                    return
-                }
-                if card == nil {
-                    card = PlayerArtworkFlight.zoomCard(in: window)
-                    // A tap may beat the zoom's first commit, or land after the
-                    // visible movement while UIKit is still finishing the push.
-                    if card == nil && checkedPreviousFrame { finish(); return }
-                    checkedPreviousFrame = true
-                }
-                guard let shown = card?.presentation(), let base = window.layer.presentation() else { return }
-                let frame = shown.convert(shown.bounds, to: base)
-                // Leave the long, barely visible spring tail to UIKit.
-                if frame.contains(window.bounds.insetBy(dx: 3, dy: 3)) { finish() }
-            }
-        }
-        link.requiresContinuousUpdates = true
-        link.isEnabled = true
-    }
 
     fileprivate static var openingSince: CFTimeInterval?
 
@@ -132,8 +37,14 @@ enum PlayerCoverZoom {
         flight.finishLanding()
         flight.artwork = artwork
         openingSince = CACurrentMediaTime()
-        sourceWindow = thumbnail?.window
-        guard let thumbnail, let window = sourceWindow else { return }
+        guard let thumbnail, let window = thumbnail.window else {
+            // A link can start the first song and open the player before there is a mini-player.
+            sourceWindow = UIApplication.shared.connectedScenes.lazy
+                .compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+            (sourceBounds, origin, bar) = (.zero, .zero, .zero)
+            return
+        }
+        sourceWindow = window
         flight.noteLayers(in: window)
         sourceBounds = window.bounds
         origin = thumbnail.convert(thumbnail.bounds, to: window)
@@ -145,8 +56,8 @@ enum PlayerCoverZoom {
     }
 
     /// The outermost view of the mini-player, its glass included.
-    fileprivate static func barView(in window: UIWindow) -> UIView? {
-        guard let thumbnail, thumbnail.window === window else { return nil }
+    fileprivate static func barView() -> UIView? {
+        guard let thumbnail, let window = thumbnail.window else { return nil }
         return barViews(around: thumbnail, in: window).outermost
     }
 
@@ -166,8 +77,9 @@ enum PlayerCoverZoom {
     }
 
     /// Where the player closes to, measured as it does: the bar may have moved since it opened.
-    static func landing(in window: UIWindow) -> (thumbnail: CGRect, bar: CGRect)? {
-        guard let thumbnail, thumbnail.window === window else { return nil }
+    /// The two windows are the same size, so a place in one is the same place in the other.
+    static func landing(in player: UIWindow) -> (thumbnail: CGRect, bar: CGRect)? {
+        guard let thumbnail, let window = thumbnail.window, window.bounds == player.bounds else { return nil }
         let spot = thumbnail.convert(thumbnail.bounds, to: window)
         guard spot.width > 0, window.bounds.intersects(spot) else { return nil }
         return (spot, barFrame(around: thumbnail, in: window))
@@ -177,12 +89,9 @@ enum PlayerCoverZoom {
     fileprivate static weak var cover: PlayerZoomMarker?
     /// The progress and volume bars, whose touches the card leaves alone.
     static let bars = NSHashTable<UIView>.weakObjects()
-    /// The zoom set last, so SwiftUI's own is replaced once, not on every update.
-    private static weak var ours: UIViewController.Transition?
 
-    /// Call with the presented player once SwiftUI has given it its zoom.
-    static func lineUp(_ player: UIViewController) {
-        guard let given = player.preferredTransition, given !== ours else { return }
+    /// The player's zoom, out of the mini-player's thumbnail.
+    static func zoom() -> UIViewController.Transition {
         let options = UIViewController.Transition.ZoomOptions()
         options.alignmentRectProvider = { context in
             let controller = context.zoomedViewController
@@ -193,11 +102,7 @@ enum PlayerCoverZoom {
         }
         // Closing is `PlayerCard`'s.
         options.interactiveDismissShouldBegin = { _ in false }
-        let zoom = UIViewController.Transition.zoom(options: options) { _ in thumbnail?.card }
-        // SwiftUI may have chosen something other than a zoom, such as for Reduce Motion.
-        guard type(of: given) == type(of: zoom) else { return }
-        player.preferredTransition = zoom
-        ours = zoom
+        return .zoom(options: options) { _ in thumbnail?.card }
     }
 
     /// The strip across the top of the page that the bar lines up with as the player opens. iOS
@@ -227,9 +132,19 @@ final class PlayerArtworkFlight {
     var isLanding = false
     /// Closes the player at once, without a transition of its own. Set by the view presenting it.
     @ObservationIgnored var dismiss: @MainActor () -> Void = {}
+    /// The card is gone from the player's window, and nothing is left in it.
+    @ObservationIgnored var hasLanded: @MainActor () -> Void = {}
     /// The mini-player's title and buttons, for the card to carry; the flag is whether it is inline.
     @ObservationIgnored var line: @MainActor (Bool) -> AnyView = { _ in AnyView(EmptyView()) }
-    @ObservationIgnored weak var card: PlayerCard?
+    @ObservationIgnored private(set) var card: PlayerCard?
+
+    /// Gives a new player the card that closes it.
+    func install(on player: UIViewController) {
+        let card = PlayerCard()
+        card.install(on: player, flight: self)
+        self.card = card
+    }
+
     @ObservationIgnored weak var landingCard: UIView?
     enum FullArt { case none, tall, side }
     /// The album's tall loop, in place of the square cover.
@@ -406,8 +321,8 @@ final class PlayerArtworkFlight {
     /// player has gone and grows it to its size, none of which the app can see happen. Left in
     /// sight, that was a bare page under the title, then glass popping in, and the title twice, a
     /// few points apart. The card has glass of its own instead, and one takes the other's place.
-    func coverBar(in window: UIWindow) {
-        guard let bar = PlayerCoverZoom.barView(in: window), bar.layer.mask == nil else { return }
+    func coverBar() {
+        guard let bar = PlayerCoverZoom.barView(), bar.layer.mask == nil else { return }
         bar.layer.mask = CALayer()
         coveredBar = bar
     }
@@ -427,6 +342,7 @@ final class PlayerArtworkFlight {
             bar?.layer.mask = nil
             card.removeFromSuperview()
             cover?.view.removeFromSuperview()
+            hasLanded()
         }
         // Out of the way at once for an opening, which would take the page's picture in this card
         // for the one it is to follow.
@@ -449,8 +365,9 @@ final class PlayerArtworkFlight {
     /// page and its own glass bars again underneath. That was more than an iPhone 14 Pro Max could
     /// do at 120 Hz: the display showed about 33 of 80 frames late, against 0 to 5 over a still.
     /// The app's own clocks ran on time throughout, so only the display's times show it (#77).
-    private func restTabs(in window: UIWindow) {
-        guard still == nil, let tabs = window.rootViewController?.viewIfLoaded, tabs.superview != nil,
+    private func restTabs() {
+        guard still == nil, let root = PlayerCoverZoom.sourceWindow?.rootViewController, !Self.isMoving(root),
+              let tabs = root.viewIfLoaded, tabs.superview != nil,
               tabs.alpha == 1, let picture = tabs.snapshotView(afterScreenUpdates: false) else { return }
         picture.isUserInteractionEnabled = false
         picture.accessibilityElementsHidden = true
@@ -461,6 +378,11 @@ final class PlayerArtworkFlight {
         }
         still = picture
         restingTabs = tabs
+    }
+
+    /// A page is being opened or closed there, which a still would stop.
+    private static func isMoving(_ controller: UIViewController) -> Bool {
+        (controller as? UINavigationController)?.transitionCoordinator != nil || controller.children.contains(where: isMoving)
     }
 
     private func wakeTabs() {
@@ -508,8 +430,7 @@ final class PlayerArtworkFlight {
         }
         let small = PlayerCoverZoom.origin
         guard !UIAccessibility.isReduceMotionEnabled, let view = player.viewIfLoaded,
-              let window = view.window, window === PlayerCoverZoom.sourceWindow,
-              window.bounds == PlayerCoverZoom.sourceBounds else { return }
+              let window = view.window, window.bounds == PlayerCoverZoom.sourceBounds else { return }
         let large = view.convert(target, to: window)
         guard small.width > 0, large.width > small.width, window.bounds.intersects(small),
               let cover = makeCover(size: large.size) else { return }
@@ -543,14 +464,15 @@ final class PlayerArtworkFlight {
         window.addSubview(moving)
         isMoving = true
         let link = UIUpdateLink(view: moving)
-        link.addAction(to: .beforeCATransactionCommit) { [weak self, weak window] _, _ in
+        link.addAction(to: .beforeCATransactionCommit) { [weak self] _, _ in
             MainActor.assumeIsolated {
-                guard let self, self.flightID == id, let window else { return }
-                if card == nil, leftAlone == nil { card = Self.zoomCard(in: window, excluding: self.earlier) }
+                // iOS grows the card in the mini-player's window, over its pages.
+                guard let self, self.flightID == id, let window = PlayerCoverZoom.sourceWindow else { return }
+                if card == nil, leftAlone == nil { card = self.zoomCard(in: window) }
                 var progress: CGFloat?
                 if let shown = card?.presentation(), let base = window.layer.presentation() {
                     // A frame after the card first moves, when the bar has left the tabs for it.
-                    if isGrowing { self.restTabs(in: window) }
+                    if isGrowing { self.restTabs() }
                     isGrowing = true
                     // Past 1 for a moment as the spring settles, as the card is.
                     progress = max(1 - shown.convert(shown.bounds, to: base).minY / barTop, 0)
@@ -582,8 +504,8 @@ final class PlayerArtworkFlight {
         if !registered { stop() }
     }
 
-    /// What was in the window over the tabs before the player: an album still growing out of its
-    /// cover does so in a card just like the player's.
+    /// What was in the app's window over the tabs before the player: an album still growing out of
+    /// its cover does so in a card just like the player's.
     @ObservationIgnored private let earlier = NSHashTable<CALayer>.weakObjects()
 
     fileprivate func noteLayers(in window: UIWindow) {
@@ -597,20 +519,15 @@ final class PlayerArtworkFlight {
         note(window.layer, depth: 0)
     }
 
-    /// UIKit draws the moving card above the tabs. On entry its model fills
-    /// the window. On return its model matches the source cover, even when
-    /// the animation itself runs on an ancestor of the card.
-    fileprivate static func zoomCard(in window: UIWindow, returningTo target: CGRect? = nil,
-                                     excluding earlier: NSHashTable<CALayer>? = nil) -> CALayer? {
+    /// The card the player is growing in: the outermost layer over the tabs that already fills the
+    /// window in the model but is still being drawn smaller. The player's own view is no guide, as
+    /// iOS shows a copy of it in the card. Nil until the card first moves.
+    private func zoomCard(in window: UIWindow) -> CALayer? {
         guard let base = window.layer.presentation() else { return nil }
         let tabs = window.rootViewController?.viewIfLoaded?.layer
         func find(_ layer: CALayer, depth: Int) -> CALayer? {
             guard layer !== tabs, !layer.isHidden, depth < 10 else { return nil }
-            if let target {
-                let end = layer.convert(layer.bounds, to: window.layer)
-                if abs(end.width - target.width) < 2, abs(end.height - target.height) < 2,
-                   abs(end.midX - target.midX) < 2, abs(end.midY - target.midY) < 2 { return layer }
-            } else if layer.bounds.size == window.bounds.size, earlier?.contains(layer) != true, let shown = layer.presentation() {
+            if layer.bounds.size == window.bounds.size, !earlier.contains(layer), let shown = layer.presentation() {
                 let frame = shown.convert(shown.bounds, to: base)
                 if frame.minY > 0.5, frame.height < window.bounds.height - 0.5 { return layer }
             }
@@ -673,51 +590,6 @@ private struct PlayerZoomMarkerView: UIViewRepresentable {
     }
 }
 
-/// Inside the presented player: lines its zoom up as SwiftUI builds it, before it opens.
-struct PlayerZoomLineUp: UIViewControllerRepresentable {
-    let flight: PlayerArtworkFlight
-
-    func makeUIViewController(context: Context) -> Controller { Controller(flight: flight) }
-    func updateUIViewController(_ controller: Controller, context: Context) { controller.lineUp() }
-
-    final class Controller: UIViewController {
-        private let card = PlayerCard()
-        private let flight: PlayerArtworkFlight
-
-        init(flight: PlayerArtworkFlight) {
-            self.flight = flight
-            super.init(nibName: nil, bundle: nil)
-        }
-
-        @available(*, unavailable)
-        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-        override func loadView() {
-            view = UIView()
-            view.isUserInteractionEnabled = false
-        }
-
-        override func willMove(toParent parent: UIViewController?) {
-            super.willMove(toParent: parent)
-            lineUp(from: parent)
-        }
-
-        override func viewWillAppear(_ animated: Bool) {
-            super.viewWillAppear(animated)
-            lineUp()
-            // Before it opens, so that a finger can take the card as soon as it arrives.
-            var host: UIViewController = self
-            while let outer = host.parent { host = outer }
-            if host.presentingViewController != nil { card.install(on: host, flight: flight) }
-        }
-
-        func lineUp(from start: UIViewController? = nil) {
-            guard var top = start ?? parent else { return }
-            while let outer = top.parent { top = outer }
-            PlayerCoverZoom.lineUp(top)
-        }
-    }
-}
 #else
 @MainActor final class PlayerArtworkFlight {
     let isMoving = false
