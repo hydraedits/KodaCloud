@@ -81,6 +81,14 @@ Root toolbar rows must use a concrete width measured from the page, not a contai
 - Scrollbar targeting follows the actual hit-tested vertical view within its owner. Check thumb/hold/flick after returning and changing tabs; never bind a retained invisible route or a sheet/player above it.
 - Keep playback paused. Apple Music reference gestures stay in confirmed album/artist browsing; never use song-row swipes, which can enqueue tracks. Keep personal reference images out of public fixtures.
 
+### Swiping Now Playing down (#77)
+
+- Next to Music on the same phone, paused: the card stays as wide as the screen and goes straight down with the finger, whatever the finger does sideways. The cover never moves within it. The page behind stays still and brightens.
+- Let go: card, cover, title and buttons reach the mini-player together, with no second thumbnail, blank bar or jump in the title at the end. Check both tab bar sizes, and that the title can be read all the way in the light appearance.
+- Start the pull on the cover, the title, a button and empty space, at an angle too. Each must take the card, and a button under the finger must not fire. The progress and volume bars keep the finger. In Up Next and Lyrics the list scrolls unless it is at the top.
+- Tap the mini-player and flick down at once; the mini-player must not disappear afterwards. Tap it while the card is still landing; the cover must not flash at full size.
+- Let go early, and catch the card on its way back up.
+
 ### Interrupting an opening zoom
 
 - On a scrolled Home shelf, open an album and swipe back **before the opening finishes**. Immediately drag Home under the returning artwork. Check for a single moving cover, an empty slot until landing, and no snap or trailing image. Check again with a second copy of the same album visible. Repeat in Library and Search, including the Playlists filter and tall album artwork.
