@@ -61,8 +61,6 @@ final class CoverZoom {
         options.setValue(true, forKey: name)
     }
 
-    var returnTarget: UIView? { source?.card }
-
     /// Keeps the page where it is as the Back button starts to close it.
     ///
     /// The page beneath waits a little smaller and grows back as this one closes. UIKit holds the

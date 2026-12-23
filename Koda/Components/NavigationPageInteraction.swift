@@ -96,9 +96,6 @@ private struct PageLifecycleObserver: UIViewControllerRepresentable {
                   let transition = transitionCoordinator ?? nav.transitionCoordinator,
                   let host = navigationHost(in: nav) ?? knownHost,
                   transition.viewController(forKey: .to) === host else { return }
-            if transition.isAnimated, nav.viewControllers.contains(host) {
-                PlayerCoverZoom.noteNavigation(transition, in: nav, motion: zoom == nil ? .slide : .opening)
-            }
             let backOut: (UIViewControllerTransitionCoordinatorContext) -> Void = { [weak self, weak host] context in
                 // Catching a running transition also reports a change: only the finger lifting counts.
                 guard let self, transitionID == id, !context.isInteractive, context.isCancelled, let host else { return }
@@ -123,13 +120,6 @@ private struct PageLifecycleObserver: UIViewControllerRepresentable {
                   let transition = transitionCoordinator ?? nav.transitionCoordinator,
                   let host = navigationHost(in: nav) ?? knownHost,
                   transition.viewController(forKey: .from) === host else { return }
-
-            if transition.isAnimated,
-               let destination = transition.viewController(forKey: .to),
-               let target = nav.viewControllers.firstIndex(of: destination),
-               target < (nav.viewControllers.firstIndex(of: host) ?? nav.viewControllers.count) {
-                PlayerCoverZoom.noteNavigation(transition, in: nav, motion: .returning(zoom))
-            }
 
             if zoom != nil, transition.isInteractive,
                transition.viewController(forKey: .to) === nav.viewControllers.first {
