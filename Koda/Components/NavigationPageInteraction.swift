@@ -129,6 +129,10 @@ private struct PageLifecycleObserver: UIViewControllerRepresentable {
                 fadeOutgoingControls(in: nav.navigationBar, during: transition)
             }
 
+            if let zoom, transition.isAnimated, !transition.isInteractive, let window = nav.view.window {
+                zoom.holdSteady(during: transition, in: window)
+            }
+
             // The gesture belongs to UIKit's navigation container. Wait until its finger
             // interaction ends before excluding the outgoing host from new hit tests.
             // Cancellation restores that same page, rather than rebuilding the source.
