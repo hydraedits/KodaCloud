@@ -36,8 +36,8 @@ struct PlayerZoomStillTabs: UIViewRepresentable {
         private var fullRate: CADisplayLink?
 
         /// Asks for 120 Hz while the player opens or closes. Left to itself iOS moved between 120
-        /// and 60 within one opening, about ten late frames each time, where a finger on the
-        /// screen always gets 120. Measured on an iPhone 14 Pro Max: none late when asked (#77).
+        /// and 60 within one opening, about ten late frames each time. Measured on an iPhone 14
+        /// Pro Max: none late when asked (#77). `PlayerCard` asks for itself while it is held.
         func keepFullRate() {
             fullRate?.invalidate()
             let link = CADisplayLink(target: self, selector: #selector(tick))

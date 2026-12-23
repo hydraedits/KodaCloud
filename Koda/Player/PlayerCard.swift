@@ -38,6 +38,11 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
     private var picture: UIView?
     private var dim: UIView?
     private var isLifted = false
+    /// Asks for 120 Hz from when the card is picked up until it is down or has landed. iOS gives a
+    /// finger that only for about half a second and then goes to 60, unless something asks: on the
+    /// owner's iPhone 14 Pro Max 9 % of the frames of a fast pull came at 120 without this and 86 %
+    /// with it, and the spring back up was at 60 too (#77).
+    private var fullRate: UIUpdateLink?
     private var liftTime: CFTimeInterval = 0
     private(set) var isClosing = false
     /// Where the card was when the finger caught it, on its way back up.
@@ -217,7 +222,19 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
         stage.layer.cornerCurve = .continuous
         stage.layer.cornerRadius = Self.radius(of: view)
         stage.clipsToBounds = true
+
+        let rate = UIUpdateLink(view: window)
+        rate.addAction { _, _ in }
+        rate.requiresContinuousUpdates = true
+        rate.preferredFrameRateRange = .init(minimum: 80, maximum: 120, preferred: 120)
+        rate.isEnabled = true
+        fullRate = rate
         return true
+    }
+
+    private func endFullRate() {
+        fullRate?.isEnabled = false
+        fullRate = nil
     }
 
     /// The screen's own corners, as nearly as can be told: none to speak of on a phone with a Home button.
@@ -261,6 +278,7 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
 
     private func putDown() {
         isLifted = false
+        endFullRate()
         stage?.layer.cornerRadius = 0
         stage?.clipsToBounds = false
         if let picture {
@@ -306,6 +324,7 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
         guard let player, let view = player.viewIfLoaded, let window = view.window, let stage, let flight,
               let still = view.snapshotView(afterScreenUpdates: false) else {
             isClosing = false
+            endFullRate()
             flight?.dismiss()
             return
         }
@@ -425,11 +444,14 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
         // The player goes at once, under its picture, so the tabs answer straight away. Next turn:
         // the motion is on its way to the screen before SwiftUI takes the page apart.
         // Closed within a second of opening, it has to wait for UIKit to finish with the opening.
-        let leave = { [weak flight] in
+        let leave = { [weak flight, rate = fullRate] in
             DispatchQueue.main.async {
                 flight?.dismiss()
                 // The card is down by now, and iOS has the mini-player back within 0.2 s.
-                DispatchQueue.main.asyncAfter(deadline: .now() + Self.stay) { flight?.finishLanding(card) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + Self.stay) {
+                    rate?.isEnabled = false
+                    flight?.finishLanding(card)
+                }
             }
         }
         if player.transitionCoordinator?.animate(alongsideTransition: nil, completion: { _ in leave() }) != true { leave() }
