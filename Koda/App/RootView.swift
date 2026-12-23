@@ -14,9 +14,10 @@ struct RootView: View {
     @State private var videoSearchPath: [Route] = []
     @Namespace private var playerTransition
     @State private var playerFlight = PlayerArtworkFlight()
-    /// Now Playing's presentation, owned here rather than bound to the model: when the cover's
-    /// binding comes from an @Observable model, the zoom out of the tab bar accessory finds no
-    /// source view and falls back to a plain slide up (FB20772137, iOS 26.1 on). The model's
+    #if os(iOS)
+    @State private var playerWindow = PlayerWindow()
+    #endif
+    /// Whether Now Playing is up, in a window of its own on iPhone (`PlayerWindow`). The model's
     /// `isNowPlayingPresented` mirrors it, for opening and closing from elsewhere.
     @State private var showsNowPlaying = false
     /// Another device's controls (Koda Cloud), opened from the mini player while it plays there.
@@ -88,15 +89,23 @@ struct RootView: View {
         }
     }
 
-    // A full-screen presentation can force an in-flight navigation zoom to
-    // its final size. Only coordinate overlapping taps. Ordinary taps stay synchronous.
     private func openPlayer() {
-        PlayerCoverZoom.whenReady { [self] in
-            guard !showsNowPlaying, player.current != nil, model.live.remote == nil,
-                  model.settings.mode == .music, !showsVideoBar else { return }
-            PlayerCoverZoom.rememberThumbnail(playerFlight, artwork: player.current?.artwork?.url)
-            showsNowPlaying = true
+        guard !showsNowPlaying, player.current != nil else { return }
+        showsNowPlaying = true
+    }
+
+    /// In a window of its own, so that a page still opening or closing carries on under it.
+    private func presentPlayer() {
+        PlayerCoverZoom.rememberThumbnail(playerFlight, artwork: player.current?.artwork?.url)
+        playerFlight.line = { AnyView(MiniPlayerLine(isInline: $0).environment(player)) }
+        playerFlight.hasLanded = { playerWindow.hide() }
+        playerFlight.dismiss = {
+            playerWindow.close(animated: false)
+            showsNowPlaying = false
         }
+        playerWindow.open(playerFlight, content: NowPlayingView(flight: playerFlight)
+            .environment(\.closeNowPlaying) { showsNowPlaying = false }
+            .appEnvironment(model))
     }
 
     private var phone: some View {
@@ -187,29 +196,16 @@ struct RootView: View {
         .sheet(item: $remoteSheet) { sheet in
             RemotePlayerSheet(peerID: sheet.id).appEnvironment(model)
         }
-        .fullScreenCover(isPresented: $showsNowPlaying) {
-            NowPlayingView(flight: playerFlight)
-                .onAppear {
-                    playerFlight.line = { AnyView(MiniPlayerLine(isInline: $0).environment(player)) }
-                    playerFlight.dismiss = {
-                        var still = Transaction()
-                        still.disablesAnimations = true
-                        withTransaction(still) { showsNowPlaying = false }
-                    }
-                }
-                .appEnvironment(model)
-                .navigationTransition(.zoom(sourceID: "player", in: playerTransition))
-                .background { PlayerZoomLineUp(flight: playerFlight).frame(width: 0, height: 0) }
-        }
         .onChange(of: model.isNowPlayingPresented) { _, shown in
-            #if os(iOS)
-            if shown && !showsNowPlaying { PlayerCoverZoom.rememberThumbnail(playerFlight, artwork: player.current?.artwork?.url) }
-            #endif
             // The card closes itself up into the mini-player and then calls `dismiss`.
             if !shown, showsNowPlaying, playerFlight.card?.close() == true { return }
             showsNowPlaying = shown
         }
-        .onChange(of: showsNowPlaying) { _, shown in model.isNowPlayingPresented = shown }
+        .onChange(of: showsNowPlaying) { _, shown in
+            model.isNowPlayingPresented = shown
+            if shown { presentPlayer() } else { playerWindow.close(animated: true) }
+        }
+        .onChange(of: scenePhase) { _, phase in playerWindow.scenePhase = phase }
         // Now Playing opens already in the song's colours, rather than fading into them mid-zoom.
         .task(id: player.defersArtworkEffects ? nil : player.current?.artwork) {
             if !player.defersArtworkEffects { await model.nowPlayingPalette.load(player.current?.artwork) }
