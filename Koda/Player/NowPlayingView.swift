@@ -82,6 +82,7 @@ struct NowPlayingView: View {
             _, url in flight.artwork = url
         }
         #endif
+        .onChange(of: showsMotionArt) { _, showing in flight.showsMotion = showing }
         .onChange(of: player.current?.id) { _, _ in
             if panel == .artwork && !isPanelAnimating { contentPanel = nil }
         }
@@ -112,11 +113,13 @@ struct NowPlayingView: View {
                         .padding(.top, 12)
                 }
                 Scrubber()
+                    .keepsPlayerStill()
                     .padding(.top, 20)
                 TransportControls()
                     .padding(.vertical, 18)
                 VolumeSlider()
                     .frame(height: 34)
+                    .keepsPlayerStill()
                 bottomBar
                     .padding(.top, 14)
             }
@@ -214,11 +217,13 @@ struct NowPlayingView: View {
                             .padding(.top, 12)
                     }
                     Scrubber()
+                        .keepsPlayerStill()
                         .padding(.top, 16)
                     TransportControls()
                         .padding(.vertical, 12)
                     VolumeSlider()
                         .frame(height: 34)
+                        .keepsPlayerStill()
                     bottomBar
                         .padding(.top, 10)
                     Spacer(minLength: 16)
@@ -246,6 +251,9 @@ struct NowPlayingView: View {
 
     /// Presented, it dismisses; on the Mac, where it is a layer of the window, the window closes it.
     private func close() {
+        #if os(iOS)
+        if flight.card?.close() == true { return }
+        #endif
         if let closeNowPlaying { closeNowPlaying() } else { dismiss() }
     }
 
@@ -319,7 +327,7 @@ struct NowPlayingView: View {
         // The animated cover plays only at full size, as in Music, not in the lyrics and queue header.
         return MixingCovers(artwork: player.current?.artwork, mixing: player.mixing, cornerRadius: radius,
                             animated: startMotionArt && big && !showsMotionArt && !player.defersArtworkEffects ? player.current : nil,
-                            isPlaying: player.wantsToPlay, previewOnly: player.defersArtworkEffects)
+                            isPlaying: player.wantsToPlay, previewOnly: player.defersArtworkEffects) { flight.showsMotion = $0 }
             .clipShape(.rect(cornerRadius: radius, style: .continuous))
             .shadow(color: .black.opacity(big ? 0.35 : 0.25), radius: big ? 30 : 8, y: big ? 18 : 4)
             // Pause and resume own the scale. Buffer changes during Next shouldn't

@@ -31,17 +31,7 @@ struct MiniPlayer: View {
                     .opacity(flight.isMoving ? 0 : 1)
                     .animation(nil, value: flight.isMoving)
                     .playerZoomThumbnail(in: zoom)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(player.current?.title ?? "Not Playing")
-                        .font(.scaled(.subheadline).weight(.semibold))
-                        .lineLimit(1)
-                    if !isInline, let artist = player.current?.artistLine {
-                        Text(artist)
-                            .font(.scaled(.caption))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                }
+                MiniPlayerTitle(isInline: isInline)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentTransition(.opacity)
             }
@@ -70,6 +60,9 @@ struct MiniPlayer: View {
         // at the other, never against the curve.
         .padding(.leading, isInline ? 10 : 14)
         .padding(.trailing, 8)
+        // Now Playing's card brings its own copy down with it as it closes (#77).
+        .opacity(flight.isLanding ? 0 : 1)
+        .animation(nil, value: flight.isLanding)
         // The tab bar draws its glass a little outside the player's own content, so the snow
         // settles on that, the container it sits in.
         .snowLedge(capsule: true, fillsContainer: true, lights: true)
@@ -111,6 +104,54 @@ struct MiniPlayer: View {
                     withAnimation(.spring(response: 0.4, dampingFraction: 0.82)) { dragX = 0 }
                 }
             }
+    }
+}
+
+private struct MiniPlayerTitle: View {
+    let isInline: Bool
+    @Environment(Player.self) private var player
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(player.current?.title ?? "Not Playing")
+                .font(.scaled(.subheadline).weight(.semibold))
+                .lineLimit(1)
+            if !isInline, let artist = player.current?.artistLine {
+                Text(artist)
+                    .font(.scaled(.caption))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+    }
+}
+
+/// The mini-player's title and buttons without its cover or glass, laid out as they are there:
+/// Now Playing's card brings them down with it as it closes (#77). iOS hides the bar itself for
+/// as long as the player is open, so it can't be pictured then.
+struct MiniPlayerLine: View {
+    let isInline: Bool
+    @Environment(Player.self) private var player
+
+    var body: some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 8) {
+                Color.clear.frame(width: isInline ? 26 : 30, height: isInline ? 26 : 30)
+                MiniPlayerTitle(isInline: isInline)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Image(systemName: player.wantsToPlay ? "pause.fill" : "play.fill")
+                .font(.scaledSystem(size: 20))
+                .frame(width: 36, height: 36)
+            if !isInline {
+                Image(systemName: "forward.fill")
+                    .font(.scaledSystem(size: 18))
+                    .frame(width: 36, height: 36)
+            }
+        }
+        .padding(.leading, isInline ? 10 : 14)
+        .padding(.trailing, 8)
+        .frame(maxHeight: .infinity)
     }
 }
 
