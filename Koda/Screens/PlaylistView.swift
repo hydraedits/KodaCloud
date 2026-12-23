@@ -230,6 +230,7 @@ struct PlaylistView: View {
         state = .loading
         do {
             let page = try await app.music.playlist(summary.id)
+            await playerOpeningFinished()
             songs = page.songs
             setVideoIds = page.setVideoIds
             continuation = page.continuation
