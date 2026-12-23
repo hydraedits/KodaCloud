@@ -314,6 +314,12 @@ final class HeaderSearchUITests: XCTestCase {
                 XCTAssertTrue(back.waitForExistence(timeout: 5))
                 XCTAssertTrue(app.staticTexts[title + String(index + 1)].firstMatch.waitForExistence(timeout: 5),
                               "Only the selected result should open")
+                if category == "Albums" {
+                    // Fixture albums have no playable tracks. Reserve the same space as a loaded album.
+                    let download = app.navigationBars.buttons["Download"].firstMatch
+                    XCTAssertTrue(download.waitForExistence(timeout: 3))
+                    XCTAssertFalse(download.isEnabled)
+                }
                 screenshot("search-" + category.lowercased() + "-opened-" + String(index))
                 if category == "Artists" {
                     let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
