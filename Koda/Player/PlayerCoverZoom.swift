@@ -20,13 +20,22 @@ enum PlayerCoverZoom {
     /// The bar the thumbnail sits in, which the card grows out of.
     fileprivate static var bar: CGRect = .zero
 
-    private static weak var arriving: UIViewControllerTransitionCoordinator?
+    private static weak var navigation: UIViewControllerTransitionCoordinator?
     private static weak var stack: UINavigationController?
     private static var pendingOpen: UIUpdateLink?
 
-    static func noteArrival(_ transition: UIViewControllerTransitionCoordinator, in nav: UINavigationController) {
-        guard arriving !== transition else { return }
-        arriving = transition
+    enum Motion { case opening, returning(CoverZoom?), slide }
+    private static var motion = Motion.slide
+
+    static func noteNavigation(_ transition: UIViewControllerTransitionCoordinator, in nav: UINavigationController, motion: Motion) {
+        // Both pages report the same transition. On a pop the outgoing page
+        // knows which cover to follow, even if the parent appeared first.
+        if navigation === transition {
+            if case .returning = motion { self.motion = motion }
+            return
+        }
+        self.motion = motion
+        navigation = transition
         stack = nav
         if let pendingOpen {
             pendingOpen.isEnabled = false
@@ -35,18 +44,17 @@ enum PlayerCoverZoom {
         }
     }
 
-    // A push can spend most of its first few frames laying out the page.
-    // Time since viewWillAppear doesn't tell us how far the album has grown.
-    // UIKit presents a moving copy above the tabs, while the real page already
-    // fills its bounds. Wait only for that copy to reach the screen edges.
+    // Presenting the player takes a still of the tabs and can force the
+    // current navigation to its endpoint. Defer only an overlapping tap.
+    // A replacement transition invalidates the request, as does cancelling
+    // the gesture that was still in progress when the user tapped.
     static func whenReady(_ present: @escaping @MainActor () -> Void) {
-        guard let transition = arriving, let nav = stack,
+        guard let transition = navigation, let nav = stack,
               let window = thumbnail?.window, nav.viewIfLoaded?.window === window,
-              nav.transitionCoordinator === transition, !transition.isInteractive,
-              !transition.isCancelled, let destination = transition.viewController(forKey: .to),
-              destination === nav.topViewController
-        else { present(); return }
-        guard pendingOpen == nil else { return }
+              nav.transitionCoordinator === transition else { present(); return }
+        let reversing = transition.isCancelled
+        guard let destination = transition.viewController(forKey: reversing ? .from : .to),
+              pendingOpen == nil else { return }
         openingSince = CACurrentMediaTime()
         let link = UIUpdateLink(view: window)
         pendingOpen = link
@@ -56,7 +64,7 @@ enum PlayerCoverZoom {
             pendingOpen = nil
             openingSince = nil
             guard let window, let nav, nav.viewIfLoaded?.window === window,
-                  thumbnail?.window === window, !transition.isCancelled, !transition.isInteractive,
+                  thumbnail?.window === window, transition.isCancelled == reversing, !transition.isInteractive,
                   destination === nav.topViewController, nav.presentedViewController == nil else { return }
             present()
         }
@@ -65,16 +73,34 @@ enum PlayerCoverZoom {
             finish()
             return
         }
+        // Standard slides run inside the stack. Zooms use a separate moving
+        // layer whose spring can run long after the visible movement ends.
+        guard !reversing else { return }
+        let landing: CoverZoom?
+        switch motion {
+        case .slide, .returning(nil): return
+        case .returning(let cover): landing = cover
+        case .opening: landing = nil
+        }
         weak var card: CALayer?
         var checkedPreviousFrame = false
         link.addAction(to: .beforeCATransactionCommit) { [weak window] _, _ in
             MainActor.assumeIsolated {
-                guard let window, !transition.isInteractive, !transition.isCancelled else {
+                guard let window, !transition.isCancelled else {
                     finish()
                     return
                 }
+                guard !transition.isInteractive else { return }
+                if let landing {
+                    guard let target = landing.returnTarget, target.window === window else { return }
+                    let end = target.convert(target.bounds, to: window)
+                    if card == nil { card = PlayerArtworkFlight.zoomCard(in: window, returningTo: end) }
+                    guard let shown = card?.presentation(), let base = window.layer.presentation() else { return }
+                    if end.insetBy(dx: -3, dy: -3).contains(shown.convert(shown.bounds, to: base)) { finish() }
+                    return
+                }
                 if card == nil {
-                    card = PlayerArtworkFlight.growingCard(in: window)
+                    card = PlayerArtworkFlight.zoomCard(in: window)
                     // A tap may beat the zoom's first commit, or land after the
                     // visible movement while UIKit is still finishing the push.
                     if card == nil && checkedPreviousFrame { finish(); return }
@@ -520,7 +546,7 @@ final class PlayerArtworkFlight {
         link.addAction(to: .beforeCATransactionCommit) { [weak self, weak window] _, _ in
             MainActor.assumeIsolated {
                 guard let self, self.flightID == id, let window else { return }
-                if card == nil, leftAlone == nil { card = Self.growingCard(in: window, excluding: self.earlier) }
+                if card == nil, leftAlone == nil { card = Self.zoomCard(in: window, excluding: self.earlier) }
                 var progress: CGFloat?
                 if let shown = card?.presentation(), let base = window.layer.presentation() {
                     // A frame after the card first moves, when the bar has left the tabs for it.
@@ -571,15 +597,20 @@ final class PlayerArtworkFlight {
         note(window.layer, depth: 0)
     }
 
-    /// The card the player is growing in: the outermost layer over the tabs that already fills the
-    /// window in the model but is still being drawn smaller. The player's own view is no guide, as
-    /// iOS shows a copy of it in the card. Nil until the card first moves.
-    fileprivate static func growingCard(in window: UIWindow, excluding earlier: NSHashTable<CALayer>? = nil) -> CALayer? {
+    /// UIKit draws the moving card above the tabs. On entry its model fills
+    /// the window. On return its model matches the source cover, even when
+    /// the animation itself runs on an ancestor of the card.
+    fileprivate static func zoomCard(in window: UIWindow, returningTo target: CGRect? = nil,
+                                     excluding earlier: NSHashTable<CALayer>? = nil) -> CALayer? {
         guard let base = window.layer.presentation() else { return nil }
         let tabs = window.rootViewController?.viewIfLoaded?.layer
         func find(_ layer: CALayer, depth: Int) -> CALayer? {
             guard layer !== tabs, !layer.isHidden, depth < 10 else { return nil }
-            if layer.bounds.size == window.bounds.size, earlier?.contains(layer) != true, let shown = layer.presentation() {
+            if let target {
+                let end = layer.convert(layer.bounds, to: window.layer)
+                if abs(end.width - target.width) < 2, abs(end.height - target.height) < 2,
+                   abs(end.midX - target.midX) < 2, abs(end.midY - target.midY) < 2 { return layer }
+            } else if layer.bounds.size == window.bounds.size, earlier?.contains(layer) != true, let shown = layer.presentation() {
                 let frame = shown.convert(shown.bounds, to: base)
                 if frame.minY > 0.5, frame.height < window.bounds.height - 0.5 { return layer }
             }
