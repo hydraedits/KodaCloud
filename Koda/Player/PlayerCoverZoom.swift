@@ -22,35 +22,72 @@ enum PlayerCoverZoom {
 
     private static weak var arriving: UIViewControllerTransitionCoordinator?
     private static weak var stack: UINavigationController?
-    private static var arrivalTime: CFTimeInterval = 0
+    private static var pendingOpen: UIUpdateLink?
 
     static func noteArrival(_ transition: UIViewControllerTransitionCoordinator, in nav: UINavigationController) {
         guard arriving !== transition else { return }
         arriving = transition
         stack = nav
-        arrivalTime = CACurrentMediaTime()
+        if let pendingOpen {
+            pendingOpen.isEnabled = false
+            self.pendingOpen = nil
+            openingSince = nil
+        }
     }
 
-    // UIKit keeps a navigation coordinator for the long spring tail. Wait only for the visible
-    // expansion, and never hold up a settled page. The player takes a moment to build once
-    // asked for, and the page goes on growing meanwhile, so the wait is shorter than the growth.
+    // A push can spend most of its first few frames laying out the page.
+    // Time since viewWillAppear doesn't tell us how far the album has grown.
+    // UIKit presents a moving copy above the tabs, while the real page already
+    // fills its bounds. Wait only for that copy to reach the screen edges.
     static func whenReady(_ present: @escaping @MainActor () -> Void) {
-        let remaining = 0.16 - (CACurrentMediaTime() - arrivalTime)
-        guard remaining > 0, let transition = arriving, let nav = stack,
+        guard let transition = arriving, let nav = stack,
               let window = thumbnail?.window, nav.viewIfLoaded?.window === window,
               nav.transitionCoordinator === transition, !transition.isInteractive,
               !transition.isCancelled, let destination = transition.viewController(forKey: .to),
               destination === nav.topViewController
         else { present(); return }
+        guard pendingOpen == nil else { return }
         openingSince = CACurrentMediaTime()
-        Task { @MainActor [weak nav, weak window] in
-            try? await Task.sleep(for: .seconds(remaining))
+        let link = UIUpdateLink(view: window)
+        pendingOpen = link
+        let finish: @MainActor () -> Void = { [weak link, weak nav, weak window] in
+            guard let link, pendingOpen === link else { return }
+            link.isEnabled = false
+            pendingOpen = nil
+            openingSince = nil
             guard let window, let nav, nav.viewIfLoaded?.window === window,
                   thumbnail?.window === window, !transition.isCancelled, !transition.isInteractive,
-                  destination === nav.topViewController,
-                  nav.presentedViewController == nil else { return }
+                  destination === nav.topViewController, nav.presentedViewController == nil else { return }
             present()
         }
+        // UIKit completion also handles an absent or replaced zoom layer.
+        guard transition.animate(alongsideTransition: nil, completion: { _ in finish() }) else {
+            finish()
+            return
+        }
+        weak var card: CALayer?
+        var checkedPreviousFrame = false
+        link.addAction(to: .beforeCATransactionCommit) { [weak window] _, _ in
+            MainActor.assumeIsolated {
+                guard let window, !transition.isInteractive, !transition.isCancelled else {
+                    finish()
+                    return
+                }
+                if card == nil {
+                    card = PlayerArtworkFlight.growingCard(in: window)
+                    // A tap may beat the zoom's first commit, or land after the
+                    // visible movement while UIKit is still finishing the push.
+                    if card == nil && checkedPreviousFrame { finish(); return }
+                    checkedPreviousFrame = true
+                }
+                guard let shown = card?.presentation(), let base = window.layer.presentation() else { return }
+                let frame = shown.convert(shown.bounds, to: base)
+                // Leave the long, barely visible spring tail to UIKit.
+                if frame.contains(window.bounds.insetBy(dx: 3, dy: 3)) { finish() }
+            }
+        }
+        link.requiresContinuousUpdates = true
+        link.isEnabled = true
     }
 
     fileprivate static var openingSince: CFTimeInterval?
@@ -483,7 +520,7 @@ final class PlayerArtworkFlight {
         link.addAction(to: .beforeCATransactionCommit) { [weak self, weak window] _, _ in
             MainActor.assumeIsolated {
                 guard let self, self.flightID == id, let window else { return }
-                if card == nil, leftAlone == nil { card = self.growingCard(in: window) }
+                if card == nil, leftAlone == nil { card = Self.growingCard(in: window, excluding: self.earlier) }
                 var progress: CGFloat?
                 if let shown = card?.presentation(), let base = window.layer.presentation() {
                     // A frame after the card first moves, when the bar has left the tabs for it.
@@ -537,12 +574,12 @@ final class PlayerArtworkFlight {
     /// The card the player is growing in: the outermost layer over the tabs that already fills the
     /// window in the model but is still being drawn smaller. The player's own view is no guide, as
     /// iOS shows a copy of it in the card. Nil until the card first moves.
-    private func growingCard(in window: UIWindow) -> CALayer? {
+    fileprivate static func growingCard(in window: UIWindow, excluding earlier: NSHashTable<CALayer>? = nil) -> CALayer? {
         guard let base = window.layer.presentation() else { return nil }
         let tabs = window.rootViewController?.viewIfLoaded?.layer
         func find(_ layer: CALayer, depth: Int) -> CALayer? {
             guard layer !== tabs, !layer.isHidden, depth < 10 else { return nil }
-            if layer.bounds.size == window.bounds.size, !earlier.contains(layer), let shown = layer.presentation() {
+            if layer.bounds.size == window.bounds.size, earlier?.contains(layer) != true, let shown = layer.presentation() {
                 let frame = shown.convert(shown.bounds, to: base)
                 if frame.minY > 0.5, frame.height < window.bounds.height - 0.5 { return layer }
             }
