@@ -21,9 +21,15 @@ enum PlayerCoverZoom {
     fileprivate static var bar: CGRect = .zero
 
     static func rememberThumbnail(_ flight: PlayerArtworkFlight, artwork: URL?) {
+        flight.releaseFrame = nil
         flight.artwork = artwork
         sourceWindow = thumbnail?.window
         guard let thumbnail, let window = sourceWindow else { return }
+        // A tap can land while Home is still zooming into an album. A still of
+        // that transition freezes its presentation and then reveals the finished
+        // page in one frame. Check before presenting, while the coordinator still
+        // belongs to the navigation stack rather than to Now Playing.
+        flight.keepTabsLive = window.rootViewController.map(hasActivePush) ?? false
         sourceBounds = window.bounds
         origin = thumbnail.convert(thumbnail.bounds, to: window)
         bar = origin
@@ -35,6 +41,16 @@ enum PlayerCoverZoom {
             bar = bar.union(frame)
             next = outer.superview
         }
+    }
+
+    private static func hasActivePush(_ controller: UIViewController) -> Bool {
+        if let navigation = controller as? UINavigationController, navigation.transitionCoordinator != nil {
+            return true
+        }
+        if let tabs = controller as? UITabBarController {
+            return tabs.selectedViewController.map(hasActivePush) ?? false
+        }
+        return controller.children.contains(where: hasActivePush)
     }
 
     fileprivate static weak var thumbnail: PlayerZoomMarker?
@@ -95,6 +111,7 @@ final class PlayerArtworkFlight {
     // Keep one picture for the lifetime of this selection. The image cache
     // can evict a large cover while the player or its queue is on screen.
     @ObservationIgnored private var retainedCover: UIImage?
+    @ObservationIgnored fileprivate var releaseFrame: CGRect?
     @ObservationIgnored private var flightID = 0
     @ObservationIgnored private var movingImage: UIView?
     @ObservationIgnored private var draggedPage: UIView?
@@ -125,6 +142,7 @@ final class PlayerArtworkFlight {
     }
 
     /// A still of the tabs, shown in their place while the card grows over them.
+    @ObservationIgnored fileprivate var keepTabsLive = false
     @ObservationIgnored private var still: UIView?
     @ObservationIgnored private weak var restingTabs: UIView?
 
@@ -183,7 +201,8 @@ final class PlayerArtworkFlight {
         let small = PlayerCoverZoom.origin
         let large = view.convert(target, to: window)
         guard small.width > 0, large.width > small.width, window.bounds.intersects(small) else { return }
-        let interrupted = movingImage?.layer.presentation()?.frame
+        let interrupted = releaseFrame ?? movingImage?.layer.presentation()?.frame
+        releaseFrame = nil
         lastCoordinator = coordinator
         stop()
         retainedCover = image
@@ -236,13 +255,31 @@ final class PlayerArtworkFlight {
             place(0)
             show()
             let link = UIUpdateLink(view: moving)
-            link.addAction(to: .beforeCATransactionCommit) { [weak self, weak window] _, _ in
+            link.addAction(to: .beforeCATransactionCommit) { [weak self, weak window, weak coordinator, weak view] _, _ in
                 MainActor.assumeIsolated {
                     guard let self, self.movingImage === moving, let window else { return }
+                    // The user can catch a presentation still settling on its spring.
+                    // Its vertical progress no longer describes a sideways drag.
+                    // Hand the picture to the viewport so it inherits both axes
+                    // and the scale, with no display-link lag on direction changes.
+                    if coordinator?.isInteractive == true {
+                        self.wakeTabs()
+                        if let view, let host = Self.dragHost(for: view, in: window) {
+                            self.stopFollowing()
+                            UIView.performWithoutAnimation {
+                                moving.transform = .identity
+                                moving.frame = target
+                                moving.layer.shadowOpacity = shadow
+                                picture.layer.cornerRadius = radius
+                                host.addSubview(moving)
+                            }
+                        }
+                        return
+                    }
                     if card == nil, leftAlone == nil { card = Self.growingCard(in: window) }
                     if let shown = card?.presentation(), let base = window.layer.presentation() {
                         // A frame after the card first moves, when the bar has left the tabs for it.
-                        if isGrowing { self.restTabs(in: window) }
+                        if isGrowing && !self.keepTabsLive { self.restTabs(in: window) }
                         isGrowing = true
                         // Past 1 for a moment as the spring settles, as the card is.
                         place(max(1 - shown.convert(shown.bounds, to: base).minY / barTop, 0))
@@ -301,8 +338,10 @@ final class PlayerArtworkFlight {
             animate(picture.layer, "cornerRadius", from: radius, to: endRadius)
             CATransaction.commit()
         }
-        if !coordinator.isInteractive {
-            if opening { open(from: interrupted ?? small) } else { close(from: interrupted ?? large) }
+        if opening {
+            open(from: interrupted ?? small)
+        } else if !coordinator.isInteractive {
+            close(from: interrupted ?? large)
         }
         guard opening || coordinator.isInteractive else { return }
         // A finger can catch the opening zoom. In that case UIKit cancels
@@ -353,7 +392,9 @@ final class PlayerArtworkFlight {
             var frame = self.movingImage?.layer.presentation()?.frame ?? interrupted ?? large
             if let base = window.layer.presentation() {
                 let live = self.draggedPage === clip ? page?.layer.presentation() : nil
-                if let layer = live ?? Self.dragHost(for: view, in: window)?.layer.presentation() {
+                if moving.superview != nil, moving.superview !== window, let layer = moving.layer.presentation() {
+                    frame = layer.convert(layer.bounds, to: base)
+                } else if let layer = live ?? Self.dragHost(for: view, in: window)?.layer.presentation() {
                     let displayed = layer.convert(target, to: base)
                     if displayed.width > small.width, displayed.width <= large.width + 1 {
                         // Keep even a partly offscreen origin at release.
@@ -486,7 +527,103 @@ struct PlayerZoomLineUp: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> Controller { Controller() }
     func updateUIViewController(_ controller: Controller, context: Context) { controller.lineUp() }
 
+    // UIKit's zoom can reject a diagonal pull before it even calls
+    // interactiveDismissShouldBegin. Let the system pans decide first.
+    // Only rescue a missed pull over the large artwork, never the sliders,
+    // the queue, lyrics, or the mini-player's horizontal skip gesture.
+    private final class ArtworkPan: NSObject, UIGestureRecognizerDelegate {
+        private weak var player: UIViewController?
+        private weak var card: UIView?
+        private var anchor = CGPoint.zero
+        private var originalRadius: CGFloat = 0
+        private var clipped = false
+
+        func install(on player: UIViewController) {
+            guard self.player !== player, let view = player.viewIfLoaded else { return }
+            self.player = player
+            let pan = UIPanGestureRecognizer(target: self, action: #selector(drag))
+            pan.maximumNumberOfTouches = 1
+            pan.delegate = self
+            for system in view.gestureRecognizers ?? [] where system is UIPanGestureRecognizer {
+                pan.require(toFail: system)
+            }
+            view.addGestureRecognizer(pan)
+        }
+
+        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+            guard let player, player.transitionCoordinator == nil, !UIAccessibility.isReduceMotionEnabled,
+                  let view = player.viewIfLoaded, let pan = recognizer as? UIPanGestureRecognizer,
+                  let target = PlayerCoverZoom.coverRect(in: player), target.width > 90 else { return false }
+            let velocity = pan.velocity(in: view)
+            let point = pan.location(in: view)
+            let travel = pan.translation(in: view)
+            let start = CGPoint(x: point.x - travel.x, y: point.y - travel.y)
+            // A pull may start sideways and turn down without a second touch.
+            return target.contains(start) && velocity.y >= -abs(velocity.x) * 0.25
+        }
+
+        @objc private func drag(_ pan: UIPanGestureRecognizer) {
+            guard let player, let window = pan.view?.window else { return }
+            if pan.state == .began {
+                guard player.transitionCoordinator == nil, let card = player.presentationController?.containerView,
+                      card !== window, card.transform.isIdentity else { return }
+                let point = pan.location(in: card)
+                let travel = pan.translation(in: card)
+                anchor = CGPoint(x: point.x - travel.x - card.bounds.midX, y: point.y - travel.y - card.bounds.midY)
+                self.card = card
+                clipped = card.clipsToBounds
+                originalRadius = card.layer.cornerRadius
+                card.clipsToBounds = true
+            }
+            guard let card, card.bounds.height > 0 else { return }
+            let delta = pan.translation(in: window)
+            let height = card.bounds.height
+            if pan.state == .began || pan.state == .changed {
+                let down = max(0, delta.y)
+                let scale = 1 - min(0.33, down / height * 0.62)
+                card.transform = CGAffineTransform(translationX: delta.x * 0.65 + anchor.x * (1 - scale),
+                                                   y: down + anchor.y * (1 - scale))
+                    .scaledBy(x: scale, y: scale)
+                card.layer.cornerRadius = max(originalRadius, min(50, down))
+                return
+            }
+            self.card = nil
+            let velocity = pan.velocity(in: window).y
+            let commit = pan.state == .ended && delta.y > 12 && delta.y + velocity * 0.17 > height * 0.25
+            if commit {
+                // UIKit asks for the alignment rect after the container's model
+                // transform resets. Save where the finger actually left the art.
+                if let target = PlayerCoverZoom.coverRect(in: player), let view = player.viewIfLoaded {
+                    let shown = view.layer.presentation()
+                    let base = window.layer.presentation()
+                    PlayerCoverZoom.cover?.flight?.releaseFrame = if let shown, let base {
+                        shown.convert(target, to: base)
+                    } else {
+                        view.convert(target, to: window)
+                    }
+                }
+                player.dismiss(animated: true)
+            }
+            let clipped = self.clipped
+            UIView.animate(withDuration: commit ? 0.38 : 0.3, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut]) {
+                card.transform = .identity
+                card.layer.cornerRadius = self.originalRadius
+            } completion: { finished in
+                if finished { card.clipsToBounds = clipped }
+            }
+        }
+    }
+
     final class Controller: UIViewController {
+        private let artworkPan = ArtworkPan()
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            var host: UIViewController = self
+            while let parent = host.parent { host = parent }
+            if host.presentingViewController != nil { artworkPan.install(on: host) }
+        }
+
         override func loadView() {
             view = UIView()
             view.isUserInteractionEnabled = false

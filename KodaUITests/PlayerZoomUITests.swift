@@ -1,6 +1,32 @@
 import XCTest
 
 final class PlayerZoomUITests: XCTestCase {
+    // Neither drag reached UIKit's interactive dismissal on build 145.
+    // Inspect the recorded release as well. The destination alone cannot
+    // tell us if the artwork jumped back to full size before shrinking.
+    @MainActor func testDiagonalReturn() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["KODA_UI_SMOKE"] = "1"
+        app.launchEnvironment["KODA_UI_PLAYER"] = "1"
+        app.launch()
+        let title = app.staticTexts["Zoom Fixture"].firstMatch
+        let close = app.buttons["Close"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 15))
+        title.tap()
+        XCTAssertTrue(close.waitForExistence(timeout: 6))
+        let upper = app.coordinate(withNormalizedOffset: CGVector(dx: 0.22, dy: 0.25))
+        let right = app.coordinate(withNormalizedOffset: CGVector(dx: 0.86, dy: 0.43))
+        let low = app.coordinate(withNormalizedOffset: CGVector(dx: 0.87, dy: 0.87))
+        upper.press(forDuration: 0.05, thenDragTo: right,
+                    withVelocity: XCUIGestureVelocity(rawValue: 380), thenHoldForDuration: 0.4)
+        XCTAssertTrue(close.isHittable, "The short sideways pull should cancel")
+        upper.press(forDuration: 0.05, thenDragTo: low,
+                    withVelocity: XCUIGestureVelocity(rawValue: 470), thenHoldForDuration: 0.2)
+        XCTAssertTrue(close.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(title.isHittable)
+    }
+
     @MainActor func testPausedArtworkReturnsAfterDragAndReversal() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
