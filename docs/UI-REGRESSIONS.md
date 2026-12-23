@@ -91,6 +91,10 @@ Root toolbar rows must use a concrete width measured from the page, not a contai
 - Tap the mini-player and flick down at once; the mini-player must not disappear afterwards. Tap it while the card is still landing; the cover must not flash at full size.
 - Let go early, and catch the card on its way back up.
 
+### Back from an album
+
+- Open an album from a cover low on Home, wait for it to settle and tap Back. Step through the recording: the page must shrink from exactly where it was. Up to build 151 its first frame was about 20 pt higher. Check a cover near a corner, where the jump is largest, and tap Back then scroll Home straight away: the cover must land in its moving slot.
+
 ### Interrupting an opening zoom
 
 - On a scrolled Home shelf, open an album and swipe back **before the opening finishes**. Immediately drag Home under the returning artwork. Check for a single moving cover, an empty slot until landing, and no snap or trailing image. Check again with a second copy of the same album visible. Repeat in Library and Search, including the Playlists filter and tall album artwork.
