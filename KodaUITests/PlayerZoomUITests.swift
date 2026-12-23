@@ -54,6 +54,23 @@ final class PlayerZoomUITests: XCTestCase {
         XCTAssertTrue(close.waitForNonExistence(timeout: 6), "The list's top pulls the card")
         XCTAssertTrue(title.isHittable)
 
+        // From the bottom row, where there is hardly any screen left to pull it over.
+        open()
+        pull(at(0.35, 0.91), at(0.35, 0.99), 900)
+        XCTAssertTrue(close.waitForNonExistence(timeout: 6), "A swipe from the bottom row closes it")
+        XCTAssertTrue(title.isHittable)
+        // From a button in it, which must not also be pressed, and still works when tapped.
+        open()
+        let queue = app.buttons["Queue"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        pull(queue, queue.withOffset(CGVector(dx: 0, dy: 25)), 60, hold: 0.4)
+        XCTAssertTrue(close.isHittable, "A short pull goes back up")
+        XCTAssertFalse(app.buttons["Queue"].firstMatch.isSelected, "The pull pressed the button under it")
+        queue.tap()
+        XCTAssertTrue(app.buttons["Queue"].firstMatch.isSelected)
+        queue.tap()
+        pull(queue, at(0.8, 0.99), 900)
+        XCTAssertTrue(close.waitForNonExistence(timeout: 6), "A swipe from a bottom button closes it")
+
         // The progress bar keeps its finger.
         open()
         let bar = app.otherElements["Position"].firstMatch
