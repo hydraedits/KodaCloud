@@ -31,16 +31,18 @@ enum PlayerCoverZoom {
         arrivalTime = CACurrentMediaTime()
     }
 
-    // UIKit keeps a navigation coordinator for the long spring tail. Wait
-    // only for the visible expansion, and never hold up a settled page.
+    // UIKit keeps a navigation coordinator for the long spring tail. Wait only for the visible
+    // expansion, and never hold up a settled page. The player takes a moment to build once
+    // asked for, and the page goes on growing meanwhile, so the wait is shorter than the growth.
     static func whenReady(_ present: @escaping @MainActor () -> Void) {
-        let remaining = 0.24 - (CACurrentMediaTime() - arrivalTime)
+        let remaining = 0.16 - (CACurrentMediaTime() - arrivalTime)
         guard remaining > 0, let transition = arriving, let nav = stack,
               let window = thumbnail?.window, nav.viewIfLoaded?.window === window,
               nav.transitionCoordinator === transition, !transition.isInteractive,
               !transition.isCancelled, let destination = transition.viewController(forKey: .to),
               destination === nav.topViewController
         else { present(); return }
+        openingSince = CACurrentMediaTime()
         Task { @MainActor [weak nav, weak window] in
             try? await Task.sleep(for: .seconds(remaining))
             guard let window, let nav, nav.viewIfLoaded?.window === window,
@@ -51,16 +53,25 @@ enum PlayerCoverZoom {
         }
     }
 
+    fileprivate static var openingSince: CFTimeInterval?
+
+    /// Returns once the player isn't opening. A page that has just been opened itself waits here
+    /// before it shows what it loaded: laying out an album's songs held the main thread through
+    /// half the player's opening, and the cover, placed frame by frame, stood still meanwhile.
+    /// The player is over the page by then, so nobody sees it wait.
+    static func openingFinished() async {
+        while let since = openingSince, CACurrentMediaTime() - since < 1.2, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
     static func rememberThumbnail(_ flight: PlayerArtworkFlight, artwork: URL?) {
         flight.finishLanding()
         flight.artwork = artwork
+        openingSince = CACurrentMediaTime()
         sourceWindow = thumbnail?.window
         guard let thumbnail, let window = sourceWindow else { return }
-        // A tap can land while Home is still zooming into an album. A still of
-        // that transition freezes its presentation and then reveals the finished
-        // page in one frame. Check before presenting, while the coordinator still
-        // belongs to the navigation stack rather than to Now Playing.
-        flight.keepTabsLive = window.rootViewController.map(hasActivePush) ?? false
+        flight.noteLayers(in: window)
         sourceBounds = window.bounds
         origin = thumbnail.convert(thumbnail.bounds, to: window)
         bar = barFrame(around: thumbnail, in: window)
@@ -97,16 +108,6 @@ enum PlayerCoverZoom {
         let spot = thumbnail.convert(thumbnail.bounds, to: window)
         guard spot.width > 0, window.bounds.intersects(spot) else { return nil }
         return (spot, barFrame(around: thumbnail, in: window))
-    }
-
-    private static func hasActivePush(_ controller: UIViewController) -> Bool {
-        if let navigation = controller as? UINavigationController, navigation.transitionCoordinator != nil {
-            return true
-        }
-        if let tabs = controller as? UITabBarController {
-            return tabs.selectedViewController.map(hasActivePush) ?? false
-        }
-        return controller.children.contains(where: hasActivePush)
     }
 
     fileprivate static weak var thumbnail: PlayerZoomMarker?
@@ -372,7 +373,6 @@ final class PlayerArtworkFlight {
     }
 
     /// A still of the tabs, shown in their place while the card grows over them.
-    @ObservationIgnored fileprivate var keepTabsLive = false
     @ObservationIgnored private var still: UIView?
     @ObservationIgnored private weak var restingTabs: UIView?
 
@@ -420,6 +420,7 @@ final class PlayerArtworkFlight {
 
     private func arrive() {
         hasOpened = true
+        PlayerCoverZoom.openingSince = nil
         guard let next = whenOpen else { return }
         whenOpen = nil
         next()
@@ -482,11 +483,11 @@ final class PlayerArtworkFlight {
         link.addAction(to: .beforeCATransactionCommit) { [weak self, weak window] _, _ in
             MainActor.assumeIsolated {
                 guard let self, self.flightID == id, let window else { return }
-                if card == nil, leftAlone == nil { card = Self.growingCard(in: window) }
+                if card == nil, leftAlone == nil { card = self.growingCard(in: window) }
                 var progress: CGFloat?
                 if let shown = card?.presentation(), let base = window.layer.presentation() {
                     // A frame after the card first moves, when the bar has left the tabs for it.
-                    if isGrowing && !self.keepTabsLive { self.restTabs(in: window) }
+                    if isGrowing { self.restTabs(in: window) }
                     isGrowing = true
                     // Past 1 for a moment as the spring settles, as the card is.
                     progress = max(1 - shown.convert(shown.bounds, to: base).minY / barTop, 0)
@@ -518,15 +519,30 @@ final class PlayerArtworkFlight {
         if !registered { stop() }
     }
 
+    /// What was in the window over the tabs before the player: an album still growing out of its
+    /// cover does so in a card just like the player's.
+    @ObservationIgnored private let earlier = NSHashTable<CALayer>.weakObjects()
+
+    fileprivate func noteLayers(in window: UIWindow) {
+        earlier.removeAllObjects()
+        let tabs = window.rootViewController?.viewIfLoaded?.layer
+        func note(_ layer: CALayer, depth: Int) {
+            guard layer !== tabs, depth < 10 else { return }
+            earlier.add(layer)
+            for child in layer.sublayers ?? [] { note(child, depth: depth + 1) }
+        }
+        note(window.layer, depth: 0)
+    }
+
     /// The card the player is growing in: the outermost layer over the tabs that already fills the
     /// window in the model but is still being drawn smaller. The player's own view is no guide, as
     /// iOS shows a copy of it in the card. Nil until the card first moves.
-    private static func growingCard(in window: UIWindow) -> CALayer? {
+    private func growingCard(in window: UIWindow) -> CALayer? {
         guard let base = window.layer.presentation() else { return nil }
         let tabs = window.rootViewController?.viewIfLoaded?.layer
         func find(_ layer: CALayer, depth: Int) -> CALayer? {
             guard layer !== tabs, !layer.isHidden, depth < 10 else { return nil }
-            if layer.bounds.size == window.bounds.size, let shown = layer.presentation() {
+            if layer.bounds.size == window.bounds.size, !earlier.contains(layer), let shown = layer.presentation() {
                 let frame = shown.convert(shown.bounds, to: base)
                 if frame.minY > 0.5, frame.height < window.bounds.height - 0.5 { return layer }
             }
@@ -641,6 +657,13 @@ struct PlayerZoomLineUp: UIViewControllerRepresentable {
     var showsMotion = false
 }
 #endif
+
+/// See `PlayerCoverZoom.openingFinished`. Nothing to wait for on the Mac.
+@MainActor func playerOpeningFinished() async {
+    #if os(iOS)
+    await PlayerCoverZoom.openingFinished()
+    #endif
+}
 
 extension View {
     /// The mini-player's thumbnail, which Now Playing zooms out of and back into.
