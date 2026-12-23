@@ -72,7 +72,7 @@ struct NowPlayingView: View {
         .task {
             guard !startMotionArt else { return }
             if !reduceMotion {
-                do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
+                do { try await Task.sleep(for: .milliseconds(700)) } catch { return }
             }
             startMotionArt = true
         }

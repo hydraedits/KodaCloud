@@ -274,7 +274,7 @@ struct VolumeSlider: View {
             if !Platform.isMac, hasOpened || dragging { HiddenSystemVolumeView(volume: volume).frame(width: 1, height: 1).clipped() }
         }
         .task {
-            do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
+            do { try await Task.sleep(for: .milliseconds(900)) } catch { return }
             hasOpened = true
         }
         #endif
