@@ -78,6 +78,8 @@ final class PlayerArtworkFlight {
     // can evict a large cover while the player or its queue is on screen.
     @ObservationIgnored private var retainedCover: UIImage?
     @ObservationIgnored private var flightID = 0
+    @ObservationIgnored private var waitingForZoom = false
+    @ObservationIgnored private var coverFinished = false
     @ObservationIgnored private var movingImage: UIView?
     @ObservationIgnored private var draggedPage: UIView?
 
@@ -151,6 +153,8 @@ final class PlayerArtworkFlight {
         func travel(from frame: CGRect, returning: Bool) {
             flightID += 1
             let id = flightID
+            waitingForZoom = !returning
+            coverFinished = false
             let end = returning ? small : large
             let startScale = frame.width / large.width
             let endScale = end.width / large.width
@@ -158,15 +162,32 @@ final class PlayerArtworkFlight {
             let endRadius = returning ? thumbRadius / endScale : radius
             let shadow: Float = compact ? 0.25 : 0.35
             let duration = 0.38
-            // Ease away from the last rendered drag frame. A fast initial
-            // sideways velocity looks like a jump on low releases.
+            // Start at rest when opening. A steep initial slope on
+            // enlargement used to spend a quarter of the trip in 33 ms,
+            // making even a steady display cadence look like a jump.
             let timing = returning
                 ? CAMediaTimingFunction(controlPoints: 0.23, 0.04, 0.20, 1)
-                : CAMediaTimingFunction(controlPoints: 0.21, 0.54, 0.22, 1)
+                : CAMediaTimingFunction(controlPoints: 0.19, 0, 0.19, 1)
             func animate(_ layer: CALayer, _ key: String, from: Any, to: Any) {
-                let animation = CABasicAnimation(keyPath: key)
-                animation.fromValue = from
-                animation.toValue = to
+                let animation: CAPropertyAnimation
+                if !returning && key == "cornerRadius" {
+                    // The radius lives inside the scaling view. Interpolating
+                    // its unscaled endpoints alone rounds the cover too far
+                    // halfway through, then squares it off again as it lands.
+                    let corners = CAKeyframeAnimation(keyPath: key)
+                    corners.values = (0...48).map { index -> CGFloat in
+                        let progress = CGFloat(index) / 48
+                        let scale = startScale + (endScale - startScale) * progress
+                        let visible = startRadius * startScale + (endRadius * endScale - startRadius * startScale) * progress
+                        return visible / scale
+                    }
+                    animation = corners
+                } else {
+                    let basic = CABasicAnimation(keyPath: key)
+                    basic.fromValue = from
+                    basic.toValue = to
+                    animation = basic
+                }
                 animation.duration = duration
                 animation.timingFunction = timing
                 animation.preferredFrameRateRange = .init(minimum: 80, maximum: 120, preferred: 120)
@@ -184,7 +205,8 @@ final class PlayerArtworkFlight {
             CATransaction.setCompletionBlock { [weak self, weak moving] in
                 MainActor.assumeIsolated {
                     guard let self, self.flightID == id, let moving, self.movingImage === moving else { return }
-                    self.stop()
+                    self.coverFinished = true
+                    if !self.waitingForZoom { self.stop() }
                 }
             }
             animate(moving.layer, "position", from: CGPoint(x: frame.midX, y: frame.midY), to: moving.center)
@@ -263,12 +285,20 @@ final class PlayerArtworkFlight {
         }
         let beganInteractive = coordinator.isInteractive
         coordinator.notifyWhenInteractionChanges(release)
-        coordinator.animate(alongsideTransition: nil) { [weak self, weak coordinator] context in
+        // UIKit may still be moving the live cover by a few points at
+        // the end of our zoom. Reveal it only after both have settled.
+        let openingID = flightID
+        let registered = coordinator.animate(alongsideTransition: { _ in }) { [weak self, weak coordinator] context in
             guard let self, self.lastCoordinator === coordinator else { return }
             self.stopLooking()
             if beganInteractive || (opening && context.isCancelled) { release(context) }
             if !released && self.draggedPage === clip { self.stop() }
+            if opening && self.flightID == openingID {
+                self.waitingForZoom = false
+                if self.coverFinished { self.stop() }
+            }
         }
+        if !registered && opening && flightID == openingID { waitingForZoom = false }
     }
 
     /// The presented controller stays full size while UIKit moves a clipped copy.
