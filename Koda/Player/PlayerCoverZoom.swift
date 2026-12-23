@@ -67,16 +67,28 @@ enum PlayerCoverZoom {
     }
 
     private static func barFrame(around thumbnail: UIView, in window: UIWindow) -> CGRect {
+        barViews(around: thumbnail, in: window).frame
+    }
+
+    /// The outermost view of the mini-player, its glass included.
+    fileprivate static func barView(in window: UIWindow) -> UIView? {
+        guard let thumbnail, thumbnail.window === window else { return nil }
+        return barViews(around: thumbnail, in: window).outermost
+    }
+
+    private static func barViews(around thumbnail: UIView, in window: UIWindow) -> (outermost: UIView, frame: CGRect) {
         var bar = thumbnail.convert(thumbnail.bounds, to: window)
+        var outermost = thumbnail
         var next = thumbnail.superview
         while let outer = next, outer !== window {
             let frame = outer.convert(outer.bounds, to: window)
             // Past the bar come the views that fill the screen.
             guard frame.height <= 80, frame.width < window.bounds.width else { break }
             bar = bar.union(frame)
+            outermost = outer
             next = outer.superview
         }
-        return bar
+        return (outermost, bar)
     }
 
     /// Where the player closes to, measured as it does: the bar may have moved since it opened.
@@ -155,8 +167,17 @@ final class PlayerArtworkFlight {
     @ObservationIgnored var line: @MainActor (Bool) -> AnyView = { _ in AnyView(EmptyView()) }
     @ObservationIgnored weak var card: PlayerCard?
     @ObservationIgnored weak var landingCard: UIView?
+    enum FullArt { case none, tall, side }
+    /// The album's tall loop, in place of the square cover.
+    @ObservationIgnored var fullArt = FullArt.none
+    /// The square cover is a moving one. Kept apart from the tall loop: the square one says it has
+    /// stopped just after the tall one has taken its place, and in one flag that turned both off,
+    /// which laid a second, still cover over the moving one as soon as the card was pulled.
+    @ObservationIgnored var showsSquareLoop = false
     /// The player's cover is a moving one, which a still would visibly stop.
-    @ObservationIgnored var showsMotion = false
+    private var showsMotion: Bool { fullArt != .none || showsSquareLoop }
+    /// The player's background, for the closing card.
+    @ObservationIgnored var palette = Palette.fallback
     @ObservationIgnored var artwork: URL? {
         didSet {
             if oldValue != artwork {
@@ -190,7 +211,7 @@ final class PlayerArtworkFlight {
         let picture: UIImageView
         let size: CGSize
         let radius: CGFloat
-        let shadow: Float
+        fileprivate(set) var shadow: Float
 
         init(_ image: UIImage, artwork: URL, size: CGSize, factor: CGFloat) {
             let compact = size.width < 90
@@ -262,13 +283,39 @@ final class PlayerArtworkFlight {
         }
     }
 
-    /// Moves the carried cover out over the closing card, where it stands.
+    /// The part of the player that a moving cover closes up from. A tall loop is not the
+    /// thumbnail's shape, so a square of it goes: the one below the buttons at the top.
+    func loopRect(in player: UIViewController) -> CGRect? {
+        guard let view = player.viewIfLoaded else { return nil }
+        switch fullArt {
+        case .side: return nil
+        case .tall:
+            let width = view.bounds.width
+            let top = min(view.safeAreaInsets.top + 44, width / MotionArtwork.Shape.tall.aspect - width)
+            return CGRect(x: 0, y: top, width: width, height: width)
+        case .none: return showsSquareLoop ? PlayerCoverZoom.coverRect(in: player) : nil
+        }
+    }
+
+    /// Moves the carried cover out over the closing card, where it stands. A moving cover sets off
+    /// as the frame it had reached and turns into the still one on the way.
     func launchCover(from player: UIViewController, over card: UIView, offset: CGFloat) -> Cover? {
+        let loop = loopRect(in: player)
         guard let window = card.window, let view = player.viewIfLoaded,
-              let place = PlayerCoverZoom.coverRect(in: player) else { return nil }
+              let place = loop ?? PlayerCoverZoom.coverRect(in: player) else { return nil }
         let isNew = cover == nil || !isMoving
         guard let cover = isNew ? makeCover(size: place.size) : cover else { return nil }
         if isNew { stop() }
+        var frame: UIView?
+        if isNew, let loop, let shown = view.resizableSnapshotView(from: loop, afterScreenUpdates: false, withCapInsets: .zero) {
+            shown.frame = cover.picture.bounds
+            cover.picture.addSubview(shown)
+            // Its shadow, if it has one, is in the picture of the page.
+            cover.shadow = 0
+            cover.view.layer.shadowOpacity = 0
+            if fullArt == .tall { cover.picture.layer.cornerRadius = 0 }
+            frame = shown
+        }
         flightID += 1
         self.cover = cover
         UIView.performWithoutAnimation {
@@ -277,11 +324,28 @@ final class PlayerArtworkFlight {
             window.insertSubview(cover.view, aboveSubview: card)
         }
         isMoving = true
-        if isNew {
+        if let frame {
+            UIView.animate(withDuration: 0.16, delay: 0.02, options: [.curveLinear]) { frame.alpha = 0 }
+        } else if isNew {
             cover.view.alpha = 0
             UIView.animate(withDuration: 0.08) { cover.view.alpha = 1 }
         }
         return cover
+    }
+
+    /// The real mini-player, out of sight while the card stands in for it.
+    @ObservationIgnored private weak var coveredBar: UIView?
+
+    /// Hides the real mini-player behind an empty mask until the card makes way for it.
+    ///
+    /// iOS has the bar's glass hidden while the player is up. It brings it back a moment after the
+    /// player has gone and grows it to its size, none of which the app can see happen. Left in
+    /// sight, that was a bare page under the title, then glass popping in, and the title twice, a
+    /// few points apart. The card has glass of its own instead, and one takes the other's place.
+    func coverBar(in window: UIWindow) {
+        guard let bar = PlayerCoverZoom.barView(in: window), bar.layer.mask == nil else { return }
+        bar.layer.mask = CALayer()
+        coveredBar = bar
     }
 
     /// The card has reached the mini-player, or a new opening needs it out of the way.
@@ -293,14 +357,17 @@ final class PlayerArtworkFlight {
         self.cover = nil
         isMoving = false
         flightID += 1
+        let bar = coveredBar
+        coveredBar = nil
         func clear() {
+            bar?.layer.mask = nil
             card.removeFromSuperview()
             cover?.view.removeFromSuperview()
         }
         // Out of the way at once for an opening, which would take the page's picture in this card
         // for the one it is to follow.
         guard landed != nil else { return clear() }
-        // The mini-player draws its own again first, in the same places.
+        // The mini-player draws its own again first, still out of sight.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { clear() }
     }
 

@@ -82,7 +82,8 @@ struct NowPlayingView: View {
             _, url in flight.artwork = url
         }
         #endif
-        .onChange(of: showsMotionArt) { _, showing in flight.showsMotion = showing }
+        .onChange(of: showsMotionArt ? (isWide ? .side : .tall) : .none, initial: true) { _, art in flight.fullArt = art }
+        .onChange(of: app.nowPlayingPalette.palette, initial: true) { _, palette in flight.palette = palette }
         .onChange(of: player.current?.id) { _, _ in
             if panel == .artwork && !isPanelAnimating { contentPanel = nil }
         }
@@ -327,7 +328,7 @@ struct NowPlayingView: View {
         // The animated cover plays only at full size, as in Music, not in the lyrics and queue header.
         return MixingCovers(artwork: player.current?.artwork, mixing: player.mixing, cornerRadius: radius,
                             animated: startMotionArt && big && !showsMotionArt && !player.defersArtworkEffects ? player.current : nil,
-                            isPlaying: player.wantsToPlay, previewOnly: player.defersArtworkEffects) { flight.showsMotion = $0 }
+                            isPlaying: player.wantsToPlay, previewOnly: player.defersArtworkEffects) { flight.showsSquareLoop = $0 }
             .clipShape(.rect(cornerRadius: radius, style: .continuous))
             .shadow(color: .black.opacity(big ? 0.35 : 0.25), radius: big ? 30 : 8, y: big ? 18 : 4)
             // Pause and resume own the scale. Buffer changes during Next shouldn't

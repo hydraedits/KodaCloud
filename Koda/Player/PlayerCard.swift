@@ -21,6 +21,9 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
     private static let response = 0.37
     /// The fastest start, in distances a second, that such a spring takes without overshooting.
     private static let fastestStart = 2 * CGFloat.pi / CGFloat(response) * 0.95
+    /// How long the card stands in for the mini-player once the player has gone: the spring, and then
+    /// the time iOS takes to bring the real one back.
+    private static let stay = 0.8
     /// How dark Music makes the page behind an open player.
     private static let dimming: CGFloat = 0.4
 
@@ -44,20 +47,32 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
     private var line: UIHostingController<AnyView>?
     /// The same in white, in the light appearance: the player's card is dark until it is glass.
     private var darkLine: UIHostingController<AnyView>?
-    private var fill: UIView?
+    private var fill: UIHostingController<MeshBackground>?
 
     private weak var touchedScroll: UIScrollView?
     private var touchTime: TimeInterval = 0
+    /// How far down the screen the finger came down.
+    private var touchY: CGFloat = 0
 
     func install(on player: UIViewController, flight: PlayerArtworkFlight) {
         guard self.player !== player, let view = player.viewIfLoaded else { return }
         self.player = player
         self.flight = flight
         flight.card = self
-        let pan = UIPanGestureRecognizer(target: self, action: #selector(drag))
+        let pan = CardPan(target: self, action: #selector(drag))
         pan.maximumNumberOfTouches = 1
         pan.delegate = self
         view.addGestureRecognizer(pan)
+    }
+
+    /// SwiftUI's own gesture on the row of buttons at the foot of the player begins the moment a
+    /// finger lands there, buttons or not, which ruled the pull out before it had moved: every
+    /// swipe from there did nothing. Only UIKit's scrolling and long presses rule it out now.
+    /// A pull that begins still cancels the button under it.
+    private final class CardPan: UIPanGestureRecognizer {
+        override func canBePrevented(by other: UIGestureRecognizer) -> Bool {
+            (other is UIPanGestureRecognizer || other is UILongPressGestureRecognizer) && super.canBePrevented(by: other)
+        }
     }
 
     // MARK: Which touches move the card
@@ -65,6 +80,7 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
     func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         guard let view = player?.viewIfLoaded else { return false }
         touchTime = touch.timestamp
+        touchY = touch.location(in: nil).y
         touchedScroll = nil
         // The progress and volume bars keep the finger that lands on them.
         for bar in PlayerCoverZoom.bars.allObjects where bar.window != nil && bar.isDescendant(of: view) {
@@ -129,7 +145,11 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
             }
             let offset = stage?.transform.ty ?? 0
             let landing = offset + speed * 0.17
-            if speed > -100, offset > 4, landing > window.bounds.height * 0.25 {
+            // A finger that came down low has little screen left to pull through: a swipe from the
+            // buttons at the foot of the player ran out of it and sprang back.
+            let height = window.bounds.height
+            let enough = max(min(height * 0.25, (height - touchY) * 0.5), 40)
+            if speed > -100, offset > 4, landing > enough {
                 if !close(speed: speed) { settle(speed: speed) }
             } else {
                 settle(speed: speed)
@@ -177,10 +197,15 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
             line = draw(style)
             darkLine = style == .light ? draw(.dark) : nil
         }
-        // The colours at the very top of the page, above its controls: what is left of the card
-        // once the controls have faded.
-        let strip = CGRect(x: 0, y: 0, width: view.bounds.width, height: max(view.safeAreaInsets.top - 8, 12))
-        fill = view.resizableSnapshotView(from: strip, afterScreenUpdates: false, withCapInsets: .zero)
+        // What is left of the card once the controls have faded: the background, drawn afresh. A
+        // strip of the page stretched over it turned the card one flat colour, and with a tall
+        // loop that was the colour of the art's top edge.
+        let fill = UIHostingController(rootView: MeshBackground(palette: flight.palette, isAnimating: false))
+        fill.safeAreaRegions = []
+        fill.view.backgroundColor = .clear
+        fill.view.frame = view.bounds
+        fill.view.layoutIfNeeded()
+        self.fill = fill
 
         let dim = UIView(frame: window.bounds)
         dim.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -299,21 +324,17 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
             part.layer.position = .zero
             part.transform = CGAffineTransform(scaleX: scale, y: scale)
         }
-        // Closed within a second of opening, the card is down before UIKit has finished with the
-        // opening, and until then it keeps the mini-player hidden, glass and all: the card stands
-        // in for it, on glass of its own.
-        let opening = player.transitionCoordinator
-        let glass = opening == nil ? nil : UIVisualEffectView(effect: nil)
-        if let glass {
-            glass.frame = card.bounds
-            glass.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            glass.cornerConfiguration = .capsule()
-            card.addSubview(glass)
-        }
-        let fill = self.fill
+        // Music's card turns to glass while it is still taller than the bar. Without any, the tab
+        // bar showed sharply through it for a moment, which looked like a flash.
+        let glass = UIVisualEffectView(effect: nil)
+        glass.frame = card.bounds
+        glass.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        glass.cornerConfiguration = .capsule()
+        card.addSubview(glass)
+        let fill = self.fill?.view
         if let fill {
             fill.frame = card.bounds
-            fill.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            pin(fill)
             card.addSubview(fill)
         }
         still.frame = card.bounds
@@ -331,7 +352,26 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
                 card.addSubview(line)
             }
         }
+        let loop = landing.flatMap { _ in flight.loopRect(in: player) }
         let cover = landing.flatMap { _ in flight.launchCover(from: player, over: card, offset: offset) }
+        // The page's picture has the moving cover in it. It goes from there as its copy sets off,
+        // or there would be two.
+        var hole: UIView?
+        if var loop, cover != nil {
+            // All of a tall loop, which its copy is only a square of: what was left above it had a hard edge.
+            if flight.fullArt == .tall { loop = CGRect(x: 0, y: 0, width: size.width, height: loop.maxY) }
+            let mask = UIView(frame: still.bounds), middle = UIView(frame: loop)
+            let below = CGRect(x: 0, y: loop.maxY, width: size.width, height: max(size.height - loop.maxY, 0))
+            let sides = [CGRect(x: 0, y: 0, width: size.width, height: loop.minY), below,
+                         CGRect(x: 0, y: loop.minY, width: loop.minX, height: loop.height),
+                         CGRect(x: loop.maxX, y: loop.minY, width: size.width - loop.maxX, height: loop.height)]
+            for part in sides.map({ UIView(frame: $0) }) + [middle] {
+                part.backgroundColor = .black
+                mask.addSubview(part)
+            }
+            still.mask = mask
+            hole = middle
+        }
         player.presentationController?.containerView?.isHidden = true
         picture?.removeFromSuperview()
         picture = nil
@@ -346,19 +386,18 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
             }
             card.frame = landing.bar
             card.layer.cornerRadius = landing.bar.height / 2
-            still.transform = CGAffineTransform(scaleX: landing.bar.width / size.width, y: landing.bar.width / size.width)
+            let scale = CGAffineTransform(scaleX: landing.bar.width / size.width, y: landing.bar.width / size.width)
+            still.transform = scale
+            fill?.transform = scale
             line?.transform = .identity
             darkLine?.transform = .identity
             cover?.land(on: landing.thumbnail)
         }
         flight.isLanding = landing != nil && line != nil
-        var isDown = false, isGone = opening == nil
+        if flight.isLanding { flight.coverBar(in: window) }
         UIView.animate(springDuration: Self.response, bounce: 0, initialSpringVelocity: Self.start(speed, over: end - offset),
                        options: [.allowUserInteraction]) {
             animator()
-        } completion: { [weak flight] _ in
-            isDown = true
-            if isGone { flight?.finishLanding(card) }
         }
         flight.landingCard = card
         UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseOut]) { dim?.alpha = 0 } completion: { _ in
@@ -367,9 +406,16 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
         if landing != nil {
             UIView.animate(withDuration: 0.07, delay: 0, options: [.curveLinear]) { (darkLine ?? line)?.alpha = 1 }
             UIView.animate(withDuration: 0.12, delay: 0.02, options: [.curveLinear]) { still.alpha = 0 }
+            if flight.fullArt == .tall {
+                UIView.animate(withDuration: 0.08, delay: 0, options: [.curveLinear]) { hole?.alpha = 0 }
+            } else {
+                // Its copy is exactly over it.
+                hole?.alpha = 0
+            }
+            // Ready behind the colours before they clear.
+            UIView.animate(withDuration: 0.1, delay: 0.06, options: [.curveLinear]) { glass.effect = UIGlassEffect() }
             UIView.animate(withDuration: 0.2, delay: 0.17, options: [.curveLinear]) {
                 fill?.alpha = 0
-                glass?.effect = UIGlassEffect()
                 if let darkLine {
                     darkLine.alpha = 0
                     line?.alpha = 1
@@ -379,20 +425,15 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
 
         // The player goes at once, under its picture, so the tabs answer straight away. Next turn:
         // the motion is on its way to the screen before SwiftUI takes the page apart.
-        guard let opening, opening.animate(alongsideTransition: nil, completion: { [weak flight] _ in
+        // Closed within a second of opening, it has to wait for UIKit to finish with the opening.
+        let leave = { [weak flight] in
             DispatchQueue.main.async {
                 flight?.dismiss()
-                // Time for the mini-player to be back on the screen.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                    isGone = true
-                    if isDown { flight?.finishLanding(card) }
-                }
+                // The card is down by now, and iOS has the mini-player back within 0.2 s.
+                DispatchQueue.main.asyncAfter(deadline: .now() + Self.stay) { flight?.finishLanding(card) }
             }
-        }) else {
-            isGone = true
-            DispatchQueue.main.async { flight.dismiss() }
-            return
         }
+        if player.transitionCoordinator?.animate(alongsideTransition: nil, completion: { _ in leave() }) != true { leave() }
     }
 }
 #endif
