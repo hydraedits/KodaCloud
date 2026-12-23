@@ -189,14 +189,24 @@ struct RootView: View {
         }
         .fullScreenCover(isPresented: $showsNowPlaying) {
             NowPlayingView(flight: playerFlight)
+                .onAppear {
+                    playerFlight.line = { AnyView(MiniPlayerLine(isInline: $0).environment(player)) }
+                    playerFlight.dismiss = {
+                        var still = Transaction()
+                        still.disablesAnimations = true
+                        withTransaction(still) { showsNowPlaying = false }
+                    }
+                }
                 .appEnvironment(model)
                 .navigationTransition(.zoom(sourceID: "player", in: playerTransition))
-                .background { PlayerZoomLineUp().frame(width: 0, height: 0) }
+                .background { PlayerZoomLineUp(flight: playerFlight).frame(width: 0, height: 0) }
         }
         .onChange(of: model.isNowPlayingPresented) { _, shown in
             #if os(iOS)
             if shown && !showsNowPlaying { PlayerCoverZoom.rememberThumbnail(playerFlight, artwork: player.current?.artwork?.url) }
             #endif
+            // The card closes itself up into the mini-player and then calls `dismiss`.
+            if !shown, showsNowPlaying, playerFlight.card?.close() == true { return }
             showsNowPlaying = shown
         }
         .onChange(of: showsNowPlaying) { _, shown in model.isNowPlayingPresented = shown }
