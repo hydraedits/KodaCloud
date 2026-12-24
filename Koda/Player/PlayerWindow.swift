@@ -18,12 +18,17 @@ final class PlayerWindow {
     @ObservationIgnored private var window: Window?
     @ObservationIgnored private var isOpen = false
 
-    /// Lets every touch through once the player is out of sight, while its card is still landing.
+    /// Lets touches through to the page once the player is out of sight, while its card is still landing.
     private final class Window: UIWindow {
         override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-            guard let player = rootViewController?.presentedViewController, !player.isBeingDismissed,
-                  player.presentationController?.containerView?.isHidden != true else { return nil }
-            return super.hitTest(point, with: event)
+            if let player = rootViewController?.presentedViewController, !player.isBeingDismissed,
+               player.presentationController?.containerView?.isHidden != true {
+                return super.hitTest(point, with: event)
+            }
+            // Not on the mini-player itself, which the card is still standing in for: iOS stretches
+            // its pill under a finger, and the card would stay where it was (#77).
+            guard PlayerCoverZoom.landing(in: self)?.bar.contains(point) == true else { return nil }
+            return rootViewController?.view
         }
     }
 

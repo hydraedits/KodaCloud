@@ -46,9 +46,17 @@ enum PlayerCoverZoom {
         }
         sourceWindow = window
         flight.noteLayers(in: window)
+        flight.pageIsScrolling = isScrolling(in: window.rootViewController?.viewIfLoaded)
         sourceBounds = window.bounds
         origin = thumbnail.convert(thumbnail.bounds, to: window)
         bar = barFrame(around: thumbnail, in: window)
+    }
+
+    /// A page there is still scrolling, from a finger or the flick it was given.
+    private static func isScrolling(in view: UIView?) -> Bool {
+        guard let view, !view.isHidden, view.window != nil else { return false }
+        if let scroll = view as? UIScrollView, scroll.isDragging || scroll.isDecelerating { return true }
+        return view.subviews.contains { isScrolling(in: $0) }
     }
 
     private static func barFrame(around thumbnail: UIView, in window: UIWindow) -> CGRect {
@@ -74,6 +82,22 @@ enum PlayerCoverZoom {
             next = outer.superview
         }
         return (outermost, bar)
+    }
+
+    /// What iOS keeps hidden around the bars while the player is up. The mini-player's glass is in
+    /// it: that is drawn with the tab bar's, in layers apart from the mini-player's own views.
+    static func hiddenGlass() -> [CALayer] {
+        guard let thumbnail, let window = thumbnail.window else { return [] }
+        var group: UIView = thumbnail
+        while !group.subviews.contains(where: { $0 is UITabBar }) {
+            guard let outer = group.superview, outer !== window else { return [] }
+            group = outer
+        }
+        func hidden(in layer: CALayer, depth: Int) -> [CALayer] {
+            guard depth < 6, !(layer.delegate is UITabBar) else { return [] }
+            return (layer.sublayers ?? []).flatMap { $0.isHidden ? [$0] : hidden(in: $0, depth: depth + 1) }
+        }
+        return hidden(in: (group.superview ?? group).layer, depth: 0)
     }
 
     /// Where the player closes to, measured as it does: the bar may have moved since it opened.
@@ -352,13 +376,12 @@ final class PlayerArtworkFlight {
         coveredBar = bar
     }
 
-    /// Shows the real mini-player again under the card, which is about to clear. False if a new
-    /// opening has taken the card away already.
-    func uncoverBar(under card: UIView) -> Bool {
+    /// Draws the real mini-player's title and cover again, still behind the mask, so that they are
+    /// there in the frame that takes the card away. False if a new opening has it already.
+    func prepareBar(under card: UIView) -> Bool {
         guard landingCard === card else { return false }
         isLanding = false
-        coveredBar?.layer.mask = nil
-        coveredBar = nil
+        isMoving = false
         return true
     }
 
@@ -367,28 +390,23 @@ final class PlayerArtworkFlight {
         guard let card = landingCard, landed == nil || landed === card else { return }
         landingCard = nil
         isLanding = false
-        let cover = self.cover
-        self.cover = nil
         isMoving = false
         flightID += 1
-        let bar = coveredBar
-        coveredBar = nil
-        func clear() {
-            bar?.layer.mask = nil
+        UIView.performWithoutAnimation {
+            coveredBar?.layer.mask = nil
+            coveredBar = nil
             card.removeFromSuperview()
             cover?.view.removeFromSuperview()
-            hasLanded()
         }
-        // Out of the way at once for an opening, which would take the page's picture in this card
-        // for the one it is to follow.
-        guard landed != nil else { return clear() }
-        // The mini-player draws its own again first, still out of sight.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { clear() }
+        cover = nil
+        hasLanded()
     }
 
     /// A still of the tabs, shown in their place while the card grows over them.
     @ObservationIgnored private var still: UIView?
     @ObservationIgnored private weak var restingTabs: UIView?
+    /// The page under the player was scrolling as it opened.
+    @ObservationIgnored fileprivate var pageIsScrolling = false
 
     private func stopFollowing() {
         follower?.isEnabled = false
@@ -401,14 +419,15 @@ final class PlayerArtworkFlight {
     /// do at 120 Hz: the display showed about 33 of 80 frames late, against 0 to 5 over a still.
     /// The app's own clocks ran on time throughout, so only the display's times show it (#77).
     ///
-    /// A page still being opened or closed there has to be seen to carry on, so it gets no still.
+    /// A page still being opened or closed there, or scrolling, has to be seen to carry on, so it
+    /// gets no still.
     /// Once the card covers the screen the tabs are only hidden: the glass goes on being drawn over
     /// them for most of a second, and taking a picture holds the app up while the card settles.
     private func restTabs(covered: CGFloat) {
         guard restingTabs == nil, let root = PlayerCoverZoom.sourceWindow?.rootViewController,
               let tabs = root.viewIfLoaded, tabs.superview != nil, tabs.alpha == 1 else { return }
         if covered < 1 {
-            guard covered < 0.3, !Self.isMoving(root), let picture = tabs.snapshotView(afterScreenUpdates: false) else { return }
+            guard covered < 0.3, !pageIsScrolling, !Self.isMoving(root), let picture = tabs.snapshotView(afterScreenUpdates: false) else { return }
             picture.isUserInteractionEnabled = false
             picture.accessibilityElementsHidden = true
             picture.frame = tabs.frame
@@ -567,14 +586,15 @@ final class PlayerArtworkFlight {
     /// iOS shows a copy of the page in the card, in the window below, and hides the page itself.
     /// But the hiding reaches the screen on its own, a frame or two after the page if the app is
     /// busy: the whole player showed for up to 30 ms before it grew out of the mini-player (#77).
+    ///
+    /// Only the page may be held back, not the views around it: the card is drawn from those, and
+    /// hiding them left the cover to fly alone for 0.1 s before a nearly full-size player popped in.
     private static func holdBack(_ page: UIView) {
-        var place = page
-        while let outer = place.superview, !(outer is UIWindow) { place = outer }
         let hold = CABasicAnimation(keyPath: "opacity")
         hold.fromValue = 0
         hold.toValue = 0
         hold.duration = 0.1
-        place.layer.add(hold, forKey: "holdBack")
+        page.layer.add(hold, forKey: "holdBack")
     }
 
     /// The card the player is growing in: the outermost layer over the tabs that already fills the

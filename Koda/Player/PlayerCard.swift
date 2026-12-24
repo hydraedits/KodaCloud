@@ -29,11 +29,6 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
     private static let flick: ClosedRange<CGFloat> = 700...1500
     /// How long the card takes to be down, within a point or two, any bounce included.
     private static let landed = 0.42
-    /// How long after the player has gone the card starts to make way for the mini-player: iOS has
-    /// the real one back within 0.2 s.
-    private static let returned = 0.2
-    /// How long it then takes to clear.
-    private static let clearing = 0.25
     /// How dark Music makes the page behind an open player.
     private static let dimming: CGFloat = 0.4
 
@@ -366,6 +361,12 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
         glass.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         glass.cornerConfiguration = .capsule()
         card.addSubview(glass)
+        // In the dark the mini-player's own glass comes out a shade darker than the same glass here.
+        let shade = UIView(frame: card.bounds)
+        shade.autoresizingMask = glass.autoresizingMask
+        shade.backgroundColor = .black
+        shade.alpha = 0
+        card.addSubview(shade)
         let fill = self.fill?.view
         if let fill {
             fill.frame = card.bounds
@@ -459,6 +460,9 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
             }
             // Ready behind the colours before they clear, which Music's do from 0.09 s to 0.27 s.
             UIView.animate(withDuration: 0.08, delay: 0, options: [.curveLinear]) { glass.effect = UIGlassEffect() }
+            if window.traitCollection.userInterfaceStyle == .dark {
+                UIView.animate(withDuration: 0.25, delay: 0.12, options: [.curveLinear]) { shade.alpha = 0.08 }
+            }
             UIView.animate(withDuration: 0.18, delay: 0.09, options: [.curveLinear]) {
                 fill?.alpha = 0
                 if let darkLine {
@@ -472,30 +476,29 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
         // leaves, and no mask of ours hides that: gone at once, an empty second pill waited at the
         // foot of the screen and showed through the card's glass (#77). The page answers all the
         // same, as `PlayerWindow` lets touches through once the player is hidden.
+        //
+        // The card goes in the very frame that glass comes back. The two are drawn alike, but one
+        // over the other is a third brighter: with the card cleared over the real bar instead, the
+        // pill lit up for a quarter of a second, and taking hold of it pulled the two apart.
+        //
         // Closed within a second of opening, it has to wait for UIKit to finish with the opening too.
-        var hasLeft = false, isClearing = false, turn = 0
-        func makeWay() {
-            turn += 1
-            let mine = turn
-            // An app can't make glass like the tab bar's: its own is lighter and hazier, and one
-            // taking the other's place in a single frame was a cut (#77). So the card's clears
-            // over the real bar, with the same title and cover on both.
-            DispatchQueue.main.asyncAfter(deadline: .now() + Self.returned) { [weak flight] in
-                guard turn == mine, flight?.uncoverBar(under: carrier) == true else { return }
-                isClearing = true
-                UIView.animate(withDuration: Self.clearing, delay: 0, options: [.curveEaseInOut]) { glass.effect = nil }
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + Self.returned + Self.clearing) { [weak flight, rate = fullRate] in
-                guard turn == mine else { return }
-                rate?.isEnabled = false
-                flight?.finishLanding(carrier)
-            }
-        }
+        var hasLeft = false, turn = 0
         func leave() {
             guard !hasLeft else { return }
             hasLeft = true
+            guard flight.prepareBar(under: carrier) else { return }
+            let hidden = PlayerCoverZoom.hiddenGlass()
             flight.dismiss()
-            makeWay()
+            guard let rate = fullRate else { return flight.finishLanding(carrier) }
+            var frames = 0
+            rate.addAction(to: .beforeCATransactionCommit) { [weak flight] link, _ in
+                guard let flight, flight.landingCard === carrier else { return link.isEnabled = false }
+                frames += 1
+                // The title and cover take a frame to be drawn.
+                guard frames > 20 || (frames > 1 && (hidden.isEmpty || hidden.contains { !$0.isHidden })) else { return }
+                link.isEnabled = false
+                flight.finishLanding(carrier)
+            }
         }
         func land() {
             turn += 1
@@ -518,8 +521,6 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
                       abs(now.bar.minY - goal.bar.minY) + abs(now.bar.minX - goal.bar.minX) + abs(now.bar.width - goal.bar.width) > 1 else { return }
                 let wasInline = Self.isInline(goal.thumbnail), isInline = Self.isInline(now.thumbnail)
                 goal = now
-                // The real one is in sight by now, on its way by itself.
-                guard !isClearing else { return UIView.animate(withDuration: 0.08) { carrier.alpha = 0 } }
                 UIView.animate(springDuration: Self.response, bounce: 0, options: [.allowUserInteraction]) {
                     carrier.transform = CGAffineTransform(translationX: 0, y: now.bar.minY)
                     closeUp(into: now)
@@ -527,7 +528,7 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
                 if isInline != wasInline {
                     withAnimation(.smooth(duration: 0.25)) { lines.forEach { $0.rootView = flight.line(isInline) } }
                 }
-                if hasLeft { makeWay() } else { land() }
+                if !hasLeft { land() }
             }
         }
         land()

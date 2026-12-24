@@ -15,29 +15,47 @@ struct MiniPlayer: View {
 
     private var isInline: Bool { placement == .inline }
 
-    /// How far the song has been dragged sideways; past `skipDistance` it skips.
+    /// How far the songs have been dragged sideways.
     @State private var dragX: CGFloat = 0
+    /// How wide the part that slides is: one song's worth.
+    @State private var width: CGFloat = 0
+    /// Which way the finger set off, for as long as it is down.
+    @State private var axis: Axis?
     @State private var skips = 0
-    private static let skipDistance: CGFloat = 64
+
+    /// A song in the strip, by its place in the queue: the one that slides in stays the same view
+    /// when it becomes the current one, so nothing about it is loaded or drawn anew.
+    private struct Entry: Identifiable {
+        let id: UUID
+        let song: Song
+        /// −1 for the song before, 0 for this one, 1 for the next.
+        let place: CGFloat
+    }
+
+    private var entries: [Entry] {
+        guard let current = player.current else { return [] }
+        let id = player.queue.current?.id ?? UUID()
+        let before = player.itemBefore, after = player.itemAfter
+        var all = [Entry(id: id, song: current, place: 0)]
+        if let after, after.id != id { all.append(Entry(id: after.id, song: after.song, place: 1)) }
+        if let before, before.id != id, before.id != after?.id || dragX > 0 {
+            // Two songs on repeat are each other's neighbour on both sides.
+            all.removeAll { $0.id == before.id }
+            all.insert(Entry(id: before.id, song: before.song, place: -1), at: 0)
+        }
+        return all
+    }
 
     var body: some View {
         HStack(spacing: 12) {
-            HStack(spacing: 8) {
-                ArtworkView(artwork: player.current?.artwork, size: isInline ? 26 : 30, cornerRadius: isInline ? 6 : 7)
-                    // Keep the source in the layout, but let the traveling cover be the only
-                    // visible copy while UIKit brings the whole accessory back into view.
-                    .opacity(flight.isMoving ? 0 : 1)
-                    .animation(nil, value: flight.isMoving)
-                    .playerZoomThumbnail(in: zoom)
-                MiniPlayerTitle(isInline: isInline)
+            // The place of the cover, for the zoom: it stays put while the songs slide.
+            Color.clear
+                .frame(width: isInline ? 26 : 30, height: isInline ? 26 : 30)
+                .playerZoomThumbnail(in: zoom)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .contentTransition(.opacity)
-            }
-            .offset(x: dragX)
-            .opacity(1 - min(abs(dragX) / 160, 0.6))
-            .contentShape(.rect)
-            .gesture(swipe)
-            .clipped()
+                .frame(maxHeight: .infinity)
+                .overlay { strip }
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
 
             PlayPauseButton(size: 20)
             if !isInline {
@@ -69,6 +87,8 @@ struct MiniPlayer: View {
             guard player.current != nil else { return }
             open()
         }
+        .simultaneousGesture(swipe)
+        .modifier(MiniPlayerMenu(song: player.current))
         .sensoryFeedback(.impact(weight: .light), trigger: skips)
         .accessibilityElement(children: .contain)
         .accessibilityAction(named: "Open Now Playing") { open() }
@@ -76,45 +96,114 @@ struct MiniPlayer: View {
         .accessibilityAction(named: "Next Song") { player.next() }
     }
 
-    /// Swipe the song left for the next one, right for the one before, as Music's mini player does.
-    private var swipe: some Gesture {
-        DragGesture(minimumDistance: 12)
-            .onChanged { value in
-                guard player.current != nil, abs(value.translation.width) > abs(value.translation.height) else { return }
-                // Resistance past the skip point, so the song never flies off under the finger.
-                let x = value.translation.width
-                let limit = Self.skipDistance * 1.6
-                dragX = abs(x) < limit ? x : (x > 0 ? 1 : -1) * (limit + (abs(x) - limit) * 0.25)
+    /// This song with the ones either side of it, a width apart, as in Music's mini player.
+    private var strip: some View {
+        ZStack(alignment: .leading) {
+            if entries.isEmpty { cell(nil) }
+            ForEach(entries) { entry in
+                cell(entry.song, isCurrent: entry.place == 0)
+                    .offset(x: entry.place * (width + Self.gap) + dragX)
+                    .accessibilityHidden(entry.place != 0)
             }
-            .onEnded { value in
-                let projected = value.predictedEndTranslation.width
-                let forward = dragX < -Self.skipDistance || (dragX < -20 && projected < -Self.skipDistance * 2)
-                let back = dragX > Self.skipDistance || (dragX > 20 && projected > Self.skipDistance * 2)
-                guard forward || back, player.current != nil else {
-                    withAnimation(.spring(response: 0.35, dampingFraction: 0.75)) { dragX = 0 }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        // The songs leave and arrive through a soft edge, not a cut one. The cover's own place
+        // is inside it.
+        .mask {
+            HStack(spacing: 0) {
+                LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing).frame(width: Self.fade)
+                Color.black
+                LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: dragX == 0 ? 0 : Self.fade)
+            }
+            .padding(.leading, -Self.fade)
+        }
+    }
+
+    private func cell(_ song: Song?, isCurrent: Bool = true) -> some View {
+        HStack(spacing: 8) {
+            ArtworkView(artwork: song?.artwork, size: isInline ? 26 : 30, cornerRadius: isInline ? 6 : 7)
+                // Keep the source in the layout, but let the traveling cover be the only
+                // visible copy while UIKit brings the whole accessory back into view.
+                .opacity(flight.isMoving && isCurrent ? 0 : 1)
+                .animation(nil, value: flight.isMoving)
+            MiniPlayerTitle(song: song, isInline: isInline)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private static let gap: CGFloat = 12
+    private static let fade: CGFloat = 8
+
+    /// Swipe the song left for the next one, right for the one before, or the bar up for Now
+    /// Playing, as with Music's mini player.
+    private var swipe: some Gesture {
+        DragGesture(minimumDistance: 10)
+            .onChanged { value in
+                guard player.current != nil else { return }
+                let move = value.translation
+                if axis == nil { axis = abs(move.width) > abs(move.height) ? .horizontal : .vertical }
+                guard axis == .horizontal else {
+                    // Once, and then not again until the finger is lifted.
+                    if move.height < -Self.lift, abs(move.width) < -move.height { axis = nil; open() }
                     return
                 }
-                skips += 1
-                // Out the way it was pushed, then the new song comes in from the other side.
-                withAnimation(.easeIn(duration: 0.14)) { dragX = forward ? -220 : 220 } completion: {
-                    if forward { player.next() } else { player.previous() }
-                    dragX = forward ? 120 : -120
-                    withAnimation(.spring(response: 0.4, dampingFraction: 0.82)) { dragX = 0 }
-                }
+                // From the song: the buttons are only to be pressed.
+                guard value.startLocation.x < width + 20 else { return }
+                let isBack = move.width > 0
+                let hasNeighbour = isBack ? player.itemBefore != nil : player.itemAfter != nil
+                // With nothing to show on that side it gives a little and holds.
+                dragX = hasNeighbour ? min(max(move.width, -width - Self.gap), width + Self.gap) : move.width * 0.3
             }
+            .onEnded { value in
+                defer { axis = nil }
+                guard axis == .horizontal, dragX != 0 else { return }
+                let isBack = dragX > 0
+                let far = value.predictedEndTranslation.width
+                let goes = isBack ? far > width * 0.5 : far < -width * 0.5
+                let speed = value.velocity.width
+                let hasNeighbour = isBack ? player.itemBefore != nil : player.itemAfter != nil
+                if goes {
+                    skips += 1
+                    if isBack { player.previous(orRestart: !hasNeighbour) } else { player.next() }
+                    // The song coming in is the current one now, and stays where the finger left it.
+                    if hasNeighbour {
+                        var still = Transaction()
+                        still.disablesAnimations = true
+                        withTransaction(still) { dragX += (isBack ? -1 : 1) * (width + Self.gap) }
+                    }
+                }
+                let push = dragX == 0 ? 0 : min(max(speed / -dragX, 0), 20)
+                withAnimation(.interpolatingSpring(duration: 0.35, bounce: 0, initialVelocity: push)) { dragX = 0 }
+            }
+    }
+
+    /// How far up a finger goes to open Now Playing.
+    private static let lift: CGFloat = 18
+}
+
+/// Hold the bar for the song's menu, as in Music.
+private struct MiniPlayerMenu: ViewModifier {
+    let song: Song?
+
+    func body(content: Content) -> some View {
+        content.contextMenu {
+            if let song { SongMenuItems(song: song) }
+        } preview: {
+            if let song { SongPreview(song: song) }
+        }
     }
 }
 
 private struct MiniPlayerTitle: View {
+    let song: Song?
     let isInline: Bool
-    @Environment(Player.self) private var player
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(player.current?.title ?? "Not Playing")
+            Text(song?.title ?? "Not Playing")
                 .font(.scaled(.subheadline).weight(.semibold))
                 .lineLimit(1)
-            if !isInline, let artist = player.current?.artistLine {
+            if !isInline, let artist = song?.artistLine {
                 Text(artist)
                     .font(.scaled(.caption))
                     .foregroundStyle(.secondary)
@@ -135,7 +224,7 @@ struct MiniPlayerLine: View {
         HStack(spacing: 12) {
             HStack(spacing: 8) {
                 Color.clear.frame(width: isInline ? 26 : 30, height: isInline ? 26 : 30)
-                MiniPlayerTitle(isInline: isInline)
+                MiniPlayerTitle(song: player.current, isInline: isInline)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             Image(systemName: player.wantsToPlay ? "pause.fill" : "play.fill")
