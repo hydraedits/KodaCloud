@@ -13,17 +13,25 @@ import UIKit
 /// UIKit's zoom has its own idea of all three (it shrinks the page and lets it wander after the
 /// finger) and turns down pulls it doesn't think are vertical, so it only opens the player.
 /// Here nothing follows anything: during a pull a single view moves, and on release every part is
-/// in one spring animation, so the cover cannot come away from its card.
+/// in the same two spring animations, one for the way down and one for the size, so the cover
+/// cannot come away from its card.
 @MainActor
 final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
-    /// Music's card was at 7, 23, 47, 65, 78, 87 and 92 % of its way in successive thirtieths of a
-    /// second: a critically damped spring of this response.
-    private static let response = 0.37
+    /// Measured from the mini-player's title in every frame of a recording of Music. Let go of
+    /// slowly, its card is on a critically damped spring of this response, within a tenth of a point.
+    private static let response = 0.345
     /// The fastest start, in distances a second, that such a spring takes without overshooting.
     private static let fastestStart = 2 * CGFloat.pi / CGFloat(response) * 0.95
-    /// How long the card stands in for the mini-player once the player has gone: the spring, and then
-    /// the time iOS takes to bring the real one back.
-    private static let stay = 0.8
+    /// Flicked down, Music's card keeps the finger's speed on a spring of the same response with
+    /// this much bounce (a damping of 0.80): it went 9 points past its place and came back.
+    private static let bounce: CGFloat = 0.2
+    /// The finger's speeds between which that bounce comes in.
+    private static let flick: ClosedRange<CGFloat> = 700...1500
+    /// How long after the player has gone the card starts to make way for the mini-player: the
+    /// spring is within half a point of its end, and iOS has the real one back within 0.2 s.
+    private static let landed = 0.45
+    /// How long it then takes to clear.
+    private static let clearing = 0.25
     /// How dark Music makes the page behind an open player.
     private static let dimming: CGFloat = 0.4
 
@@ -189,7 +197,7 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
         flight.carryCover(in: stage, of: player)
         if let landing = PlayerCoverZoom.landing(in: window) {
             func draw(_ style: UIUserInterfaceStyle) -> UIHostingController<AnyView> {
-                let line = UIHostingController(rootView: flight.line(landing.thumbnail.width < 28))
+                let line = UIHostingController(rootView: flight.line(Self.isInline(landing.thumbnail)))
                 line.safeAreaRegions = []
                 line.overrideUserInterfaceStyle = style
                 line.view.backgroundColor = .clear
@@ -231,6 +239,9 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
         fullRate = rate
         return true
     }
+
+    /// Whether the mini-player with this thumbnail is the small one between the tab bar's buttons.
+    private static func isInline(_ thumbnail: CGRect) -> Bool { thumbnail.width < 28 }
 
     private func endFullRate() {
         fullRate?.isEnabled = false
@@ -330,9 +341,13 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
         }
         let size = view.bounds.size
         let offset = stage.transform.ty
-        let card = UIView(frame: CGRect(origin: CGPoint(x: 0, y: offset), size: size))
-        card.isUserInteractionEnabled = false
-        card.accessibilityElementsHidden = true
+        // Only the place of Music's card bounces, never its size, so what goes down and what
+        // closes up are two views: this one carries the card and the cover, and does the first.
+        let carrier = UIView(frame: window.bounds)
+        carrier.isUserInteractionEnabled = false
+        carrier.accessibilityElementsHidden = true
+        carrier.transform = CGAffineTransform(translationX: 0, y: offset)
+        let card = UIView(frame: CGRect(origin: .zero, size: size))
         card.clipsToBounds = true
         card.layer.cornerCurve = .continuous
         card.layer.cornerRadius = stage.layer.cornerRadius
@@ -358,7 +373,8 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
         still.frame = card.bounds
         pin(still)
         card.addSubview(still)
-        window.addSubview(card)
+        carrier.addSubview(card)
+        window.addSubview(carrier)
 
         let landing = UIAccessibility.isReduceMotionEnabled ? nil : PlayerCoverZoom.landing(in: window)
         let line = self.line?.view, darkLine = self.darkLine?.view
@@ -371,7 +387,7 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
             }
         }
         let loop = landing.flatMap { _ in flight.loopRect(in: player) }
-        let cover = landing.flatMap { _ in flight.launchCover(from: player, over: card, offset: offset) }
+        let cover = landing.flatMap { _ in flight.launchCover(from: player, in: carrier) }
         // The page's picture has the moving cover in it. It goes from there as its copy sets off,
         // or there would be two.
         var hole: UIView?
@@ -397,27 +413,36 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
         self.dim = nil
 
         let end = landing?.bar.minY ?? size.height
-        let animator = {
-            guard let landing else {
-                if UIAccessibility.isReduceMotionEnabled { card.alpha = 0 } else { card.frame.origin.y = size.height }
-                return
-            }
-            card.frame = landing.bar
+        func closeUp(into landing: (thumbnail: CGRect, bar: CGRect)) {
+            card.frame = CGRect(x: landing.bar.minX, y: 0, width: landing.bar.width, height: landing.bar.height)
             card.layer.cornerRadius = landing.bar.height / 2
             let scale = CGAffineTransform(scaleX: landing.bar.width / size.width, y: landing.bar.width / size.width)
             still.transform = scale
             fill?.transform = scale
-            line?.transform = .identity
-            darkLine?.transform = .identity
-            cover?.land(on: landing.thumbnail)
+            for line in [line, darkLine].compactMap({ $0 }) {
+                line.transform = .identity
+                line.bounds.size = landing.bar.size
+            }
+            cover?.land(on: landing.thumbnail.offsetBy(dx: 0, dy: -landing.bar.minY))
         }
         flight.isLanding = landing != nil && line != nil
         if flight.isLanding { flight.coverBar() }
-        UIView.animate(springDuration: Self.response, bounce: 0, initialSpringVelocity: Self.start(speed, over: end - offset),
-                       options: [.allowUserInteraction]) {
-            animator()
+        let distance = end - offset
+        let bounce = landing == nil ? 0 : Self.bounce * min(max((speed - Self.flick.lowerBound) / (Self.flick.upperBound - Self.flick.lowerBound), 0), 1)
+        // Let go of just above the bar, a fast finger would throw the card off the screen.
+        let start = bounce == 0 || distance < 1 ? Self.start(speed, over: distance)
+            : min(speed, (distance + 60) * 2 * .pi / Self.response) / distance
+        UIView.animate(springDuration: Self.response, bounce: bounce, initialSpringVelocity: start, options: [.allowUserInteraction]) {
+            if landing == nil, UIAccessibility.isReduceMotionEnabled {
+                carrier.alpha = 0
+            } else {
+                carrier.transform = CGAffineTransform(translationX: 0, y: end)
+            }
         }
-        flight.landingCard = card
+        UIView.animate(springDuration: Self.response, bounce: 0, options: [.allowUserInteraction]) {
+            if let landing { closeUp(into: landing) }
+        }
+        flight.landingCard = carrier
         UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseOut]) { dim?.alpha = 0 } completion: { _ in
             dim?.removeFromSuperview()
         }
@@ -430,9 +455,9 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
                 // Its copy is exactly over it.
                 hole?.alpha = 0
             }
-            // Ready behind the colours before they clear.
-            UIView.animate(withDuration: 0.1, delay: 0.06, options: [.curveLinear]) { glass.effect = UIGlassEffect() }
-            UIView.animate(withDuration: 0.2, delay: 0.17, options: [.curveLinear]) {
+            // Ready behind the colours before they clear, which Music's do from 0.09 s to 0.27 s.
+            UIView.animate(withDuration: 0.08, delay: 0, options: [.curveLinear]) { glass.effect = UIGlassEffect() }
+            UIView.animate(withDuration: 0.18, delay: 0.09, options: [.curveLinear]) {
                 fill?.alpha = 0
                 if let darkLine {
                     darkLine.alpha = 0
@@ -444,14 +469,52 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
         // The player goes at once, under its picture, so the tabs answer straight away. Next turn:
         // the motion is on its way to the screen before SwiftUI takes the page apart.
         // Closed within a second of opening, it has to wait for UIKit to finish with the opening.
-        let leave = { [weak flight, rate = fullRate] in
+        var hasLeft = false, isClearing = false, turn = 0
+        func makeWay() {
+            turn += 1
+            let mine = turn
+            // An app can't make glass like the tab bar's: its own is lighter and hazier, and one
+            // taking the other's place in a single frame was a cut (#77). So the card's clears
+            // over the real bar, with the same title and cover on both.
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.landed) { [weak flight] in
+                guard turn == mine, flight?.uncoverBar(under: carrier) == true else { return }
+                isClearing = true
+                UIView.animate(withDuration: Self.clearing, delay: 0, options: [.curveEaseInOut]) { glass.effect = nil }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.landed + Self.clearing) { [weak flight, rate = fullRate] in
+                guard turn == mine else { return }
+                rate?.isEnabled = false
+                flight?.finishLanding(carrier)
+            }
+        }
+        // The page answers already while the card comes down, and scrolling it, or a tap on Home or
+        // Search, moves or reshapes the mini-player. The card came down where it had been and then
+        // jumped to it (#77), so it goes on to the new place from wherever it is.
+        if var goal = landing {
+            let lines = [self.line, self.darkLine].compactMap { $0 }
+            fullRate?.addAction { [weak flight, weak window] link, _ in
+                guard let flight, let window, flight.landingCard === carrier else { return link.isEnabled = false }
+                guard let now = PlayerCoverZoom.landing(in: window),
+                      abs(now.bar.minY - goal.bar.minY) + abs(now.bar.minX - goal.bar.minX) + abs(now.bar.width - goal.bar.width) > 1 else { return }
+                let wasInline = Self.isInline(goal.thumbnail), isInline = Self.isInline(now.thumbnail)
+                goal = now
+                // The real one is in sight by now, on its way by itself.
+                guard !isClearing else { return UIView.animate(withDuration: 0.08) { carrier.alpha = 0 } }
+                UIView.animate(springDuration: Self.response, bounce: 0, options: [.allowUserInteraction]) {
+                    carrier.transform = CGAffineTransform(translationX: 0, y: now.bar.minY)
+                    closeUp(into: now)
+                }
+                if isInline != wasInline {
+                    withAnimation(.smooth(duration: 0.25)) { lines.forEach { $0.rootView = flight.line(isInline) } }
+                }
+                if hasLeft { makeWay() }
+            }
+        }
+        let leave = { [weak flight] in
             DispatchQueue.main.async {
                 flight?.dismiss()
-                // The card is down by now, and iOS has the mini-player back within 0.2 s.
-                DispatchQueue.main.asyncAfter(deadline: .now() + Self.stay) {
-                    rate?.isEnabled = false
-                    flight?.finishLanding(card)
-                }
+                hasLeft = true
+                makeWay()
             }
         }
         if player.transitionCoordinator?.animate(alongsideTransition: nil, completion: { _ in leave() }) != true { leave() }

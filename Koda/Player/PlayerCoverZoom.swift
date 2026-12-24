@@ -182,24 +182,30 @@ final class PlayerArtworkFlight {
     /// Run once it does: a close asked for while it was still opening.
     @ObservationIgnored var whenOpen: (() -> Void)?
 
-    /// The cover on its own, the outer view casting the shadow while the image clips its corners,
-    /// as `floatingArtwork` does. Scaling the pair keeps their proportions.
+    /// The cover on its own: `body` casts the shadow while the image clips its corners, as
+    /// `floatingArtwork` does. Scaling the pair keeps their proportions. `view` is what travels.
     @MainActor
     final class Cover {
         let view: UIView
+        private let body: UIView
         let picture: UIImageView
         let size: CGSize
+        /// How much smaller than its place the player drew its cover when this copy was made.
+        private let factor: CGFloat
         let radius: CGFloat
         fileprivate(set) var shadow: Float
 
         init(_ image: UIImage, artwork: URL, size: CGSize, factor: CGFloat) {
             let compact = size.width < 90
             self.size = size
+            self.factor = factor
             radius = compact ? 8 : 18 * factor
             shadow = compact ? 0.25 : 0.35
             view = UIView(frame: CGRect(origin: .zero, size: size))
             view.isUserInteractionEnabled = false
             view.accessibilityElementsHidden = true
+            body = UIView(frame: view.bounds)
+            view.addSubview(body)
             picture = UIImageView(image: image)
             picture.contentMode = .scaleAspectFill
             picture.clipsToBounds = true
@@ -209,13 +215,26 @@ final class PlayerArtworkFlight {
             picture.layer.cornerCurve = .continuous
             picture.layer.cornerRadius = radius
             picture.frame = view.bounds
-            view.addSubview(picture)
+            body.addSubview(picture)
             // A known outline avoids offscreen alpha sampling while the image scales.
-            view.layer.shadowPath = UIBezierPath(roundedRect: view.bounds, cornerRadius: radius).cgPath
-            view.layer.shadowColor = UIColor.black.cgColor
-            view.layer.shadowRadius = (compact ? 8 : 30) * factor
-            view.layer.shadowOffset = CGSize(width: 0, height: (compact ? 4 : 18) * factor)
-            view.layer.shadowOpacity = shadow
+            body.layer.shadowPath = UIBezierPath(roundedRect: view.bounds, cornerRadius: radius).cgPath
+            body.layer.shadowColor = UIColor.black.cgColor
+            body.layer.shadowRadius = (compact ? 8 : 30) * factor
+            body.layer.shadowOffset = CGSize(width: 0, height: (compact ? 4 : 18) * factor)
+            body.layer.shadowOpacity = shadow
+        }
+
+        /// How much of the shadow shows.
+        func shade(_ part: CGFloat) { body.layer.shadowOpacity = shadow * Float(min(max(part, 0), 1)) }
+
+        /// Pause makes the player's cover smaller and play makes it larger, on this same spring.
+        /// Pressed while the copy was up, only the hidden one did, and the cover jumped to the
+        /// other size when it came back. Inside `view`, it leaves the way to the place alone.
+        func resize(to scale: CGFloat) {
+            let change = { self.body.transform = CGAffineTransform(scaleX: scale / self.factor, y: scale / self.factor) }
+            if UIAccessibility.isReduceMotionEnabled { change() } else {
+                UIView.animate(springDuration: 0.3, bounce: 0, animations: change)
+            }
         }
 
         /// Its place at the mini-player's thumbnail; inside an animation, the way there.
@@ -223,14 +242,21 @@ final class PlayerArtworkFlight {
             let scale = spot.width / size.width
             view.center = CGPoint(x: spot.midX, y: spot.midY)
             view.transform = CGAffineTransform(scaleX: scale, y: scale)
+            body.transform = .identity
             picture.layer.cornerRadius = (spot.width * 0.23).rounded() / scale
             let fade = CABasicAnimation(keyPath: "shadowOpacity")
             fade.fromValue = shadow
             fade.toValue = 0
             fade.duration = 0.2
-            view.layer.shadowOpacity = 0
-            view.layer.add(fade, forKey: "shadowOpacity")
+            body.layer.shadowOpacity = 0
+            body.layer.add(fade, forKey: "shadowOpacity")
         }
+    }
+
+    /// The player draws its cover at another size: play or pause was pressed.
+    fileprivate func coverResized(to scale: CGFloat) {
+        guard isMoving, landingCard == nil else { return }
+        cover?.resize(to: scale)
     }
 
     private func makeCover(size: CGSize) -> Cover? {
@@ -276,11 +302,11 @@ final class PlayerArtworkFlight {
         }
     }
 
-    /// Moves the carried cover out over the closing card, where it stands. A moving cover sets off
-    /// as the frame it had reached and turns into the still one on the way.
-    func launchCover(from player: UIViewController, over card: UIView, offset: CGFloat) -> Cover? {
+    /// Moves the carried cover out over the closing card, onto the view that takes both down. A
+    /// moving cover sets off as the frame it had reached and turns into the still one on the way.
+    func launchCover(from player: UIViewController, in carrier: UIView) -> Cover? {
         let loop = loopRect(in: player)
-        guard let window = card.window, let view = player.viewIfLoaded,
+        guard let view = player.viewIfLoaded,
               let place = loop ?? PlayerCoverZoom.coverRect(in: player) else { return nil }
         let isNew = cover == nil || !isMoving
         guard let cover = isNew ? makeCover(size: place.size) : cover else { return nil }
@@ -291,16 +317,15 @@ final class PlayerArtworkFlight {
             cover.picture.addSubview(shown)
             // Its shadow, if it has one, is in the picture of the page.
             cover.shadow = 0
-            cover.view.layer.shadowOpacity = 0
+            cover.shade(0)
             if fullArt == .tall { cover.picture.layer.cornerRadius = 0 }
             frame = shown
         }
         flightID += 1
         self.cover = cover
         UIView.performWithoutAnimation {
-            let center = view.convert(CGPoint(x: place.midX, y: place.midY), to: player.presentationController?.containerView)
-            cover.view.center = CGPoint(x: center.x, y: center.y + offset)
-            window.insertSubview(cover.view, aboveSubview: card)
+            cover.view.center = view.convert(CGPoint(x: place.midX, y: place.midY), to: player.presentationController?.containerView)
+            carrier.addSubview(cover.view)
         }
         isMoving = true
         if let frame {
@@ -325,6 +350,16 @@ final class PlayerArtworkFlight {
         guard let bar = PlayerCoverZoom.barView(), bar.layer.mask == nil else { return }
         bar.layer.mask = CALayer()
         coveredBar = bar
+    }
+
+    /// Shows the real mini-player again under the card, which is about to clear. False if a new
+    /// opening has taken the card away already.
+    func uncoverBar(under card: UIView) -> Bool {
+        guard landingCard === card else { return false }
+        isLanding = false
+        coveredBar?.layer.mask = nil
+        coveredBar = nil
+        return true
     }
 
     /// The card has reached the mini-player, or a new opening needs it out of the way.
@@ -365,18 +400,22 @@ final class PlayerArtworkFlight {
     /// page and its own glass bars again underneath. That was more than an iPhone 14 Pro Max could
     /// do at 120 Hz: the display showed about 33 of 80 frames late, against 0 to 5 over a still.
     /// The app's own clocks ran on time throughout, so only the display's times show it (#77).
-    private func restTabs() {
-        guard still == nil, let root = PlayerCoverZoom.sourceWindow?.rootViewController, !Self.isMoving(root),
-              let tabs = root.viewIfLoaded, tabs.superview != nil,
-              tabs.alpha == 1, let picture = tabs.snapshotView(afterScreenUpdates: false) else { return }
-        picture.isUserInteractionEnabled = false
-        picture.accessibilityElementsHidden = true
-        picture.frame = tabs.frame
-        UIView.performWithoutAnimation {
-            tabs.superview?.insertSubview(picture, aboveSubview: tabs)
-            tabs.alpha = 0
+    ///
+    /// A page still being opened or closed there has to be seen to carry on, so it gets no still.
+    /// Once the card covers the screen the tabs are only hidden: the glass goes on being drawn over
+    /// them for most of a second, and taking a picture holds the app up while the card settles.
+    private func restTabs(covered: CGFloat) {
+        guard restingTabs == nil, let root = PlayerCoverZoom.sourceWindow?.rootViewController,
+              let tabs = root.viewIfLoaded, tabs.superview != nil, tabs.alpha == 1 else { return }
+        if covered < 1 {
+            guard covered < 0.3, !Self.isMoving(root), let picture = tabs.snapshotView(afterScreenUpdates: false) else { return }
+            picture.isUserInteractionEnabled = false
+            picture.accessibilityElementsHidden = true
+            picture.frame = tabs.frame
+            UIView.performWithoutAnimation { tabs.superview?.insertSubview(picture, aboveSubview: tabs) }
+            still = picture
         }
-        still = picture
+        UIView.performWithoutAnimation { tabs.alpha = 0 }
         restingTabs = tabs
     }
 
@@ -386,10 +425,10 @@ final class PlayerArtworkFlight {
     }
 
     private func wakeTabs() {
-        guard let picture = still else { return }
+        guard let tabs = restingTabs else { return }
         UIView.performWithoutAnimation {
-            restingTabs?.alpha = 1
-            picture.removeFromSuperview()
+            tabs.alpha = 1
+            still?.removeFromSuperview()
         }
         still = nil
         restingTabs = nil
@@ -448,16 +487,38 @@ final class PlayerArtworkFlight {
         var isGrowing = false
         var framesWaited = 0
         var leftAlone: CFTimeInterval?
+        var lastPlaced: CFTimeInterval?
         func place(_ progress: CGFloat) {
-            func between(_ from: CGFloat, _ to: CGFloat) -> CGFloat { from + (to - from) * progress }
-            let scale = between(small.width, large.width) / large.width
+            func between(_ from: CGFloat, _ to: CGFloat, _ progress: CGFloat) -> CGFloat { from + (to - from) * progress }
+            func center(_ progress: CGFloat) -> CGPoint {
+                CGPoint(x: between(small.midX, large.midX, progress), y: between(small.midY, large.midY, progress))
+            }
+            func scale(_ progress: CGFloat) -> CGFloat { between(small.width, large.width, progress) / large.width }
+            // The radius is inside the scaled view: keep the corner as seen between the two.
+            func radius(_ progress: CGFloat) -> CGFloat { max(between(thumbRadius, cover.radius, progress), 0) / scale(progress) }
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            moving.center = CGPoint(x: between(small.midX, large.midX), y: between(small.midY, large.midY))
-            moving.transform = CGAffineTransform(scaleX: scale, y: scale)
-            moving.layer.shadowOpacity = cover.shadow * Float(min(max(progress, 0), 1))
-            // The radius is inside the scaled view: keep the corner as seen between the two.
-            picture.layer.cornerRadius = max(between(thumbRadius, cover.radius), 0) / scale
+            moving.center = center(progress)
+            moving.transform = CGAffineTransform(scaleX: scale(progress), y: scale(progress))
+            cover.shade(progress)
+            picture.layer.cornerRadius = radius(progress)
+            // iOS moves the card from outside the app's main thread, so when that is held up the
+            // card goes on without it: the cover stood still, up to a third of a second when the
+            // player was opened again soon after closing, and then snapped to its place (#77).
+            // So each frame also leaves the rest of the way with the system, which only gets to
+            // show any of it if the next frame doesn't come.
+            let ahead = OpeningSpring.ahead(of: progress)
+            func leave(_ values: [Any], for key: String, on layer: CALayer) {
+                guard !ahead.isEmpty else { return layer.removeAnimation(forKey: "ahead." + key) }
+                let rest = CAKeyframeAnimation(keyPath: key)
+                rest.values = values
+                rest.duration = OpeningSpring.interval * Double(values.count - 1)
+                rest.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) + OpeningSpring.lead
+                layer.add(rest, forKey: "ahead." + key)
+            }
+            leave(ahead.map { NSValue(cgPoint: center($0)) }, for: "position", on: moving.layer)
+            leave(ahead.map { scale($0) }, for: "transform.scale", on: moving.layer)
+            leave(ahead.map { radius($0) }, for: "cornerRadius", on: picture.layer)
             CATransaction.commit()
         }
         place(0)
@@ -472,7 +533,7 @@ final class PlayerArtworkFlight {
                 var progress: CGFloat?
                 if let shown = card?.presentation(), let base = window.layer.presentation() {
                     // A frame after the card first moves, when the bar has left the tabs for it.
-                    if isGrowing { self.restTabs() }
+                    if isGrowing { self.restTabs(covered: 1 - shown.convert(shown.bounds, to: base).minY / barTop) } else { Self.holdBack(view) }
                     isGrowing = true
                     // Past 1 for a moment as the spring settles, as the card is.
                     progress = max(1 - shown.convert(shown.bounds, to: base).minY / barTop, 0)
@@ -487,6 +548,10 @@ final class PlayerArtworkFlight {
                     if framesWaited > 24 { leftAlone = CACurrentMediaTime() }
                 }
                 guard let progress else { return }
+                // The first frame after a hold-up still tells where the card was before it.
+                let now = CACurrentMediaTime()
+                if let last = lastPlaced, now - last > OpeningSpring.lead * 1.5 { return lastPlaced = nil }
+                lastPlaced = now
                 place(progress)
                 // Within a point or two of the top: from here the finger may have it.
                 if progress > 0.997, !self.hasOpened { self.arrive() }
@@ -519,6 +584,21 @@ final class PlayerArtworkFlight {
         note(window.layer, depth: 0)
     }
 
+    /// Keeps the player's own page out of sight as the card sets off.
+    ///
+    /// iOS shows a copy of the page in the card, in the window below, and hides the page itself.
+    /// But the hiding reaches the screen on its own, a frame or two after the page if the app is
+    /// busy: the whole player showed for up to 30 ms before it grew out of the mini-player (#77).
+    private static func holdBack(_ page: UIView) {
+        var place = page
+        while let outer = place.superview, !(outer is UIWindow) { place = outer }
+        let hold = CABasicAnimation(keyPath: "opacity")
+        hold.fromValue = 0
+        hold.toValue = 0
+        hold.duration = 0.1
+        place.layer.add(hold, forKey: "holdBack")
+    }
+
     /// The card the player is growing in: the outermost layer over the tabs that already fills the
     /// window in the model but is still being drawn smaller. The player's own view is no guide, as
     /// iOS shows a copy of it in the card. Nil until the card first moves.
@@ -537,6 +617,32 @@ final class PlayerArtworkFlight {
             return nil
         }
         return find(window.layer, depth: 0)
+    }
+}
+
+/// The spring iOS opens the player's card on, fitted to its progress in the frames of five openings:
+/// within 1 % of the way. Only to bridge a hold-up; the cover is placed from the card itself.
+private enum OpeningSpring {
+    static let interval = 1.0 / 60
+    /// How long after a frame the next one counts as missing.
+    static let lead = 2.0 / 120
+    private static let damping = 0.82, frequency = 17.0
+
+    private static func progress(at time: Double) -> Double {
+        let turn = frequency * (1 - damping * damping).squareRoot()
+        return 1 - exp(-damping * frequency * time) * (cos(turn * time) + damping * frequency / turn * sin(turn * time))
+    }
+
+    /// Where the card will be from `lead` after it was at `progress`, one `interval` apart. Empty
+    /// once it is as good as there, and at first, when a hold-up keeps the card waiting as well.
+    static func ahead(of progress: CGFloat) -> [CGFloat] {
+        guard progress > 0.1, progress < 0.97 else { return [] }
+        var early = 0.0, late = 0.3
+        for _ in 0..<16 {
+            let middle = (early + late) / 2
+            if Self.progress(at: middle) < progress { early = middle } else { late = middle }
+        }
+        return (0...36).map { CGFloat(Self.progress(at: early + lead + Double($0) * interval)) }
     }
 }
 
@@ -585,8 +691,10 @@ private struct PlayerZoomMarkerView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> PlayerZoomMarker { PlayerZoomMarker(role: role) }
     func updateUIView(_ marker: PlayerZoomMarker, context: Context) {
+        let resized = marker.scale != scale && marker.window != nil
         marker.scale = scale
         marker.flight = flight
+        if resized, role == .cover { flight?.coverResized(to: scale) }
     }
 }
 
