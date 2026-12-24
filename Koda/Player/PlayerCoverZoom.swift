@@ -704,6 +704,7 @@ private struct PlayerZoomMarkerView: UIViewRepresentable {
 
 #else
 @MainActor final class PlayerArtworkFlight {
+    var showsSquareLoop = false
     let isMoving = false
     let isLanding = false
     var showsMotion = false

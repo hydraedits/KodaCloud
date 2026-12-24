@@ -81,9 +81,9 @@ struct NowPlayingView: View {
         .onChange(of: player.current?.artwork?.url, initial: true) {
             _, url in flight.artwork = url
         }
-        #endif
         .onChange(of: showsMotionArt ? (isWide ? .side : .tall) : .none, initial: true) { _, art in flight.fullArt = art }
         .onChange(of: app.nowPlayingPalette.palette, initial: true) { _, palette in flight.palette = palette }
+        #endif
         .onChange(of: player.current?.id) { _, _ in
             if panel == .artwork && !isPanelAnimating { contentPanel = nil }
         }
