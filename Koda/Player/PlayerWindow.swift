@@ -18,10 +18,11 @@ final class PlayerWindow {
     @ObservationIgnored private var window: Window?
     @ObservationIgnored private var isOpen = false
 
-    /// Lets every touch through once the player has gone, while its card is still landing.
+    /// Lets every touch through once the player is out of sight, while its card is still landing.
     private final class Window: UIWindow {
         override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-            guard let player = rootViewController?.presentedViewController, !player.isBeingDismissed else { return nil }
+            guard let player = rootViewController?.presentedViewController, !player.isBeingDismissed,
+                  player.presentationController?.containerView?.isHidden != true else { return nil }
             return super.hitTest(point, with: event)
         }
     }

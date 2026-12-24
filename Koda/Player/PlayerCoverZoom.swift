@@ -487,7 +487,6 @@ final class PlayerArtworkFlight {
         var isGrowing = false
         var framesWaited = 0
         var leftAlone: CFTimeInterval?
-        var lastPlaced: CFTimeInterval?
         func place(_ progress: CGFloat) {
             func between(_ from: CGFloat, _ to: CGFloat, _ progress: CGFloat) -> CGFloat { from + (to - from) * progress }
             func center(_ progress: CGFloat) -> CGPoint {
@@ -502,23 +501,6 @@ final class PlayerArtworkFlight {
             moving.transform = CGAffineTransform(scaleX: scale(progress), y: scale(progress))
             cover.shade(progress)
             picture.layer.cornerRadius = radius(progress)
-            // iOS moves the card from outside the app's main thread, so when that is held up the
-            // card goes on without it: the cover stood still, up to a third of a second when the
-            // player was opened again soon after closing, and then snapped to its place (#77).
-            // So each frame also leaves the rest of the way with the system, which only gets to
-            // show any of it if the next frame doesn't come.
-            let ahead = OpeningSpring.ahead(of: progress)
-            func leave(_ values: [Any], for key: String, on layer: CALayer) {
-                guard !ahead.isEmpty else { return layer.removeAnimation(forKey: "ahead." + key) }
-                let rest = CAKeyframeAnimation(keyPath: key)
-                rest.values = values
-                rest.duration = OpeningSpring.interval * Double(values.count - 1)
-                rest.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) + OpeningSpring.lead
-                layer.add(rest, forKey: "ahead." + key)
-            }
-            leave(ahead.map { NSValue(cgPoint: center($0)) }, for: "position", on: moving.layer)
-            leave(ahead.map { scale($0) }, for: "transform.scale", on: moving.layer)
-            leave(ahead.map { radius($0) }, for: "cornerRadius", on: picture.layer)
             CATransaction.commit()
         }
         place(0)
@@ -548,10 +530,6 @@ final class PlayerArtworkFlight {
                     if framesWaited > 24 { leftAlone = CACurrentMediaTime() }
                 }
                 guard let progress else { return }
-                // The first frame after a hold-up still tells where the card was before it.
-                let now = CACurrentMediaTime()
-                if let last = lastPlaced, now - last > OpeningSpring.lead * 1.5 { return lastPlaced = nil }
-                lastPlaced = now
                 place(progress)
                 // Within a point or two of the top: from here the finger may have it.
                 if progress > 0.997, !self.hasOpened { self.arrive() }
@@ -617,32 +595,6 @@ final class PlayerArtworkFlight {
             return nil
         }
         return find(window.layer, depth: 0)
-    }
-}
-
-/// The spring iOS opens the player's card on, fitted to its progress in the frames of five openings:
-/// within 1 % of the way. Only to bridge a hold-up; the cover is placed from the card itself.
-private enum OpeningSpring {
-    static let interval = 1.0 / 60
-    /// How long after a frame the next one counts as missing.
-    static let lead = 2.0 / 120
-    private static let damping = 0.82, frequency = 17.0
-
-    private static func progress(at time: Double) -> Double {
-        let turn = frequency * (1 - damping * damping).squareRoot()
-        return 1 - exp(-damping * frequency * time) * (cos(turn * time) + damping * frequency / turn * sin(turn * time))
-    }
-
-    /// Where the card will be from `lead` after it was at `progress`, one `interval` apart. Empty
-    /// once it is as good as there, and at first, when a hold-up keeps the card waiting as well.
-    static func ahead(of progress: CGFloat) -> [CGFloat] {
-        guard progress > 0.1, progress < 0.97 else { return [] }
-        var early = 0.0, late = 0.3
-        for _ in 0..<16 {
-            let middle = (early + late) / 2
-            if Self.progress(at: middle) < progress { early = middle } else { late = middle }
-        }
-        return (0...36).map { CGFloat(Self.progress(at: early + lead + Double($0) * interval)) }
     }
 }
 

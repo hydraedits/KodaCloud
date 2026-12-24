@@ -27,9 +27,11 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
     private static let bounce: CGFloat = 0.2
     /// The finger's speeds between which that bounce comes in.
     private static let flick: ClosedRange<CGFloat> = 700...1500
-    /// How long after the player has gone the card starts to make way for the mini-player: the
-    /// spring is within half a point of its end, and iOS has the real one back within 0.2 s.
-    private static let landed = 0.45
+    /// How long the card takes to be down, within a point or two, any bounce included.
+    private static let landed = 0.42
+    /// How long after the player has gone the card starts to make way for the mini-player: iOS has
+    /// the real one back within 0.2 s.
+    private static let returned = 0.2
     /// How long it then takes to clear.
     private static let clearing = 0.25
     /// How dark Music makes the page behind an open player.
@@ -466,9 +468,11 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
             }
         }
 
-        // The player goes at once, under its picture, so the tabs answer straight away. Next turn:
-        // the motion is on its way to the screen before SwiftUI takes the page apart.
-        // Closed within a second of opening, it has to wait for UIKit to finish with the opening.
+        // The player goes only once the card is down. iOS puts the mini-player's glass back as it
+        // leaves, and no mask of ours hides that: gone at once, an empty second pill waited at the
+        // foot of the screen and showed through the card's glass (#77). The page answers all the
+        // same, as `PlayerWindow` lets touches through once the player is hidden.
+        // Closed within a second of opening, it has to wait for UIKit to finish with the opening too.
         var hasLeft = false, isClearing = false, turn = 0
         func makeWay() {
             turn += 1
@@ -476,15 +480,31 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
             // An app can't make glass like the tab bar's: its own is lighter and hazier, and one
             // taking the other's place in a single frame was a cut (#77). So the card's clears
             // over the real bar, with the same title and cover on both.
-            DispatchQueue.main.asyncAfter(deadline: .now() + Self.landed) { [weak flight] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.returned) { [weak flight] in
                 guard turn == mine, flight?.uncoverBar(under: carrier) == true else { return }
                 isClearing = true
                 UIView.animate(withDuration: Self.clearing, delay: 0, options: [.curveEaseInOut]) { glass.effect = nil }
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + Self.landed + Self.clearing) { [weak flight, rate = fullRate] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.returned + Self.clearing) { [weak flight, rate = fullRate] in
                 guard turn == mine else { return }
                 rate?.isEnabled = false
                 flight?.finishLanding(carrier)
+            }
+        }
+        func leave() {
+            guard !hasLeft else { return }
+            hasLeft = true
+            flight.dismiss()
+            makeWay()
+        }
+        func land() {
+            turn += 1
+            let mine = turn
+            DispatchQueue.main.asyncAfter(deadline: .now() + (landing == nil ? 0 : Self.landed)) { [weak player] in
+                guard turn == mine else { return }
+                if player?.transitionCoordinator?.animate(alongsideTransition: nil, completion: { _ in
+                    DispatchQueue.main.async { leave() }
+                }) != true { leave() }
             }
         }
         // The page answers already while the card comes down, and scrolling it, or a tap on Home or
@@ -507,17 +527,10 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
                 if isInline != wasInline {
                     withAnimation(.smooth(duration: 0.25)) { lines.forEach { $0.rootView = flight.line(isInline) } }
                 }
-                if hasLeft { makeWay() }
+                if hasLeft { makeWay() } else { land() }
             }
         }
-        let leave = { [weak flight] in
-            DispatchQueue.main.async {
-                flight?.dismiss()
-                hasLeft = true
-                makeWay()
-            }
-        }
-        if player.transitionCoordinator?.animate(alongsideTransition: nil, completion: { _ in leave() }) != true { leave() }
+        land()
     }
 }
 #endif
