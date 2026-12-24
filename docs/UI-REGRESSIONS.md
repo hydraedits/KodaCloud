@@ -93,7 +93,9 @@ Root toolbar rows must use a concrete width measured from the page, not a contai
 - Flick down fast: the card goes a few points past the mini-player's place and comes back. Let go slowly: it doesn't. Either way its glass turns into the mini-player's gradually, not in one frame.
 - Let go and at once scroll the page, tap Home or tap Search, with the tab bar full and collapsed. The card must glide on to the mini-player's new place and take on its text; no jump and no second title.
 - Tap the mini-player and press play or pause before the player has settled. The cover must grow or shrink smoothly.
-- Block the main thread for 60–100 ms a frame while the player opens, ten times over, and scan the recording: the whole player must never show before the card has grown, and the cover must not stand still and jump.
+- Block the main thread for 60–100 ms a frame while the player opens, ten times over, and scan the recording: the whole player must never show before the card has grown. Then open it normally on a 120 Hz phone: the cover must grow steadily, without shaking (build 157 did, and only there).
+- Let go slowly over a dark page (Liked Songs) and over Home, with the tab bar full and collapsed: no second, empty pill may show through the card's glass on its way down.
+- Scroll down until the tab bar shrinks and, with the scroll thumb still showing, tap the left button to grow it back. The thumb must glide to its new place in one go. Do the same on Search, whose tab bar must shrink too, both over the categories and over results.
 - On a 120 Hz iPhone, move the card fast up and down for a few seconds without letting go. It must stay as smooth as an album's page does.
 - Let go early, and catch the card on its way back up.
 
