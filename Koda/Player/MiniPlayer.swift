@@ -64,11 +64,7 @@ struct MiniPlayer: View {
         // The tab bar draws its glass a little outside the player's own content, so the snow
         // settles on that, the container it sits in.
         .snowLedge(capsule: true, fillsContainer: true, lights: true)
-        // On an empty layer of its own: iOS lifts whatever the menu is on, and the title, cover
-        // and buttons came loose from the pill, which stayed where it was (#77).
-        .background {
-            Color.clear.contentShape(.rect).modifier(MiniPlayerMenu(song: player.current))
-        }
+        .background { MiniPlayerHold(song: player.current, isInline: isInline, open: open) }
         .onTapGesture {
             guard player.current != nil else { return }
             open()
@@ -105,39 +101,6 @@ struct MiniPlayer: View {
     }
 }
 
-/// Hold the bar for the song's menu, as in Music.
-private struct MiniPlayerMenu: ViewModifier {
-    let song: Song?
-
-    func body(content: Content) -> some View {
-        content.contextMenu {
-            if let song { SongMenuItems(song: song) }
-        } preview: {
-            // It goes as the menu begins to close.
-            if let song { MiniPlayerPreview(song: song).onDisappear { PlayerCoverZoom.bounceBar() } }
-        }
-    }
-}
-
-/// The song over its menu. A small cover: the big one of `SongPreview` left the menu so little
-/// room that its last row had to be scrolled to.
-private struct MiniPlayerPreview: View {
-    let song: Song
-
-    var body: some View {
-        HStack(spacing: 12) {
-            ArtworkView(artwork: song.artwork, size: 52, cornerRadius: 8)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(song.title).font(.scaled(.headline)).lineLimit(1)
-                Text(song.artistLine).font(.scaled(.subheadline)).foregroundStyle(.secondary).lineLimit(1)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(12)
-        .frame(width: 320)
-    }
-}
-
 struct MiniPlayerTitle: View {
     let song: Song?
     let isInline: Bool
@@ -157,17 +120,24 @@ struct MiniPlayerTitle: View {
     }
 }
 
-/// The mini-player's title and buttons without its cover or glass, laid out as they are there:
+/// The mini-player's title and buttons without its glass, and without its cover unless asked for, laid out as they are there:
 /// Now Playing's card brings them down with it as it closes (#77). iOS hides the bar itself for
 /// as long as the player is open, so it can't be pictured then.
 struct MiniPlayerLine: View {
     let isInline: Bool
+    /// The menu's copy of the pill has the cover in it. The closing card brings its own.
+    var showsCover = false
     @Environment(Player.self) private var player
 
     var body: some View {
         HStack(spacing: 12) {
             HStack(spacing: 8) {
                 Color.clear.frame(width: isInline ? 26 : 30, height: isInline ? 26 : 30)
+                    .overlay {
+                        if showsCover {
+                            ArtworkView(artwork: player.current?.artwork, size: isInline ? 26 : 30, cornerRadius: isInline ? 6 : 7)
+                        }
+                    }
                 MiniPlayerTitle(song: player.current, isInline: isInline)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }

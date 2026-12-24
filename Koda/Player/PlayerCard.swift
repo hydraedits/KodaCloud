@@ -210,12 +210,14 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
         fill.view.layoutIfNeeded()
         self.fill = fill
 
-        let dim = UIView(frame: window.bounds)
+        // In the app's window, where the card goes as it closes (`closeUp`).
+        let page = PlayerCoverZoom.sourceWindow ?? window
+        let dim = UIView(frame: page.bounds)
         dim.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         dim.backgroundColor = .black
         dim.alpha = Self.dimming
         dim.isUserInteractionEnabled = false
-        window.insertSubview(dim, belowSubview: top)
+        if page === window { window.insertSubview(dim, belowSubview: top) } else { page.addSubview(dim) }
         self.dim = dim
 
         stage.layer.cornerCurve = .continuous
@@ -355,23 +357,30 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
         glass.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         glass.cornerConfiguration = .capsule()
         card.addSubview(glass)
+        // Everything on the card is in the glass. Text there is tinted by what is behind it, as the
+        // mini-player's is: drawn over the glass instead, the artist and the E stayed grey until
+        // the real ones took their place, and changed brightness in that one frame (#77).
+        let content = glass.contentView
         // In the dark the mini-player's own glass comes out a shade darker than the same glass here.
         let shade = UIView(frame: card.bounds)
         shade.autoresizingMask = glass.autoresizingMask
         shade.backgroundColor = .black
         shade.alpha = 0
-        card.addSubview(shade)
+        content.addSubview(shade)
         let fill = self.fill?.view
         if let fill {
             fill.frame = card.bounds
             pin(fill)
-            card.addSubview(fill)
+            content.addSubview(fill)
         }
         still.frame = card.bounds
         pin(still)
-        card.addSubview(still)
+        content.addSubview(still)
         carrier.addSubview(card)
-        window.addSubview(carrier)
+        // In the app's window, not the player's: the card makes way for the real mini-player in one
+        // frame, and changes in two windows can reach the screen a frame apart. In about one closing
+        // in five there was no mini-player at all for that frame (#77).
+        (PlayerCoverZoom.sourceWindow ?? window).addSubview(carrier)
 
         let landing = UIAccessibility.isReduceMotionEnabled ? nil : PlayerCoverZoom.landing(in: window)
         let line = self.line?.view, darkLine = self.darkLine?.view
@@ -380,11 +389,11 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
                 line.frame = CGRect(origin: .zero, size: landing.bar.size)
                 pin(line, scale: size.width / landing.bar.width)
                 line.alpha = 0
-                card.addSubview(line)
+                content.addSubview(line)
             }
         }
         let loop = landing.flatMap { _ in flight.loopRect(in: player) }
-        let cover = landing.flatMap { _ in flight.launchCover(from: player, in: carrier) }
+        let cover = landing.flatMap { _ in flight.launchCover(from: player, in: carrier, leaving: stage) }
         // The page's picture has the moving cover in it. It goes from there as its copy sets off,
         // or there would be two.
         var hole: UIView?
@@ -403,9 +412,24 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
             still.mask = mask
             hole = middle
         }
-        player.presentationController?.containerView?.isHidden = true
-        picture?.removeFromSuperview()
-        picture = nil
+        // The player's window over it goes a frame later, for the same reason: the other way round
+        // the page could be bare for a frame.
+        let container = player.presentationController?.containerView
+        let picture = self.picture
+        self.picture = nil
+        func uncover() {
+            container?.isHidden = true
+            picture?.removeFromSuperview()
+        }
+        if let fullRate, PlayerCoverZoom.sourceWindow != nil {
+            var frames = 0
+            fullRate.addAction(to: .beforeCATransactionCommit) { _, _ in
+                frames += 1
+                if frames == 2 { uncover() }
+            }
+        } else {
+            uncover()
+        }
         let dim = self.dim
         self.dim = nil
 

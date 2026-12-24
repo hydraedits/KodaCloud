@@ -245,6 +245,7 @@ struct MiniPlayerSwipe: UIGestureRecognizerRepresentable {
         let move = pan.translation(in: pan.view?.window)
         switch pan.state {
         case .began:
+            MiniPlayerHold.Layer.swipeBegan()
             let speed = pan.velocity(in: pan.view?.window)
             state.isSideways = abs(speed.x) > abs(speed.y)
             state.hasOpened = false
