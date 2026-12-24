@@ -41,9 +41,15 @@ private final class EdgeScrollHandle: UIView, UIGestureRecognizerDelegate {
     private var scrubTarget: CGFloat = 0
     private var contentVelocity: CGFloat = 0
     private static let scrubLag: CFTimeInterval = 0.06
-    // A list only learns its full height as its rows are measured, and the tab bar shrinking
-    // lengthens the track, both mid-scroll. The thumb eases to a new length rather than jumping.
+    // A list only learns its full height as its rows are measured, and the tab bar shrinking or
+    // growing back changes the track, both with the thumb in sight. It eases to its new length and
+    // track together: with only the length eased, the thumb jumped up as the bar grew back and
+    // then crept down again.
     private var shownLength: CGFloat?
+    private var shownBottom: CGFloat = 0
+    private var bottomTarget: CGFloat = 0
+    private var shownInset: CGFloat = 0
+    private var insetTarget: CGFloat = 0
     private var lengthTarget: CGFloat = 0
     private var lengthLink: CADisplayLink?
     private var lengthFrame: CFTimeInterval = 0
@@ -141,7 +147,25 @@ private final class EdgeScrollHandle: UIView, UIGestureRecognizerDelegate {
             stopTouch = stop
         }
         target.showsVerticalScrollIndicator = false
+        shrinkTabBar(with: target)
         updateThumb()
+    }
+
+    /// Has the tab bar shrink as this list scrolls, where iOS watches another one.
+    ///
+    /// Search keeps two lists, one over the other. iOS took the one in front, which is empty and
+    /// still until something is searched, so the bar never shrank there as on the other tabs.
+    private func shrinkTabBar(with scroll: UIScrollView) {
+        var responder: UIResponder? = scroll
+        while let current = responder {
+            if let page = current as? UIViewController, page.parent is UINavigationController {
+                if let watched = page.contentScrollView(for: .bottom), watched !== scroll, !watched.isScrollEnabled {
+                    page.setContentScrollView(scroll, for: .bottom)
+                }
+                return
+            }
+            responder = current.next
+        }
     }
 
     private static func observers(for scroll: UIScrollView, handle: EdgeScrollHandle) -> [NSKeyValueObservation] {
@@ -177,22 +201,31 @@ private final class EdgeScrollHandle: UIView, UIGestureRecognizerDelegate {
     private func updateThumb() {
         guard let scroll = scrollView, window != nil else { thumb.isHidden = true; return }
         let insets = scroll.adjustedContentInset
-        let visible = max(1, scroll.bounds.height - insets.top - insets.bottom)
-        let range = scroll.contentSize.height - visible
-        guard range > 1 else { thumb.isHidden = true; return }
+        guard scroll.contentSize.height + insets.top + insets.bottom > scroll.bounds.height + 1 else { thumb.isHidden = true; return }
         let viewport = scroll.convert(scroll.bounds, to: self).intersection(bounds)
         let indicatorInsets = scroll.verticalScrollIndicatorInsets
         let trackTop = max(bounds.minY + 4, viewport.minY + indicatorInsets.top + 4)
-        let trackBottom = min(bounds.maxY - 4, viewport.maxY - indicatorInsets.bottom - 4)
-        let track = max(1, trackBottom - trackTop)
+        bottomTarget = min(bounds.maxY - 4, viewport.maxY - indicatorInsets.bottom - 4)
+        insetTarget = insets.bottom
+        let jumps = thumb.alpha < 0.01 || shownLength == nil || UIAccessibility.isReduceMotionEnabled
+        if jumps {
+            shownBottom = bottomTarget
+            shownInset = insetTarget
+        }
+        let track = max(1, shownBottom - trackTop)
+        let visible = max(1, scroll.bounds.height - insets.top - shownInset)
+        let range = max(1, scroll.contentSize.height - visible)
         let offset = scroll.contentOffset.y + insets.top
         // Past either end the thumb squashes against that end, as UIKit's own indicator does.
         let overshoot = offset < 0 ? -offset : max(0, offset - range)
-        let target = max(min(8, track), min(track, max(28, track * visible / max(visible, scroll.contentSize.height))))
+        // For the track as it will be: chasing one still on its way, the length trailed behind and
+        // the thumb's top went too far and came back.
+        let fullTrack = max(1, bottomTarget - trackTop), fullVisible = max(1, scroll.bounds.height - insets.top - insetTarget)
+        let target = max(min(8, fullTrack), min(fullTrack, max(28, fullTrack * fullVisible / max(fullVisible, scroll.contentSize.height))))
         lengthTarget = target
-        if thumb.alpha < 0.01 || shownLength == nil || UIAccessibility.isReduceMotionEnabled {
+        if jumps {
             shownLength = target
-        } else if abs((shownLength ?? target) - target) > 0.5, lengthLink == nil {
+        } else if lengthLink == nil, max(abs((shownLength ?? target) - target), abs(shownBottom - bottomTarget), abs(shownInset - insetTarget)) > 0.5 {
             lengthFrame = 0
             let link = CADisplayLink(target: self, selector: #selector(easeLength(_:)))
             lengthLink = link
@@ -213,10 +246,15 @@ private final class EdgeScrollHandle: UIView, UIGestureRecognizerDelegate {
         guard let shown = shownLength, window != nil else { stopEasingLength(); return }
         let elapsed = lengthFrame > 0 ? min(0.1, link.timestamp - lengthFrame) : link.targetTimestamp - link.timestamp
         lengthFrame = link.timestamp
-        let next = shown + (lengthTarget - shown) * CGFloat(1 - exp(-elapsed / 0.12))
-        shownLength = abs(lengthTarget - next) < 0.5 ? lengthTarget : next
-        if shownLength == lengthTarget { stopEasingLength() }
+        func eased(_ shown: CGFloat, to target: CGFloat) -> CGFloat {
+            let next = shown + (target - shown) * CGFloat(1 - exp(-elapsed / 0.12))
+            return abs(target - next) < 0.5 ? target : next
+        }
+        shownLength = eased(shown, to: lengthTarget)
+        shownBottom = eased(shownBottom, to: bottomTarget)
+        shownInset = eased(shownInset, to: insetTarget)
         updateThumb()
+        if shownLength == lengthTarget, shownBottom == bottomTarget, shownInset == insetTarget { stopEasingLength() }
     }
 
     private func stopEasingLength() {
