@@ -164,12 +164,13 @@ struct MiniPlayer: View {
                 let hasNeighbour = isBack ? player.itemBefore != nil : player.itemAfter != nil
                 if goes {
                     skips += 1
-                    if isBack { player.previous(orRestart: !hasNeighbour) } else { player.next() }
                     // The song coming in is the current one now, and stays where the finger left it.
-                    if hasNeighbour {
-                        var still = Transaction()
-                        still.disablesAnimations = true
-                        withTransaction(still) { dragX += (isBack ? -1 : 1) * (width + Self.gap) }
+                    // One update for both: the strip was seen moved over with the old songs still in it.
+                    var still = Transaction()
+                    still.disablesAnimations = true
+                    withTransaction(still) {
+                        if isBack { player.previous(orRestart: !hasNeighbour) } else { player.next() }
+                        if hasNeighbour { dragX += (isBack ? -1 : 1) * (width + Self.gap) }
                     }
                 }
                 let push = dragX == 0 ? 0 : min(max(speed / -dragX, 0), 20)
