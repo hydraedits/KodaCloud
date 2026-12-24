@@ -549,9 +549,18 @@ public final class Player {
         lastNext = nil
     }
 
-    /// Back to the start of the song, or to the song before when already near the start.
-    public func previous() {
-        if position() > 3 || queue.history.isEmpty && queue.repeatMode == .off {
+    /// The songs either side of this one, for the mini-player to show as it is swiped. Nil where a
+    /// swipe has none to show yet, as at the end of the queue, before autoplay has added more.
+    public var itemBefore: QueueItem? {
+        queue.history.last ?? (queue.repeatMode != .off && queue.items.count > 1 ? queue.items.last : nil)
+    }
+
+    public var itemAfter: QueueItem? { queue.current == nil ? nil : nextPlayable(automatic: false) }
+
+    /// Back to the start of the song, or to the song before when already near the start or when
+    /// `orRestart` is false, as a swipe on the mini-player asks.
+    public func previous(orRestart: Bool = true) {
+        if orRestart && position() > 3 || queue.history.isEmpty && queue.repeatMode == .off {
             seek(to: 0)
             return
         }
