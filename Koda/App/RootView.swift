@@ -90,7 +90,9 @@ struct RootView: View {
     }
 
     private func openPlayer() {
-        guard !showsNowPlaying, player.current != nil else { return }
+        // Not while its card is still closing up into the mini-player, as in Music: opened again
+        // from there, the new card and what was left of the old one were on screen together (#77).
+        guard !showsNowPlaying, !playerFlight.isLanding, player.current != nil else { return }
         showsNowPlaying = true
     }
 
