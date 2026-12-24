@@ -69,6 +69,20 @@ enum PlayerCoverZoom {
         return barViews(around: thumbnail, in: window).outermost
     }
 
+    /// Gives the whole mini-player a small push down and lets it spring back, as its menu drops
+    /// into it. Its glass isn't among its views, but goes wherever the outermost of them is moved.
+    static func bounceBar() {
+        guard !UIAccessibility.isReduceMotionEnabled, let bar = barView() else { return }
+        // The menu takes about a tenth of a second to come down to it.
+        UIView.animate(withDuration: 0.12, delay: 0.07, options: [.curveEaseOut, .allowUserInteraction]) {
+            bar.transform = CGAffineTransform(translationX: 0, y: 6).scaledBy(x: 0.975, y: 0.975)
+        } completion: { _ in
+            UIView.animate(springDuration: 0.4, bounce: 0.45, options: [.allowUserInteraction]) {
+                bar.transform = .identity
+            }
+        }
+    }
+
     private static func barViews(around thumbnail: UIView, in window: UIWindow) -> (outermost: UIView, frame: CGRect) {
         var bar = thumbnail.convert(thumbnail.bounds, to: window)
         var outermost = thumbnail
@@ -203,7 +217,10 @@ final class PlayerArtworkFlight {
     @ObservationIgnored private weak var lastCoordinator: AnyObject?
     /// The player covers the screen, give or take the last points of its spring.
     @ObservationIgnored private(set) var hasOpened = true
-    /// Run once it does: a close asked for while it was still opening.
+    /// The card has come to rest too, and can be closed. Music's can't be sent back while it is
+    /// still arriving either: opening and closing in quick turns ran one animation into the other (#77).
+    @ObservationIgnored private(set) var hasSettled = true
+    /// Run once it has: a close the app itself asked for, as a link does, while it was still opening.
     @ObservationIgnored var whenOpen: (() -> Void)?
 
     /// The cover on its own: `body` casts the shadow while the image clips its corners, as
@@ -464,12 +481,18 @@ final class PlayerArtworkFlight {
     private func arrive() {
         hasOpened = true
         PlayerCoverZoom.openingSince = nil
+    }
+
+    private func settle() {
+        guard !hasSettled else { return }
+        hasSettled = true
         guard let next = whenOpen else { return }
         whenOpen = nil
         next()
     }
 
-    /// The finger has the card before the last of the opening's spring has run.
+    /// The card is taken while UIKit still counts the opening as running, which it does for a
+    /// while after the card has come to rest.
     func finishOpening() {
         guard follower != nil else { return }
         stop()
@@ -480,11 +503,13 @@ final class PlayerArtworkFlight {
               coordinator.viewController(forKey: .to) === player else { return }
         lastCoordinator = coordinator
         hasOpened = false
+        hasSettled = false
         whenOpen = nil
         // Whatever becomes of the cover, the card can be pulled once the player is there.
         coordinator.animate(alongsideTransition: nil) { [weak self, weak coordinator] _ in
             guard let self, self.lastCoordinator === coordinator else { return }
             self.arrive()
+            self.settle()
         }
         let small = PlayerCoverZoom.origin
         guard !UIAccessibility.isReduceMotionEnabled, let view = player.viewIfLoaded,
@@ -506,6 +531,8 @@ final class PlayerArtworkFlight {
         var isGrowing = false
         var framesWaited = 0
         var leftAlone: CFTimeInterval?
+        var last: CGFloat = 0
+        var framesStill = 0
         func place(_ progress: CGFloat) {
             func between(_ from: CGFloat, _ to: CGFloat, _ progress: CGFloat) -> CGFloat { from + (to - from) * progress }
             func center(_ progress: CGFloat) -> CGPoint {
@@ -550,8 +577,13 @@ final class PlayerArtworkFlight {
                 }
                 guard let progress else { return }
                 place(progress)
-                // Within a point or two of the top: from here the finger may have it.
+                // Within a point or two of the top.
                 if progress > 0.997, !self.hasOpened { self.arrive() }
+                // It swings some eight points past it first. Down to a point or two and all but
+                // still, the finger may have it.
+                framesStill = abs(progress - 1) < 0.002 && abs(progress - last) < 0.0004 ? framesStill + 1 : 0
+                last = progress
+                if framesStill >= 3 { self.settle() }
             }
         }
         link.requiresContinuousUpdates = true

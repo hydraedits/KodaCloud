@@ -87,7 +87,8 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
     // MARK: Which touches move the card
 
     func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        guard let view = player?.viewIfLoaded else { return false }
+        // A finger that comes down before the card has arrived has nothing to pull, however long it stays.
+        guard let view = player?.viewIfLoaded, flight?.hasSettled == true else { return false }
         touchTime = touch.timestamp
         touchY = touch.location(in: nil).y
         touchedScroll = nil
@@ -137,21 +138,14 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
                 pan.setTranslation(.zero, in: window)
                 if isLifted { catchCard() }
             }
-            guard isLifted || lift() else {
-                // Caught while still opening: the pull counts from when the player arrives.
-                pan.setTranslation(.zero, in: window)
-                return
-            }
+            guard isLifted || lift() else { return pan.setTranslation(.zero, in: window) }
             let offset = caught + pan.translation(in: window).y
             // Pushed up past the top it stays there, and comes down with the finger again at once.
             if offset < 0 { pan.setTranslation(CGPoint(x: 0, y: -caught), in: window) }
             move(to: max(offset, 0))
         case .ended, .cancelled, .failed:
+            guard isLifted else { return }
             let speed = pan.state == .ended ? pan.velocity(in: window).y : 0
-            guard isLifted else {
-                if speed > 500 { flight?.whenOpen = { [weak self] in _ = self?.close(speed: speed) } }
-                return
-            }
             let offset = stage?.transform.ty ?? 0
             let landing = offset + speed * 0.17
             // A finger that came down low has little screen left to pull through: a swipe from the
@@ -169,7 +163,7 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
 
     private func lift() -> Bool {
         guard let player, let view = player.viewIfLoaded, let window = view.window, let flight,
-              flight.hasOpened, let container = player.presentationController?.containerView, container !== window
+              flight.hasSettled, let container = player.presentationController?.containerView, container !== window
         else { return false }
         flight.finishOpening()
         var top: UIView = container
@@ -312,7 +306,7 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
         else { return false }
         guard !isClosing else { return true }
         guard isLifted || lift() else {
-            guard !flight.hasOpened else { return false }
+            guard !flight.hasSettled else { return false }
             flight.whenOpen = { [weak self] in _ = self?.close(speed: speed) }
             return true
         }

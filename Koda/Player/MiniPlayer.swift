@@ -1,6 +1,7 @@
 import KodaCore
 import SwiftUI
 
+#if os(iOS)
 /// The bar above the tabs: what is playing, play/pause and skip. A tap opens Now Playing.
 ///
 /// When the tab bar shrinks on scroll the system moves the accessory inline
@@ -12,50 +13,31 @@ struct MiniPlayer: View {
     let open: () -> Void
     @Environment(Player.self) private var player
     @Environment(\.tabViewBottomAccessoryPlacement) private var placement
+    @Environment(\.displayScale) private var scale
 
     private var isInline: Bool { placement == .inline }
 
-    /// How far the songs have been dragged sideways.
-    @State private var dragX: CGFloat = 0
-    /// How wide the part that slides is: one song's worth.
-    @State private var width: CGFloat = 0
-    /// Which way the finger set off, for as long as it is down.
-    @State private var axis: Axis?
-    @State private var skips = 0
+    @State private var slide = MiniPlayerSlide()
 
-    /// A song in the strip, by its place in the queue: the one that slides in stays the same view
-    /// when it becomes the current one, so nothing about it is loaded or drawn anew.
-    private struct Entry: Identifiable {
-        let id: UUID
-        let song: Song
-        /// −1 for the song before, 0 for this one, 1 for the next.
-        let place: CGFloat
-    }
-
-    private var entries: [Entry] {
-        guard let current = player.current else { return [] }
-        let id = player.queue.current?.id ?? UUID()
-        let before = player.itemBefore, after = player.itemAfter
-        var all = [Entry(id: id, song: current, place: 0)]
-        if let after, after.id != id { all.append(Entry(id: after.id, song: after.song, place: 1)) }
-        if let before, before.id != id, before.id != after?.id || dragX > 0 {
-            // Two songs on repeat are each other's neighbour on both sides.
-            all.removeAll { $0.id == before.id }
-            all.insert(Entry(id: before.id, song: before.song, place: -1), at: 0)
-        }
-        return all
+    private var songs: MiniPlayerTitles.Songs {
+        .init(before: player.itemBefore?.song, current: player.current, after: player.itemAfter?.song)
     }
 
     var body: some View {
         HStack(spacing: 12) {
-            // The place of the cover, for the zoom: it stays put while the songs slide.
-            Color.clear
-                .frame(width: isInline ? 26 : 30, height: isInline ? 26 : 30)
-                .playerZoomThumbnail(in: zoom)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .frame(maxHeight: .infinity)
-                .overlay { strip }
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            HStack(spacing: 8) {
+                // The place of the cover, for the zoom.
+                Color.clear
+                    .frame(width: isInline ? 26 : 30, height: isInline ? 26 : 30)
+                    .playerZoomThumbnail(in: zoom)
+                    .overlay { cover }
+                MiniPlayerTitles(songs: songs, isInline: isInline, slide: slide)
+                    .padding(.horizontal, -MiniPlayerTitles.fade)
+                    // VoiceOver finds nothing in the views UIKit hosts there.
+                    .accessibilityRepresentation { MiniPlayerTitle(song: player.current, isInline: isInline) }
+            }
+            // Touches go to the layer behind, which the menu belongs to.
+            .allowsHitTesting(false)
 
             PlayPauseButton(size: 20)
             if !isInline {
@@ -82,104 +64,45 @@ struct MiniPlayer: View {
         // The tab bar draws its glass a little outside the player's own content, so the snow
         // settles on that, the container it sits in.
         .snowLedge(capsule: true, fillsContainer: true, lights: true)
-        .contentShape(.rect)
+        // On an empty layer of its own: iOS lifts whatever the menu is on, and the title, cover
+        // and buttons came loose from the pill, which stayed where it was (#77).
+        .background {
+            Color.clear.contentShape(.rect).modifier(MiniPlayerMenu(song: player.current))
+        }
         .onTapGesture {
             guard player.current != nil else { return }
             open()
         }
-        .simultaneousGesture(swipe)
-        .modifier(MiniPlayerMenu(song: player.current))
-        .sensoryFeedback(.impact(weight: .light), trigger: skips)
+        .gesture(MiniPlayerSwipe(slide: slide, open: open) { isBack, hadNeighbour in
+            if isBack { player.previous(orRestart: !hadNeighbour) } else { player.next() }
+        })
         .accessibilityElement(children: .contain)
         .accessibilityAction(named: "Open Now Playing") { open() }
         .accessibilityAction(named: "Previous Song") { player.previous() }
         .accessibilityAction(named: "Next Song") { player.next() }
     }
 
-    /// This song with the ones either side of it, a width apart, as in Music's mini player.
-    private var strip: some View {
-        ZStack(alignment: .leading) {
-            if entries.isEmpty { cell(nil) }
-            ForEach(entries) { entry in
-                cell(entry.song, isCurrent: entry.place == 0)
-                    .offset(x: entry.place * (width + Self.gap) + dragX)
-                    .accessibilityHidden(entry.place != 0)
+    /// Stays put while the titles slide, and fades over to the next song's.
+    private var cover: some View {
+        let size: CGFloat = isInline ? 26 : 30
+        return ZStack {
+            ArtworkView(artwork: player.current?.artwork, size: size, cornerRadius: isInline ? 6 : 7)
+                .id(player.current?.id)
+                .transition(.opacity)
+        }
+        .animation(.easeInOut(duration: 0.25), value: player.current?.id)
+        // Keep the source in the layout, but let the traveling cover be the only
+        // visible copy while UIKit brings the whole accessory back into view.
+        .opacity(flight.isMoving ? 0 : 1)
+        .animation(nil, value: flight.isMoving)
+        // In memory before they are swiped to, or the fade would be to a grey square.
+        .task(id: [songs.after?.artwork, songs.before?.artwork]) {
+            for artwork in [songs.after?.artwork, songs.before?.artwork] {
+                guard !Task.isCancelled, let url = artwork?.url(pixels: 120) else { continue }
+                _ = await ImagePipeline.shared.image(url, pixels: Int((size * scale).rounded(.up)))
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        // The songs leave and arrive through a soft edge, not a cut one. The cover's own place
-        // is inside it.
-        .mask {
-            HStack(spacing: 0) {
-                LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing).frame(width: Self.fade)
-                Color.black
-                LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: dragX == 0 ? 0 : Self.fade)
-            }
-            .padding(.leading, -Self.fade)
-        }
     }
-
-    private func cell(_ song: Song?, isCurrent: Bool = true) -> some View {
-        HStack(spacing: 8) {
-            ArtworkView(artwork: song?.artwork, size: isInline ? 26 : 30, cornerRadius: isInline ? 6 : 7)
-                // Keep the source in the layout, but let the traveling cover be the only
-                // visible copy while UIKit brings the whole accessory back into view.
-                .opacity(flight.isMoving && isCurrent ? 0 : 1)
-                .animation(nil, value: flight.isMoving)
-            MiniPlayerTitle(song: song, isInline: isInline)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    private static let gap: CGFloat = 12
-    private static let fade: CGFloat = 8
-
-    /// Swipe the song left for the next one, right for the one before, or the bar up for Now
-    /// Playing, as with Music's mini player.
-    private var swipe: some Gesture {
-        DragGesture(minimumDistance: 10)
-            .onChanged { value in
-                guard player.current != nil else { return }
-                let move = value.translation
-                if axis == nil { axis = abs(move.width) > abs(move.height) ? .horizontal : .vertical }
-                guard axis == .horizontal else {
-                    // Once, and then not again until the finger is lifted.
-                    if move.height < -Self.lift, abs(move.width) < -move.height { axis = nil; open() }
-                    return
-                }
-                // From the song: the buttons are only to be pressed.
-                guard value.startLocation.x < width + 20 else { return }
-                let isBack = move.width > 0
-                let hasNeighbour = isBack ? player.itemBefore != nil : player.itemAfter != nil
-                // With nothing to show on that side it gives a little and holds.
-                dragX = hasNeighbour ? min(max(move.width, -width - Self.gap), width + Self.gap) : move.width * 0.3
-            }
-            .onEnded { value in
-                defer { axis = nil }
-                guard axis == .horizontal, dragX != 0 else { return }
-                let isBack = dragX > 0
-                let far = value.predictedEndTranslation.width
-                let goes = isBack ? far > width * 0.5 : far < -width * 0.5
-                let speed = value.velocity.width
-                let hasNeighbour = isBack ? player.itemBefore != nil : player.itemAfter != nil
-                if goes {
-                    skips += 1
-                    // The song coming in is the current one now, and stays where the finger left it.
-                    // One update for both: the strip was seen moved over with the old songs still in it.
-                    var still = Transaction()
-                    still.disablesAnimations = true
-                    withTransaction(still) {
-                        if isBack { player.previous(orRestart: !hasNeighbour) } else { player.next() }
-                        if hasNeighbour { dragX += (isBack ? -1 : 1) * (width + Self.gap) }
-                    }
-                }
-                let push = dragX == 0 ? 0 : min(max(speed / -dragX, 0), 20)
-                withAnimation(.interpolatingSpring(duration: 0.35, bounce: 0, initialVelocity: push)) { dragX = 0 }
-            }
-    }
-
-    /// How far up a finger goes to open Now Playing.
-    private static let lift: CGFloat = 18
 }
 
 /// Hold the bar for the song's menu, as in Music.
@@ -190,12 +113,32 @@ private struct MiniPlayerMenu: ViewModifier {
         content.contextMenu {
             if let song { SongMenuItems(song: song) }
         } preview: {
-            if let song { SongPreview(song: song) }
+            // It goes as the menu begins to close.
+            if let song { MiniPlayerPreview(song: song).onDisappear { PlayerCoverZoom.bounceBar() } }
         }
     }
 }
 
-private struct MiniPlayerTitle: View {
+/// The song over its menu. A small cover: the big one of `SongPreview` left the menu so little
+/// room that its last row had to be scrolled to.
+private struct MiniPlayerPreview: View {
+    let song: Song
+
+    var body: some View {
+        HStack(spacing: 12) {
+            ArtworkView(artwork: song.artwork, size: 52, cornerRadius: 8)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(song.title).font(.scaled(.headline)).lineLimit(1)
+                Text(song.artistLine).font(.scaled(.subheadline)).foregroundStyle(.secondary).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(12)
+        .frame(width: 320)
+    }
+}
+
+struct MiniPlayerTitle: View {
     let song: Song?
     let isInline: Bool
 
@@ -242,6 +185,8 @@ struct MiniPlayerLine: View {
         .frame(maxHeight: .infinity)
     }
 }
+
+#endif
 
 /// Play/pause; while the song loads a ring circles it and the glyph dims, so the
 /// button still says what a tap will do.

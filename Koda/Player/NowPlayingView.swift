@@ -265,7 +265,13 @@ struct NowPlayingView: View {
                 Color.clear.frame(width: 44, height: 44)
             } else {
                 // Bare symbols, as the transport's are: nothing behind them but a soft circle while held.
-                Button { close() } label: {
+                Button {
+                    #if os(iOS)
+                    // Not before the card has come to rest, as in Music.
+                    guard flight.hasSettled else { return }
+                    #endif
+                    close()
+                } label: {
                     Image(systemName: "chevron.down")
                         .font(.scaled(.title3).weight(.semibold))
                         .frame(width: 44, height: 44)
