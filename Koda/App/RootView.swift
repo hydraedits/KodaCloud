@@ -16,6 +16,7 @@ struct RootView: View {
     @State private var playerFlight = PlayerArtworkFlight()
     #if os(iOS)
     @State private var playerWindow = PlayerWindow()
+    @State private var growingTabIcons = GrowingTabIcons()
     #endif
     /// Whether Now Playing is up, in a window of its own on iPhone (`PlayerWindow`). The model's
     /// `isNowPlayingPresented` mirrors it, for opening and closing from elsewhere.
@@ -92,7 +93,7 @@ struct RootView: View {
     private func openPlayer() {
         // Not while its card is still closing up into the mini-player, as in Music: opened again
         // from there, the new card and what was left of the old one were on screen together (#77).
-        guard !showsNowPlaying, !playerFlight.isLanding, player.current != nil else { return }
+        guard !showsNowPlaying, playerFlight.landingCard == nil, player.current != nil else { return }
         showsNowPlaying = true
     }
 
@@ -166,6 +167,7 @@ struct RootView: View {
             if model.selectedTab.mode != mode { model.selectedTab = mode == .music ? .home : .videos }
         }
         .tabBarMinimizeBehavior(.onScrollDown)
+        .task { await growingTabIcons.watch() }
         // iOS 27 made the automatic edge effect hard: an opaque band under the bars. A soft one
         // blurs content progressively instead. It applies to every scroll view below here.
         .scrollEdgeEffectStyle(.soft, for: .all)
