@@ -143,6 +143,10 @@ struct AlbumView: View {
         .ignoresSafeArea(.container, edges: tall == nil ? [] : .top)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
+        // The status area and glass controls already blur the content behind
+        // them. The list adds another dark edge when the zoom finishes.
+        .scrollEdgeEffectHidden(true, for: [.top, .bottom])
+        .toolbarBackground(.hidden, for: .navigationBar)
         #endif
         .revealsTitle(album.title, after: tall == nil ? 320 : 520)
         #if os(iOS)
@@ -150,10 +154,10 @@ struct AlbumView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 LibraryToggleButton(isSaved: library.isSaved(album: summary.id)) { library.toggleSave(album) }
             }
-            if let songs = state.value?.songs, !songs.isEmpty {
-                ToolbarItem(placement: .topBarTrailing) {
-                    DownloadButton(songs: songs)
-                }
+            // Keep the glass group at its final width from the first frame.
+            // DownloadButton disables itself until there are actual tracks.
+            ToolbarItem(placement: .topBarTrailing) {
+                DownloadButton(songs: state.value?.songs ?? [])
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu("More", systemImage: "ellipsis") {
@@ -259,6 +263,7 @@ struct AlbumView: View {
         state = .loading
         do {
             let page = try await app.music.album(summary.id)
+            await playerOpeningFinished()
             state = .loaded(page)
             if summary.artwork == nil { await palette.load(page.album.artwork) }
             await lookAround(page)

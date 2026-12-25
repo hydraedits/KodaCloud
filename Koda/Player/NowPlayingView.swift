@@ -26,6 +26,11 @@ struct NowPlayingView: View {
     @State private var isWide = false
     /// The album's tall loop is ready to show.
     @State private var hasTallArt = false
+    #if os(iOS)
+    @State private var startMotionArt = false
+    #else
+    private let startMotionArt = true
+    #endif
     @State private var size: CGSize = .zero
 
     /// With a tall loop the album's art moves in place of the square cover, as Music shows it:
@@ -38,13 +43,13 @@ struct NowPlayingView: View {
 
     var body: some View {
         ZStack {
-            MeshBackground(palette: app.nowPlayingPalette.palette, isAnimating: player.wantsToPlay && app.settings.animatesPlayerBackground)
-            if isWide, player.current != nil, !player.defersArtworkEffects {
+            MeshBackground(palette: app.nowPlayingPalette.palette, isAnimating: startMotionArt && player.wantsToPlay && app.settings.animatesPlayerBackground)
+            if startMotionArt, isWide, player.current != nil, !player.defersArtworkEffects {
                 SideMotionArt(song: player.current, isPlaying: player.wantsToPlay, beside: panel != .artwork) { hasTallArt = $0 }
                     .opacity(showsMotionArt ? 1 : 0)
                     .animation(.smooth(duration: 0.6), value: hasTallArt)
             }
-            if !isWide, player.current != nil, !player.defersArtworkEffects {
+            if startMotionArt, !isWide, player.current != nil, !player.defersArtworkEffects {
                 // Kept while lyrics or the queue are open, paused, so coming back doesn't load it again.
                 FullScreenMotionArt(song: player.current, isPlaying: player.wantsToPlay && panel == .artwork) { hasTallArt = $0 }
                     .opacity(showsMotionArt ? 1 : 0)
@@ -63,9 +68,21 @@ struct NowPlayingView: View {
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)
         #if os(iOS)
-        .onChange(of: showsMotionArt || player.mixing != nil ? nil : player.current?.artwork?.url, initial: true) {
+        // Keep video discovery and layer setup out of the opening zoom.
+        .task {
+            guard !startMotionArt else { return }
+            if !reduceMotion {
+                do { try await Task.sleep(for: .milliseconds(700)) } catch { return }
+            }
+            startMotionArt = true
+        }
+        // Motion art and AutoMix can change mid-gesture. The mini-player
+        // always uses the selected song's still image as its destination.
+        .onChange(of: player.current?.artwork?.url, initial: true) {
             _, url in flight.artwork = url
         }
+        .onChange(of: showsMotionArt ? (isWide ? .side : .tall) : .none, initial: true) { _, art in flight.fullArt = art }
+        .onChange(of: app.nowPlayingPalette.palette, initial: true) { _, palette in flight.palette = palette }
         #endif
         .onChange(of: player.current?.id) { _, _ in
             if panel == .artwork && !isPanelAnimating { contentPanel = nil }
@@ -97,11 +114,13 @@ struct NowPlayingView: View {
                         .padding(.top, 12)
                 }
                 Scrubber()
+                    .keepsPlayerStill()
                     .padding(.top, 20)
                 TransportControls()
                     .padding(.vertical, 18)
                 VolumeSlider()
                     .frame(height: 34)
+                    .keepsPlayerStill()
                 bottomBar
                     .padding(.top, 14)
             }
@@ -199,11 +218,13 @@ struct NowPlayingView: View {
                             .padding(.top, 12)
                     }
                     Scrubber()
+                        .keepsPlayerStill()
                         .padding(.top, 16)
                     TransportControls()
                         .padding(.vertical, 12)
                     VolumeSlider()
                         .frame(height: 34)
+                        .keepsPlayerStill()
                     bottomBar
                         .padding(.top, 10)
                     Spacer(minLength: 16)
@@ -231,6 +252,9 @@ struct NowPlayingView: View {
 
     /// Presented, it dismisses; on the Mac, where it is a layer of the window, the window closes it.
     private func close() {
+        #if os(iOS)
+        if flight.card?.close() == true { return }
+        #endif
         if let closeNowPlaying { closeNowPlaying() } else { dismiss() }
     }
 
@@ -241,7 +265,13 @@ struct NowPlayingView: View {
                 Color.clear.frame(width: 44, height: 44)
             } else {
                 // Bare symbols, as the transport's are: nothing behind them but a soft circle while held.
-                Button { close() } label: {
+                Button {
+                    #if os(iOS)
+                    // Not before the card has come to rest, as in Music.
+                    guard flight.hasSettled else { return }
+                    #endif
+                    close()
+                } label: {
                     Image(systemName: "chevron.down")
                         .font(.scaled(.title3).weight(.semibold))
                         .frame(width: 44, height: 44)
@@ -303,8 +333,8 @@ struct NowPlayingView: View {
         let radius: CGFloat = big ? 18 : 8
         // The animated cover plays only at full size, as in Music, not in the lyrics and queue header.
         return MixingCovers(artwork: player.current?.artwork, mixing: player.mixing, cornerRadius: radius,
-                            animated: big && !showsMotionArt && !player.defersArtworkEffects ? player.current : nil,
-                            isPlaying: player.wantsToPlay, previewOnly: player.defersArtworkEffects)
+                            animated: startMotionArt && big && !showsMotionArt && !player.defersArtworkEffects ? player.current : nil,
+                            isPlaying: player.wantsToPlay, previewOnly: player.defersArtworkEffects) { flight.showsSquareLoop = $0 }
             .clipShape(.rect(cornerRadius: radius, style: .continuous))
             .shadow(color: .black.opacity(big ? 0.35 : 0.25), radius: big ? 30 : 8, y: big ? 18 : 4)
             // Pause and resume own the scale. Buffer changes during Next shouldn't
@@ -317,6 +347,7 @@ struct NowPlayingView: View {
             .opacity(showsMotionArt && (isWide || panel == .artwork) ? 0 : 1)
             .animation(.smooth(duration: 0.6), value: hasTallArt)
             .opacity(flight.isMoving ? 0 : 1)
+            .animation(nil, value: flight.isMoving)
             // The visible compact placeholder owns the button's actual hit area.
             .allowsHitTesting(false)
             .accessibilityHidden(true)

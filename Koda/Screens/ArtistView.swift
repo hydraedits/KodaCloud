@@ -383,6 +383,7 @@ struct ArtistView: View {
         state = .loading
         do {
             let page = try await app.music.artist(summary.id)
+            await playerOpeningFinished()
             state = .loaded(page)
             // The iPhone's colours follow whichever portrait shows (`ambienceArtwork`).
             if Platform.isMac { await palette.load(page.artist.artwork ?? page.banner) }

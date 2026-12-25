@@ -25,6 +25,8 @@
 	<string>Koda saves lyric cards you choose to save to your photos.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Koda uses a photo you pick as your profile picture. It stays on this iPhone.</string>
+	<key>CADisableMinimumFrameDurationOnPhone</key>
+	<true/>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>UIBackgroundModes</key>

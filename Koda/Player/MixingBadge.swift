@@ -37,6 +37,8 @@ struct MixingCovers: View {
     var animated: Song? = nil
     var isPlaying = false
     var previewOnly = false
+    /// Told whether the animated cover is the one showing.
+    var onAnimate: (Bool) -> Void = { _ in }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -47,7 +49,7 @@ struct MixingCovers: View {
             ZStack {
                 ArtworkView(artwork: artwork, size: 380, cornerRadius: cornerRadius, fillsFrame: true, playbackPreview: true, previewOnly: previewOnly)
                     .overlay {
-                        if let animated { AnimatedCover(song: animated, isPlaying: isPlaying) }
+                        if let animated { AnimatedCover(song: animated, isPlaying: isPlaying, onShow: onAnimate).onDisappear { onAnimate(false) } }
                     }
                     .scaleEffect(reduceMotion ? 1 : 0.95 + 0.05 * eased)
                 if let mixing, progress < 1 {

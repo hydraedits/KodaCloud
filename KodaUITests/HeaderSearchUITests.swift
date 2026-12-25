@@ -314,6 +314,12 @@ final class HeaderSearchUITests: XCTestCase {
                 XCTAssertTrue(back.waitForExistence(timeout: 5))
                 XCTAssertTrue(app.staticTexts[title + String(index + 1)].firstMatch.waitForExistence(timeout: 5),
                               "Only the selected result should open")
+                if category == "Albums" {
+                    // Fixture albums have no playable tracks. Reserve the same space as a loaded album.
+                    let download = app.navigationBars.buttons["Download"].firstMatch
+                    XCTAssertTrue(download.waitForExistence(timeout: 3))
+                    XCTAssertFalse(download.isEnabled)
+                }
                 screenshot("search-" + category.lowercased() + "-opened-" + String(index))
                 if category == "Artists" {
                     let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
@@ -322,6 +328,8 @@ final class HeaderSearchUITests: XCTestCase {
                                withVelocity: XCUIGestureVelocity(rawValue: index == 0 ? 120 : 1600), thenHoldForDuration: index == 0 ? 0.5 : 0)
                     if index == 0 {
                         XCTAssertTrue(back.waitForExistence(timeout: 5), "A cancelled swipe must keep the artist page")
+                        XCTAssertTrue(back.isHittable, "A cancelled zoom must restore the outgoing toolbar")
+                        XCTAssertTrue(app.navigationBars.buttons["More"].firstMatch.isHittable)
                         screenshot("artist-after-cancelled-back")
                         back.tap()
                     }

@@ -3,6 +3,9 @@ import Foundation
 import MediaPlayer
 import Observation
 import os
+#if os(iOS)
+import UIKit
+#endif
 
 private let traceEnabled = ProcessInfo.processInfo.environment["KODA_TRACE"] == "1"
 private let log = Logger(subsystem: "Koda", category: "Player")
@@ -451,6 +454,9 @@ public final class Player {
         wantsToPlay ? pause(from: source) : resume()
     }
 
+    /// Done once the audio session asked for last is up.
+    @ObservationIgnored private var audioSessionReady: Task<Void, Never>?
+
     public func resume() {
         guard queue.current != nil else { return }
         AutoMixLog.note("play at \(position().s1) s")
@@ -549,9 +555,18 @@ public final class Player {
         lastNext = nil
     }
 
-    /// Back to the start of the song, or to the song before when already near the start.
-    public func previous() {
-        if position() > 3 || queue.history.isEmpty && queue.repeatMode == .off {
+    /// The songs either side of this one, for the mini-player to show as it is swiped. Nil where a
+    /// swipe has none to show yet, as at the end of the queue, before autoplay has added more.
+    public var itemBefore: QueueItem? {
+        queue.history.last ?? (queue.repeatMode != .off && queue.items.count > 1 ? queue.items.last : nil)
+    }
+
+    public var itemAfter: QueueItem? { queue.current == nil ? nil : nextPlayable(automatic: false) }
+
+    /// Back to the start of the song, or to the song before when already near the start or when
+    /// `orRestart` is false, as a swipe on the mini-player asks.
+    public func previous(orRestart: Bool = true) {
+        if orRestart && position() > 3 || queue.history.isEmpty && queue.repeatMode == .off {
             seek(to: 0)
             return
         }
@@ -794,6 +809,9 @@ public final class Player {
                 }
                 if let total = stream.duration, total > 0 { duration = total }
                 applyLoudness(stream)
+                // Its category has to be in place before there is sound.
+                await audioSessionReady?.value
+                guard token == generation, queue.current?.id == item.id else { return }
                 cancelFadeIn()
                 phase = .ready
                 restoreStallWaiting()
@@ -2008,11 +2026,26 @@ public final class Player {
 
     // MARK: - Audio session
 
+    private static let audioSessionQueue = DispatchQueue(label: "koda.audio-session", qos: .userInitiated)
+
+    /// Off the main thread with the app open: iOS answers when its audio is up, and until then the
+    /// whole app stood still, the new song's title beside the last one's cover (#77).
+    /// In the background it is waited for, since iOS may put the app to sleep otherwise.
     private func activateAudioSession() {
         #if os(iOS)
-        let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playback, mode: .default, policy: .longFormAudio)
-        try? session.setActive(true)
+        let activate: @Sendable () -> Void = {
+            let session = AVAudioSession.sharedInstance()
+            try? session.setCategory(.playback, mode: .default, policy: .longFormAudio)
+            try? session.setActive(true)
+        }
+        guard UIApplication.shared.applicationState == .active else {
+            audioSessionReady = nil
+            Self.audioSessionQueue.sync(execute: activate)
+            return
+        }
+        audioSessionReady = Task { await withCheckedContinuation { done in
+            Self.audioSessionQueue.async { activate(); done.resume() }
+        } }
         #endif
     }
 

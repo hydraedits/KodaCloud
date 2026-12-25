@@ -14,9 +14,11 @@ struct RootView: View {
     @State private var videoSearchPath: [Route] = []
     @Namespace private var playerTransition
     @State private var playerFlight = PlayerArtworkFlight()
-    /// Now Playing's presentation, owned here rather than bound to the model: when the cover's
-    /// binding comes from an @Observable model, the zoom out of the tab bar accessory finds no
-    /// source view and falls back to a plain slide up (FB20772137, iOS 26.1 on). The model's
+    #if os(iOS)
+    @State private var playerWindow = PlayerWindow()
+    @State private var growingTabIcons = GrowingTabIcons()
+    #endif
+    /// Whether Now Playing is up, in a window of its own on iPhone (`PlayerWindow`). The model's
     /// `isNowPlayingPresented` mirrors it, for opening and closing from elsewhere.
     @State private var showsNowPlaying = false
     /// Another device's controls (Koda Cloud), opened from the mini player while it plays there.
@@ -88,6 +90,27 @@ struct RootView: View {
         }
     }
 
+    private func openPlayer() {
+        // Not while its card is still closing up into the mini-player, as in Music: opened again
+        // from there, the new card and what was left of the old one were on screen together (#77).
+        guard !showsNowPlaying, playerFlight.landingCard == nil, player.current != nil else { return }
+        showsNowPlaying = true
+    }
+
+    /// In a window of its own, so that a page still opening or closing carries on under it.
+    private func presentPlayer() {
+        PlayerCoverZoom.rememberThumbnail(playerFlight, artwork: player.current?.artwork?.url)
+        playerFlight.line = { AnyView(MiniPlayerLine(isInline: $0).environment(player)) }
+        playerFlight.hasLanded = { playerWindow.hide() }
+        playerFlight.dismiss = {
+            playerWindow.close(animated: false)
+            showsNowPlaying = false
+        }
+        playerWindow.open(playerFlight, content: NowPlayingView(flight: playerFlight)
+            .environment(\.closeNowPlaying) { showsNowPlaying = false }
+            .appEnvironment(model))
+    }
+
     private var phone: some View {
         @Bindable var model = model
         return TabView(selection: $model.selectedTab) {
@@ -144,6 +167,7 @@ struct RootView: View {
             if model.selectedTab.mode != mode { model.selectedTab = mode == .music ? .home : .videos }
         }
         .tabBarMinimizeBehavior(.onScrollDown)
+        .task { await growingTabIcons.watch() }
         // iOS 27 made the automatic edge effect hard: an opaque band under the bars. A soft one
         // blurs content progressively instead. It applies to every scroll view below here.
         .scrollEdgeEffectStyle(.soft, for: .all)
@@ -164,35 +188,28 @@ struct RootView: View {
                 RemoteMiniPlayer(peer: remote) { remoteSheet = RemoteSheetID(id: remote.id) }
             } else {
                 // The zoom starts from the thumbnail, which grows into the player's cover (#77).
-                MiniPlayer(zoom: playerTransition, flight: playerFlight) {
-                    #if os(iOS)
-                    PlayerCoverZoom.rememberThumbnail()
-                    #endif
-                    showsNowPlaying = true
-                }
+                MiniPlayer(zoom: playerTransition, flight: playerFlight) { openPlayer() }
             }
         })
         // The tabs stay where they are behind the player's zoom, as behind an album's (#77).
         .background { PlayerZoomStillTabs(isOpen: showsNowPlaying) }
+        .background { PlayerWarmUp(isOpen: showsNowPlaying) }
         // In season, snow over the music side, settling on Home's cards and the mini player.
         // Never over a video; a full-screen cover such as Now Playing pauses it.
         .overlay { SnowfallOverlay(isWanted: showsSnow, isPaused: showsNowPlaying || recapStory != nil || model.onboarding != nil) }
         .sheet(item: $remoteSheet) { sheet in
             RemotePlayerSheet(peerID: sheet.id).appEnvironment(model)
         }
-        .fullScreenCover(isPresented: $showsNowPlaying) {
-            NowPlayingView(flight: playerFlight)
-                .appEnvironment(model)
-                .navigationTransition(.zoom(sourceID: "player", in: playerTransition))
-                .background { PlayerZoomLineUp().frame(width: 0, height: 0) }
-        }
         .onChange(of: model.isNowPlayingPresented) { _, shown in
-            #if os(iOS)
-            if shown && !showsNowPlaying { PlayerCoverZoom.rememberThumbnail() }
-            #endif
+            // The card closes itself up into the mini-player and then calls `dismiss`.
+            if !shown, showsNowPlaying, playerFlight.card?.close() == true { return }
             showsNowPlaying = shown
         }
-        .onChange(of: showsNowPlaying) { _, shown in model.isNowPlayingPresented = shown }
+        .onChange(of: showsNowPlaying) { _, shown in
+            model.isNowPlayingPresented = shown
+            if shown { presentPlayer() } else { playerWindow.close(animated: true) }
+        }
+        .onChange(of: scenePhase) { _, phase in playerWindow.scenePhase = phase }
         // Now Playing opens already in the song's colours, rather than fading into them mid-zoom.
         .task(id: player.defersArtworkEffects ? nil : player.current?.artwork) {
             if !player.defersArtworkEffects { await model.nowPlayingPalette.load(player.current?.artwork) }

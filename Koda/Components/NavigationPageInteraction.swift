@@ -121,6 +121,15 @@ private struct PageLifecycleObserver: UIViewControllerRepresentable {
                   let host = navigationHost(in: nav) ?? knownHost,
                   transition.viewController(forKey: .from) === host else { return }
 
+            if zoom != nil, transition.isInteractive,
+               transition.viewController(forKey: .to) === nav.viewControllers.first {
+                fadeOutgoingControls(in: nav.navigationBar, during: transition)
+            }
+
+            if let zoom, transition.isAnimated, !transition.isInteractive, let window = nav.view.window {
+                zoom.holdSteady(during: transition, in: window)
+            }
+
             // The gesture belongs to UIKit's navigation container. Wait until its finger
             // interaction ends before excluding the outgoing host from new hit tests.
             // Cancellation restores that same page, rather than rebuilding the source.
@@ -147,6 +156,54 @@ private struct PageLifecycleObserver: UIViewControllerRepresentable {
                     excludeHost(host)
                 }
                 diagnose(context.isCancelled ? "returnCancelled" : "departureCompleted")
+            }
+        }
+
+        // During a held return UIKit can paint the outgoing Back and action
+        // groups on top of Home's incoming principal item. The bar itself is
+        // shared. Only fade the compact groups, leaving the full-width title
+        // and the status edge untouched. Restore even on a cancelled pop.
+        private func fadeOutgoingControls(in bar: UINavigationBar, during transition: UIViewControllerTransitionCoordinator) {
+            // iOS rebuilds the individual glass buttons when the pop begins.
+            // Find their stable hosting view by the pair at opposite edges.
+            // Fall back to UIKit if the bar has no separate group for them.
+            func controlHost(_ view: UIView) -> UIView? {
+                if view.bounds.isEmpty, view.subviews.count >= 2 {
+                    let frames = view.subviews.map { $0.convert($0.bounds, to: bar) }
+                    guard frames.contains(where: { $0.width >= 32 && $0.maxX < bar.bounds.midX }),
+                          frames.contains(where: { $0.width >= 32 && $0.minX > bar.bounds.midX }) else { return nil }
+                    var node = view
+                    while let parent = node.superview, parent !== bar {
+                        if node.bounds.size == bar.bounds.size, parent.subviews.count > 1 {
+                            return node
+                        }
+                        node = parent
+                    }
+                }
+                for child in view.subviews {
+                    if let host = controlHost(child) { return host }
+                }
+                return nil
+            }
+            guard let layer = controlHost(bar)?.layer else { return }
+            let key = "koda.departingControls"
+            guard transition.animate(alongsideTransition: nil, completion: { _ in
+                layer.removeAnimation(forKey: key)
+            }) else { return }
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = layer.presentation()?.opacity ?? layer.opacity
+            fade.toValue = 0
+            fade.duration = 0.13
+            fade.fillMode = .forwards
+            fade.isRemovedOnCompletion = false
+            layer.add(fade, forKey: key)
+            transition.notifyWhenInteractionChanges { context in
+                guard !context.isInteractive, context.isCancelled else { return }
+                let restore = CABasicAnimation(keyPath: "opacity")
+                restore.fromValue = layer.presentation()?.opacity ?? 0
+                restore.toValue = layer.opacity
+                restore.duration = 0.15
+                layer.add(restore, forKey: key)
             }
         }
 
