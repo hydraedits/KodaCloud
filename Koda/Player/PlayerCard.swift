@@ -146,6 +146,9 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
         case .ended, .cancelled, .failed:
             guard isLifted else { return }
             let speed = pan.state == .ended ? pan.velocity(in: window).y : 0
+            // Where the finger got to. If the app was busy as it came down, a quick flick is over
+            // before the card has been drawn anywhere else, and went for nothing.
+            if pan.state == .ended { move(to: max(caught + pan.translation(in: window).y, 0)) }
             let offset = stage?.transform.ty ?? 0
             let landing = offset + speed * 0.17
             // A finger that came down low has little screen left to pull through: a swipe from the
@@ -483,7 +486,12 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
             }
             UIView.animate(withDuration: 0.18, delay: 0.09, options: [.curveLinear]) {
                 fill?.alpha = 0
-                if let darkLine {
+            }
+            // White to black in the light appearance, quickly and as the card is halfway from dark
+            // to light. Faded along with it the title was grey on grey, all but gone for a tenth
+            // of a second (#77).
+            if let darkLine {
+                UIView.animate(withDuration: 0.05, delay: 0.16, options: [.curveLinear]) {
                     darkLine.alpha = 0
                     line?.alpha = 1
                 }
@@ -495,7 +503,7 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
         // foot of the screen and showed through the card's glass (#77). The page answers all the
         // same, as `PlayerWindow` lets touches through once the player is hidden.
         //
-        // The card goes in the very frame that glass comes back. The two are drawn alike, but one
+        // That glass is seen in the very frame the card goes. The two are drawn alike, but one
         // over the other is a third brighter: with the card cleared over the real bar instead, the
         // pill lit up for a quarter of a second, and taking hold of it pulled the two apart.
         //
@@ -506,6 +514,10 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
             hasLeft = true
             guard flight.prepareBar(under: carrier) else { return }
             let hidden = PlayerCoverZoom.hiddenGlass()
+            // iOS shows it again whenever it gets to it, often after this frame's turn below: the card
+            // then left a frame late, or several with the app busy, and the pill and its text lit up
+            // by half for that long. Clear until the card is taken away, it can come back at any time.
+            flight.clearGlass(hidden)
             flight.dismiss()
             guard let rate = fullRate else { return flight.finishLanding(carrier) }
             var frames = 0

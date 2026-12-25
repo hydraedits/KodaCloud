@@ -460,6 +460,18 @@ final class PlayerArtworkFlight {
         coveredBar = bar
     }
 
+    @ObservationIgnored private var clearedGlass: [(layer: CALayer, opacity: Float)] = []
+
+    /// Keeps the mini-player's own glass from being seen until `finishLanding`, even once iOS shows it.
+    func clearGlass(_ glass: [CALayer]) {
+        guard clearedGlass.isEmpty else { return }
+        clearedGlass = glass.map { ($0, $0.opacity) }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        glass.forEach { $0.opacity = 0 }
+        CATransaction.commit()
+    }
+
     /// Draws the real mini-player's title and cover again, still behind the mask, so that they are
     /// there in the frame that takes the card away. False if a new opening has it already.
     func prepareBar(under card: UIView) -> Bool {
@@ -476,12 +488,17 @@ final class PlayerArtworkFlight {
         isLanding = false
         isMoving = false
         flightID += 1
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         UIView.performWithoutAnimation {
             coveredBar?.layer.mask = nil
             coveredBar = nil
+            for (layer, opacity) in clearedGlass { layer.opacity = opacity }
+            clearedGlass = []
             card.removeFromSuperview()
             cover?.view.removeFromSuperview()
         }
+        CATransaction.commit()
         cover = nil
         hasLanded()
     }
