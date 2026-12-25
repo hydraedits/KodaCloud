@@ -111,6 +111,15 @@ Root toolbar rows must use a concrete width measured from the page, not a contai
 
 - Open an album from a cover low on Home, wait for it to settle and tap Back. Step through the recording: the page must shrink from exactly where it was. Up to build 151 its first frame was about 20 pt higher. Check a cover near a corner, where the jump is largest, and tap Back then scroll Home straight away: the cover must land in its moving slot.
 
+### With the app busy (#77)
+
+Block the main thread for 0.35 s every 0.45 s from a temporary timer, relaunch, and check:
+
+- The very first scroll on Home, Radio and Library takes the title away with the page. It used to stay over the list until the app was restarted, because the scroll arrived before the news that a finger had begun it.
+- A quick flick down on Now Playing closes it. Where the finger got to decides, not where the card was last drawn.
+- Without the timer, after some minutes without sound, start the first song: title, cover and play button change together, and the page scrolls meanwhile. The audio session is activated off the main thread for this.
+- In the light appearance the landing title turns from white to black in about 0.05 s, never grey on grey.
+
 ### Interrupting an opening zoom
 
 - On a scrolled Home shelf, open an album and swipe back **before the opening finishes**. Immediately drag Home under the returning artwork. Check for a single moving cover, an empty slot until landing, and no snap or trailing image. Check again with a second copy of the same album visible. Repeat in Library and Search, including the Playlists filter and tall album artwork.
