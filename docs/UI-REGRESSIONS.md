@@ -137,3 +137,4 @@ Block the main thread for 0.35 s every 0.45 s from a temporary timer, relaunch, 
 - Hold an album, a song and an artist on Home, near the top and near the bottom of the screen. The small card and every action must show without scrolling.
 - Open the player and press Queue or Lyrics before it has come to rest: nothing may happen. Press Queue the moment it has: no second, full-size cover may stay behind. Then open and close both: the queue's buttons may not cross the title, and the cover's corners may not jump.
 - With Up Next open, press Next and Previous. The rows move up or down by one; the title and cover above them change at once.
+- Build 168 faded the player's old title out before the new one came in, so opening or closing Up Next or Lyrics blinked the title, heart and More button out halfway. Record both ways at full frame rate: something must be readable in every frame, and on the way back the title must read as one line, not two a few points apart.
