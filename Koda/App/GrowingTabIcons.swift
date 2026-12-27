@@ -2,6 +2,30 @@
 import SwiftUI
 import UIKit
 
+/// Sees touches come and go without taking any part in them. Nil once the finger has left.
+private final class TouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelegate {
+    private let changed: (UITouch?) -> Void
+
+    init(_ changed: @escaping (UITouch?) -> Void) {
+        self.changed = changed
+        super.init(target: nil, action: nil)
+        cancelsTouchesInView = false
+        delaysTouchesEnded = false
+        delegate = self
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) { if let touch = touches.first { changed(touch) } }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { end() }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { end() }
+
+    private func end() {
+        changed(nil)
+        state = .failed
+    }
+
+    func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+}
+
 /// Keeps the tab icons' colour in step with their labels when the tab is changed while the bar is
 /// still growing back from its small form.
 ///
@@ -9,15 +33,31 @@ import UIKit
 /// to, copied from the tinted icon under the selection lens, and Search, copied from the plain one.
 /// Changing tab meanwhile moves the lens but not the copies, so the old tab's icon stayed blue over
 /// a white label, or Search's stayed white over a blue one, until the bar had finished (#49, #77).
-/// The originals are out of sight meanwhile, so they can take the colour that belongs in the copy.
+/// The originals can take the colour that belongs in the copy meanwhile, and are kept out of sight.
+/// Shrunk on Search, it is the other way round: Search is copied from the tinted icon, and the tab
+/// before it from the plain one.
+///
+/// Small, the bar is a round button either side of the mini-player. iOS dims the icon of the one
+/// that is touched and lights its glass up white, and gives it its colour only once the bar is on
+/// its way back. The colour comes with the touch here, and the light is turned down (#77).
+///
+/// The colour an icon is drawn in is a filter on its layer. Under the lens iOS sets that by the
+/// icon's tint; on the plain ones it doesn't, so they are given the filter of a tinted one.
 ///
 /// The views are iOS's own. If one isn't found where iOS 27 has it, nothing is changed.
 @MainActor
 final class GrowingTabIcons {
     private weak var bar: UITabBar?
     private var selection: NSKeyValueObservation?
-    private var task: Task<Void, Never>?
-    private var changed: [UIImageView] = []
+    private var growth: UIUpdateLink?
+    /// The icons given another colour, each with the filters to put back.
+    private var changed: [(icon: UIImageView, filters: [Any]?)] = []
+    /// The icons taken away from under a copy of the same colour.
+    private var covered: [UIImageView] = []
+    /// The tab other than Search that was last open: the small bar's left button.
+    private var left = 0
+    private var press: UIUpdateLink?
+    private var pressed: (icon: UIImageView, filters: [Any]?)?
 
     /// Follows the bar's own selection. The app's comes only once the new tab's page is built,
     /// a quarter of a second after the lens and the labels have changed.
@@ -30,36 +70,111 @@ final class GrowingTabIcons {
 
     private func follow(_ bar: UITabBar) {
         self.bar = bar
+        bar.addGestureRecognizer(TouchWatcher { [weak self, weak bar] touch in
+            if let bar { self?.touched(touch, in: bar) }
+        })
         selection = bar.observe(\.selectedItem, options: [.old]) { [weak self] bar, change in
             MainActor.assumeIsolated {
-                guard let old = change.oldValue ?? nil, let index = bar.items?.firstIndex(of: old) else { return }
-                self?.tabChanged(from: index, in: bar)
+                guard let self, let items = bar.items, let old = change.oldValue ?? nil, let index = items.firstIndex(of: old) else { return }
+                if index != items.count - 1 { self.left = index }
+                self.tabChanged(from: index, in: bar)
             }
         }
+    }
+
+    /// A finger came down on the bar, or, with nil, left it.
+    private func touched(_ touch: UITouch?, in bar: UITabBar) {
+        guard let touch else {
+            let selected = bar.selectedItem
+            // Slid off, or already the open tab: nothing changes, and the bar may stay small.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self, weak bar] in
+                if let bar, bar.selectedItem === selected { self?.endPress() }
+            }
+            return
+        }
+        guard Self.isSmall(bar) else { return }
+        var view = touch.view
+        while let outer = view, !(outer is UIControl), outer !== bar { view = outer.superview }
+        guard let button = view as? UIControl, let icon = Self.icon(of: button) else { return }
+        endPress()
+        guard let selected = bar.selectedItem.flatMap({ bar.items?.firstIndex(of: $0) }),
+              let tinted = Self.rows(in: bar).first(where: { $0.first?.tintColor == bar.tintColor }), tinted.indices.contains(selected),
+              let blue = Self.icon(of: tinted[selected])?.layer.superlayer?.filters else { return }
+        pressed = (icon, icon.layer.superlayer?.filters)
+        icon.layer.superlayer?.filters = blue
+        // Looked after each frame: iOS dims the button and lights the glass up a little later still.
+        let link = UIUpdateLink(view: bar)
+        link.addAction(to: .beforeCATransactionCommit) { [weak self, weak bar, weak button] _, _ in
+            MainActor.assumeIsolated {
+                guard let self, let bar, let button, Self.isSmall(bar) else { self?.endPress(); return }
+                Self.dimLight(on: button, in: bar)
+            }
+        }
+        link.requiresContinuousUpdates = true
+        link.isEnabled = true
+        press = link
+    }
+
+    private static func dimLight(on button: UIControl, in bar: UITabBar) {
+        if button.alpha < 1 {
+            UIView.performWithoutAnimation { button.alpha = 1 }
+            button.layer.removeAnimation(forKey: "opacity")
+        }
+        // Among the layers alone: no view has it for a subview.
+        var layer: CALayer? = button.layer
+        while let outer = layer?.superlayer, outer !== bar.layer {
+            if let glow = outer.sublayers?.first(where: { ($0.delegate as? UIView).map { "\(type(of: $0))" } == "GlowContainerView" }), glow.opacity != 0.2 {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                glow.opacity = 0.2
+                CATransaction.commit()
+            }
+            layer = outer
+        }
+    }
+
+    private func endPress() {
+        press?.isEnabled = false
+        press = nil
+        if let pressed { pressed.icon.layer.superlayer?.filters = pressed.filters }
+        pressed = nil
     }
 
     private func tabChanged(from old: Int, in bar: UITabBar) {
         // A second change before the bar is done: the copy is still of the tab it had shrunk to.
-        guard task == nil, Self.isGrowing(bar) else { return }
+        guard growth == nil, Self.isGrowing(bar) || Self.isSmall(bar) else { return }
         update(bar, old: old)
         // On screen now, with the lens: building the new tab's page comes next and holds up
         // everything else that has changed by a third of a second.
         CATransaction.flush()
-        task = Task { [weak self, weak bar] in
-            // It can be changed again meanwhile.
-            for _ in 0..<120 {
-                guard let self, let bar, Self.isGrowing(bar) else { break }
+        // Before each frame is drawn: iOS puts its own colour back halfway through, and the tab can
+        // be changed again meanwhile.
+        let started = CACurrentMediaTime()
+        var hasGrown = Self.isGrowing(bar)
+        let link = UIUpdateLink(view: bar)
+        link.addAction(to: .beforeCATransactionCommit) { [weak self, weak bar] _, _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                guard let bar else { self.finish(); return }
+                let isGrowing = Self.isGrowing(bar)
+                hasGrown = hasGrown || isGrowing
+                // From one of the small bar's buttons, it starts to grow a moment later.
+                guard isGrowing || !hasGrown, CACurrentMediaTime() - started < (hasGrown ? 2.5 : 1) else { self.finish(); return }
                 self.update(bar, old: old)
-                try? await Task.sleep(for: .milliseconds(12))
             }
-            self?.finish()
         }
+        link.requiresContinuousUpdates = true
+        link.isEnabled = true
+        growth = link
     }
 
     private func finish() {
-        for icon in changed { icon.tintColor = nil }
+        for (icon, filters) in changed { restore(icon, filters) }
         changed = []
-        task = nil
+        for icon in covered { icon.layer.superlayer?.opacity = 1 }
+        covered = []
+        growth?.isEnabled = false
+        growth = nil
     }
 
     private func update(_ bar: UITabBar, old: Int) {
@@ -68,27 +183,72 @@ final class GrowingTabIcons {
         guard let tinted = rows.first(where: { $0.first?.tintColor == bar.tintColor }),
               let plain = rows.first(where: { $0.first?.tintColor != bar.tintColor }),
               tinted.count == plain.count, tinted.count == bar.items?.count, tinted.indices.contains(old),
-              let search = plain.last, let label = plain.first?.tintColor,
+              let label = plain.first?.tintColor,
               let selected = bar.selectedItem.flatMap({ bar.items?.firstIndex(of: $0) }) else { return }
+        let blue = Self.icon(of: tinted[selected])?.layer.superlayer?.filters
         paint(tinted[old], selected == old ? nil : label)
-        if old != plain.count - 1 { paint(search, selected == plain.count - 1 ? bar.tintColor : nil) }
+        let last = plain.count - 1
+        paint(plain[last], selected == last ? bar.tintColor : nil, blue)
+        if plain.indices.contains(left) { paint(plain[left], selected == left ? bar.tintColor : nil, blue) }
+        // Search's copy starts as one of the small bar's own button.
+        if let small = Self.smallSearch(in: bar) { paint(small, selected == last ? bar.tintColor : nil, blue) }
+        cover(Self.isGrowing(bar) && (selected == left || selected == last) ? [tinted[selected], plain[selected]] : [])
     }
 
-    private func paint(_ button: UIControl, _ color: UIColor?) {
-        guard let icon = button.subviews.lazy.compactMap({ $0 as? UIImageView }).first else { return }
-        if let color {
-            guard icon.tintColor != color else { return }
-            icon.tintColor = color
-            if !changed.contains(icon) { changed.append(icon) }
-        } else if let index = changed.firstIndex(of: icon) {
-            icon.tintColor = nil
-            changed.remove(at: index)
+    /// The colours add up on the glass: with an icon showing under the copy of it, the new tab's
+    /// was a pale cyan until the copy was gone. A copy doesn't take on the opacity of the layer it
+    /// is made from, which is how iOS hides the ones it knows of.
+    private func cover(_ buttons: [UIControl]) {
+        let icons = buttons.compactMap(Self.icon)
+        for icon in covered where !icons.contains(icon) { icon.layer.superlayer?.opacity = 1 }
+        for icon in icons { icon.layer.superlayer?.opacity = 0 }
+        covered = icons
+    }
+
+    private func paint(_ button: UIControl, _ color: UIColor?, _ filters: [Any]? = nil) {
+        guard let icon = Self.icon(of: button) else { return }
+        let index = changed.firstIndex { $0.icon === icon }
+        guard let color else {
+            if let index {
+                restore(icon, changed[index].filters)
+                changed.remove(at: index)
+            }
+            return
         }
+        if index == nil {
+            changed.append((icon, filters == nil ? nil : icon.layer.superlayer?.filters))
+            icon.tintColor = color
+        }
+        // Each time: iOS puts its own back halfway through.
+        if let filters { icon.layer.superlayer?.filters = filters }
+    }
+
+    private func restore(_ icon: UIImageView, _ filters: [Any]?) {
+        icon.tintColor = nil
+        if let filters { icon.layer.superlayer?.filters = filters }
+    }
+
+    /// The round button at the small bar's right, which stays in the bar out of sight.
+    private static func smallSearch(in bar: UITabBar) -> UIControl? {
+        func button(in view: UIView) -> UIControl? {
+            if let control = view as? UIControl, icon(of: control) != nil { return control }
+            return view.subviews.lazy.compactMap { button(in: $0) }.first
+        }
+        return bar.subviews.first { "\(type(of: $0))" == "_UITabBarAuxiliaryView" }.flatMap { button(in: $0) }
+    }
+
+    private static func icon(of button: UIControl) -> UIImageView? {
+        button.subviews.lazy.compactMap { $0 as? UIImageView }.first
     }
 
     /// iOS moves the growing bar's picture out of the bar, and leaves this in its place.
     private static func isGrowing(_ bar: UITabBar) -> Bool {
         bar.subviews.contains { "\(type(of: $0))" == "_UIReparentingView" }
+    }
+
+    /// The bar is a round button either side of the mini-player.
+    private static func isSmall(_ bar: UITabBar) -> Bool {
+        bar.subviews.contains { "\(type(of: $0))" == "_UITabBarAuxiliaryView" && !$0.isHidden }
     }
 
     /// Each row of two or more tab buttons, which iOS keeps in the order of the tabs.
