@@ -166,7 +166,7 @@ struct NowPlayingView: View {
                 // As one sheet with the title above it, up from below the cover and back down, as in
                 // Music. Any other distance and the queue's buttons cross the title (#83).
                 .offset(y: headerHeight + (expanded ? sweep : 0))
-                .animation(reduceMotion ? nil : .easeOut(duration: expanded ? 0.2 : 0.25)) {
+                .animation(reduceMotion ? nil : .easeOut(duration: expanded ? 0.12 : 0.18)) {
                     $0.opacity(expanded ? 0 : 1)
                 }
                 // It scrolls from the first moment, as in Music. Its buttons wait for it to arrive.
@@ -181,8 +181,8 @@ struct NowPlayingView: View {
                               y: expanded ? 12 + coverSpace / 2 : headerHeight / 2)
 
                 // One title under the cover and one beside the small cover. They travel between the
-                // two places on top of each other while one fades into the other, so that they look
-                // like a single one that changes size on its way, behind the cover.
+                // two places on top of each other, the one that goes fading out, heart and all, before
+                // the other fades in.
                 songLines(title: .title3.bold(), byline: .title3, isShown: expanded, indent: expanded ? 0 : 78, scale: expanded ? 1 : 0.8)
                     .frame(width: width, height: detailsHeight)
                     .position(x: width / 2, y: height - detailsHeight / 2 - (expanded ? 0 : sweep))
@@ -396,7 +396,7 @@ struct NowPlayingView: View {
             .transition(.opacity)
         }
         .animation(reduceMotion || player.isSkippingRapidly || !fadesBetweenSongs ? nil : .smooth(duration: 0.35), value: player.current?.id)
-        .animation(reduceMotion ? nil : .easeOut(duration: isShown ? 0.25 : 0.2)) {
+        .animation(reduceMotion ? nil : isShown ? .easeOut(duration: 0.2).delay(0.1) : .easeOut(duration: 0.12)) {
             $0.opacity(isShown ? 1 : 0)
         }
         .allowsHitTesting(isShown && !isPanelAnimating)
@@ -469,7 +469,7 @@ struct NowPlayingView: View {
     }
 
     private func movePanel(to next: Panel, transition: Int) {
-        let animation: Animation? = reduceMotion ? nil : .smooth(duration: 0.45)
+        let animation: Animation? = reduceMotion ? nil : .smooth(duration: 0.3)
         isPanelAnimating = !reduceMotion
         withAnimation(animation, completionCriteria: .logicallyComplete) {
             if next != .artwork { contentPanel = next }
