@@ -56,6 +56,9 @@ final class AppModel {
     /// The panel Now Playing should show when it next opens or is already open: the Mac's
     /// player bar and menu bar open lyrics and the queue directly.
     var requestedPanel: NowPlayingView.Panel?
+    /// What Now Playing showed last. It opens there again, as Music's does: lyrics left open are
+    /// still open after a while in the mini-player.
+    @ObservationIgnored var lastPanel = NowPlayingView.Panel.artwork
     /// The Mac's lyrics or queue beside the page, as Music shows them; nil when closed.
     var sidePanel: MacSidePanel?
     /// Profile and Settings, opened from Home or from the Mac's Settings menu item.

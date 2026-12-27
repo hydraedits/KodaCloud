@@ -106,7 +106,7 @@ struct RootView: View {
             playerWindow.close(animated: false)
             showsNowPlaying = false
         }
-        playerWindow.open(playerFlight, content: NowPlayingView(flight: playerFlight)
+        playerWindow.open(playerFlight, content: NowPlayingView(flight: playerFlight, panel: model.lastPanel)
             .environment(\.closeNowPlaying) { showsNowPlaying = false }
             .appEnvironment(model))
     }
