@@ -117,8 +117,60 @@ struct MiniPlayerHold: UIViewRepresentable {
             copy = nil
         }
 
-        /// The whole pill, drawn afresh, where the real one is.
-        private func lifted() -> UITargetedPreview? {
+        /// Puts the real pill back once the copy has come to rest over it.
+        ///
+        /// iOS drops the copy in on a spring of its own that goes a few points too far and returns.
+        /// Swapped on the way, the pill jumped. iOS says it is done only most of a second later, when
+        /// the page may be scrolling and the pill on its way to its small form.
+        private func takeOver() {
+            landing?.isEnabled = false
+            guard let pill = coveredPill, window != nil else { return showPill() }
+            let start = CACurrentMediaTime()
+            var rest = CGRect.null, stillSince = start
+            var wasSeen = false, hasSetOff = false
+            let link = UIUpdateLink(view: self)
+            link.addAction { [weak self, weak pill] link, _ in
+                guard let self, !self.isShown, self.coveredPill === pill else { return link.isEnabled = false }
+                let now = CACurrentMediaTime()
+                // iOS has the copy fall only a moment after it has said that the menu goes. Should it
+                // move the copy some other way one day, that takes it half a second.
+                var isDone = wasSeen || now - start > 0.5
+                if let shown = self.fallingCopy() {
+                    hasSetOff = hasSetOff || wasSeen && abs(shown.minY - rest.minY) > 0.15
+                    wasSeen = true
+                    if abs(shown.minY - rest.minY) > 0.15 || abs(shown.width - rest.width) > 0.15 || rest.isNull {
+                        rest = shown
+                        stillSince = now
+                    }
+                    isDone = hasSetOff && now - stillSince > 0.06 || now - start > 1
+                }
+                guard isDone else { return }
+                link.isEnabled = false
+                self.showPill()
+            }
+            link.requiresContinuousUpdates = true
+            link.isEnabled = true
+            landing = link
+        }
+        private var landing: UIUpdateLink?
+
+        /// Where the copy is on its way down. iOS shows it through a view of its own, the first of
+        /// two (the menu is the other), and the copy itself never moves.
+        private func fallingCopy() -> CGRect? {
+            guard let window, let base = window.layer.presentation() else { return nil }
+            func find(in view: UIView, named name: String, depth: Int) -> UIView? {
+                if "\(type(of: view))" == name { return view }
+                return depth == 0 ? nil : view.subviews.lazy.compactMap { find(in: $0, named: name, depth: depth - 1) }.first
+            }
+            guard let morph = window.subviews.lazy.filter({ "\(type(of: $0))" == "_UIMorphAnimationContainerView" })
+                    .compactMap({ find(in: $0, named: "MagicMorphView", depth: 10) }).first,
+                  let shown = morph.layer.presentation() else { return nil }
+            return shown.convert(shown.bounds, to: base)
+        }
+
+        /// The whole pill, drawn afresh, where the real one is: `pressed`, as large as the finger on
+        /// it has made it. At its size at rest, it shrank for a moment before it rose (#77).
+        private func lifted(pressed: Bool) -> UITargetedPreview? {
             guard let bar = PlayerCoverZoom.pill(), let window, let stage = window.rootViewController?.view else { return nil }
             let copy = UIHostingController(rootView: pill())
             copy.safeAreaRegions = []
@@ -136,8 +188,11 @@ struct MiniPlayerHold: UIViewRepresentable {
             let parameters = UIPreviewParameters()
             parameters.backgroundColor = .clear
             parameters.visiblePath = UIBezierPath(roundedRect: view.bounds, cornerRadius: view.bounds.height / 2)
-            let place = window.convert(CGPoint(x: bar.frame.midX, y: bar.frame.midY), to: stage)
-            return UITargetedPreview(view: view, parameters: parameters, target: UIPreviewTarget(container: stage, center: place))
+            let now = pressed ? PlayerCoverZoom.pressedPill() : nil
+            let place = window.convert(now?.center ?? CGPoint(x: bar.frame.midX, y: bar.frame.midY), to: stage)
+            let size = now?.scale ?? 1
+            return UITargetedPreview(view: view, parameters: parameters,
+                                     target: UIPreviewTarget(container: stage, center: place, transform: CGAffineTransform(scaleX: size, y: size)))
         }
 
         func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
@@ -147,7 +202,7 @@ struct MiniPlayerHold: UIViewRepresentable {
 
         func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configuration: UIContextMenuConfiguration,
                                     highlightPreviewForItemWithIdentifier identifier: any NSCopying) -> UITargetedPreview? {
-            guard let preview = lifted() else { return nil }
+            guard let preview = lifted(pressed: true) else { return nil }
             if let bar = PlayerCoverZoom.pill()?.view {
                 coveredPill = bar
                 Self.current = self
@@ -157,7 +212,7 @@ struct MiniPlayerHold: UIViewRepresentable {
         }
 
         func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configuration: UIContextMenuConfiguration,
-                                    dismissalPreviewForItemWithIdentifier identifier: any NSCopying) -> UITargetedPreview? { lifted() }
+                                    dismissalPreviewForItemWithIdentifier identifier: any NSCopying) -> UITargetedPreview? { lifted(pressed: false) }
 
         func contextMenuInteraction(_ interaction: UIContextMenuInteraction, willDisplayMenuFor configuration: UIContextMenuConfiguration,
                                     animator: (any UIContextMenuInteractionAnimating)?) {
@@ -169,14 +224,7 @@ struct MiniPlayerHold: UIViewRepresentable {
         func contextMenuInteraction(_ interaction: UIContextMenuInteraction, willEndFor configuration: UIContextMenuConfiguration,
                                     animator: (any UIContextMenuInteractionAnimating)?) {
             isShown = false
-            // iOS says the menu is gone most of a second after its card is back in place. The real
-            // pill takes over as it lands, and gives under it.
-            let pill = coveredPill
-            DispatchQueue.main.asyncAfter(deadline: .now() + (animator == nil ? 0 : 0.27)) { [weak self] in
-                guard let self, !self.isShown, self.coveredPill === pill else { return }
-                self.showPill()
-                PlayerCoverZoom.bounceBar()
-            }
+            if animator == nil { showPill() } else { takeOver() }
             guard let menu else { return }
             menu.delegate.contextMenuInteraction?(menu.interaction, willEndFor: configuration, animator: animator)
         }
@@ -189,14 +237,14 @@ struct MiniPlayerHold: UIViewRepresentable {
     }
 }
 
-/// The song over its menu, as Music has it: as wide as the menu, a larger cover than the pill's,
-/// small text, and a chevron to its album.
+/// The song over its menu, as Music has it: a little wider than the menu, a much larger cover than
+/// the pill's, small text, and a chevron to its album.
 private struct MiniPlayerCard: View {
     let song: Song
 
     var body: some View {
         HStack(spacing: 12) {
-            ArtworkView(artwork: song.artwork, size: 56, cornerRadius: 8)
+            ArtworkView(artwork: song.artwork, size: 72, cornerRadius: 10)
             VStack(alignment: .leading, spacing: 1) {
                 Text(song.title).font(.scaled(.subheadline).weight(.semibold)).lineLimit(1)
                 Text(song.artistLine).font(.scaled(.footnote)).foregroundStyle(.secondary).lineLimit(1)
@@ -204,8 +252,8 @@ private struct MiniPlayerCard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             Image(systemName: "chevron.right").font(.scaled(.footnote).weight(.semibold)).foregroundStyle(.tertiary)
         }
-        .padding(12)
-        .frame(width: 250)
+        .padding(14)
+        .frame(width: 290)
     }
 }
 #endif

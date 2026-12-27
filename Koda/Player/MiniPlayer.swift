@@ -5,7 +5,8 @@ import SwiftUI
 /// The bar above the tabs: what is playing, play/pause and skip. A tap opens Now Playing.
 ///
 /// When the tab bar shrinks on scroll the system moves the accessory inline
-/// beside it, where there is room for less, so the subtitle and skip go.
+/// beside it, where there is room for less, so skip goes. Nothing else changes: the pill is as tall
+/// there, and an artist's line that came and went moved the title up and down each time (#77).
 struct MiniPlayer: View {
     /// Where Now Playing's zoom source is, on the thumbnail.
     let zoom: Namespace.ID
@@ -16,6 +17,8 @@ struct MiniPlayer: View {
     @Environment(\.displayScale) private var scale
 
     private var isInline: Bool { placement == .inline }
+
+    static let coverSize: CGFloat = 30
 
     @State private var slide = MiniPlayerSlide()
 
@@ -28,13 +31,13 @@ struct MiniPlayer: View {
             HStack(spacing: 8) {
                 // The place of the cover, for the zoom.
                 Color.clear
-                    .frame(width: isInline ? 26 : 30, height: isInline ? 26 : 30)
+                    .frame(width: Self.coverSize, height: Self.coverSize)
                     .playerZoomThumbnail(in: zoom)
                     .overlay { cover }
-                MiniPlayerTitles(songs: songs, isInline: isInline, slide: slide)
+                MiniPlayerTitles(songs: songs, slide: slide)
                     .padding(.horizontal, -MiniPlayerTitles.fade)
                     // VoiceOver finds nothing in the views UIKit hosts there.
-                    .accessibilityRepresentation { MiniPlayerTitle(song: player.current, isInline: isInline) }
+                    .accessibilityRepresentation { MiniPlayerTitle(song: player.current) }
             }
             // Touches go to the layer behind, which the menu belongs to.
             .allowsHitTesting(false)
@@ -56,7 +59,7 @@ struct MiniPlayer: View {
         }
         // Music's inset: the artwork sits as far in from the pill's rounded end as the controls
         // at the other, never against the curve.
-        .padding(.leading, isInline ? 10 : 14)
+        .padding(.leading, 14)
         .padding(.trailing, 8)
         // Now Playing's card brings its own copy down with it as it closes (#77).
         .opacity(flight.isLanding ? 0 : 1)
@@ -80,9 +83,8 @@ struct MiniPlayer: View {
 
     /// Stays put while the titles slide, and fades over to the next song's.
     private var cover: some View {
-        let size: CGFloat = isInline ? 26 : 30
-        return ZStack {
-            ArtworkView(artwork: player.current?.artwork, size: size, cornerRadius: isInline ? 6 : 7)
+        ZStack {
+            ArtworkView(artwork: player.current?.artwork, size: Self.coverSize, cornerRadius: 7)
                 .id(player.current?.id)
                 .transition(.opacity)
         }
@@ -95,7 +97,7 @@ struct MiniPlayer: View {
         .task(id: [songs.after?.artwork, songs.before?.artwork]) {
             for artwork in [songs.after?.artwork, songs.before?.artwork] {
                 guard !Task.isCancelled, let url = artwork?.url(pixels: 120) else { continue }
-                _ = await ImagePipeline.shared.image(url, pixels: Int((size * scale).rounded(.up)))
+                _ = await ImagePipeline.shared.image(url, pixels: Int((Self.coverSize * scale).rounded(.up)))
             }
         }
     }
@@ -103,19 +105,61 @@ struct MiniPlayer: View {
 
 struct MiniPlayerTitle: View {
     let song: Song?
-    let isInline: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(song?.title ?? "Not Playing")
+            FadingLine { Text(song?.title ?? "Not Playing") }
                 .font(.scaled(.subheadline).weight(.semibold))
-                .lineLimit(1)
-            if !isInline, let artist = song?.artistLine {
-                Text(artist)
+            if let artist = song?.artistLine {
+                FadingLine { Text(artist) }
                     .font(.scaled(.caption))
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
             }
+        }
+    }
+}
+
+/// One line that fades out at the end of its space.
+///
+/// The mini-player's width changes with the tab bar's. Text cut short with dots is set anew for
+/// each width, so the end of every long title jumped as the bar shrank and grew. This is drawn
+/// once, whole, and only covered (#77).
+private struct FadingLine<Line: View>: View {
+    @ViewBuilder let line: Line
+
+    fileprivate static var fade: CGFloat { 12 }
+
+    var body: some View {
+        Row {
+            line
+                .lineLimit(1)
+                .fixedSize()
+                // Nothing to fade while it fits.
+                .padding(.trailing, Self.fade)
+                .frame(minWidth: 0, alignment: .leading)
+                .mask {
+                    HStack(spacing: 0) {
+                        // Letters reach out past their line.
+                        Color.black.padding(.vertical, -4).padding(.leading, -2)
+                        LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                            .frame(width: Self.fade)
+                            .padding(.vertical, -4)
+                    }
+                }
+        }
+    }
+
+    /// Lets the padding run out past the end, as nothing is drawn there.
+    private struct Row: Layout {
+        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+            let whole = subviews[0].sizeThatFits(.unspecified)
+            return CGSize(width: min(whole.width, proposal.width ?? .infinity), height: whole.height)
+        }
+
+        func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+            let whole = subviews[0].sizeThatFits(.unspecified).width
+            let width = whole - FadingLine.fade <= bounds.width ? whole : bounds.width
+            subviews[0].place(at: bounds.origin, proposal: .init(width: width, height: nil))
         }
     }
 }
@@ -132,13 +176,11 @@ struct MiniPlayerLine: View {
     var body: some View {
         HStack(spacing: 12) {
             HStack(spacing: 8) {
-                Color.clear.frame(width: isInline ? 26 : 30, height: isInline ? 26 : 30)
+                Color.clear.frame(width: MiniPlayer.coverSize, height: MiniPlayer.coverSize)
                     .overlay {
-                        if showsCover {
-                            ArtworkView(artwork: player.current?.artwork, size: isInline ? 26 : 30, cornerRadius: isInline ? 6 : 7)
-                        }
+                        if showsCover { ArtworkView(artwork: player.current?.artwork, size: MiniPlayer.coverSize, cornerRadius: 7) }
                     }
-                MiniPlayerTitle(song: player.current, isInline: isInline)
+                MiniPlayerTitle(song: player.current)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             Image(systemName: player.wantsToPlay ? "pause.fill" : "play.fill")
@@ -150,7 +192,7 @@ struct MiniPlayerLine: View {
                     .frame(width: 36, height: 36)
             }
         }
-        .padding(.leading, isInline ? 10 : 14)
+        .padding(.leading, 14)
         .padding(.trailing, 8)
         .frame(maxHeight: .infinity)
     }

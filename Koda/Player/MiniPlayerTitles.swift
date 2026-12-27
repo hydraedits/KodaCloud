@@ -18,7 +18,6 @@ struct MiniPlayerTitles: UIViewRepresentable {
     }
 
     let songs: Songs
-    let isInline: Bool
     let slide: MiniPlayerSlide
 
     /// How far the soft edges reach out on both sides of the titles.
@@ -32,7 +31,7 @@ struct MiniPlayerTitles: UIViewRepresentable {
 
     func updateUIView(_ strip: TitleStrip, context: Context) {
         slide.strip = strip
-        strip.show(songs, isInline: isInline)
+        strip.show(songs)
     }
 }
 
@@ -45,7 +44,6 @@ final class MiniPlayerSlide {
 final class TitleStrip: UIView {
     private struct Cell {
         var song: Song?
-        var isInline: Bool
         let view: UIView & UIContentView
     }
 
@@ -60,8 +58,11 @@ final class TitleStrip: UIView {
     private var motion = 0
     /// The slide has been let go of but the player hasn't been told yet.
     private var isChanging = false
-    private var latest: (songs: MiniPlayerTitles.Songs, isInline: Bool)?
-    private let edges = CAGradientLayer()
+    private var latest: MiniPlayerTitles.Songs?
+    /// The titles either side are in sight only while they slide. Always there, the next one showed
+    /// beside the play button as the pill grew, before its own place had moved out (#77).
+    private var isSliding = false { didSet { showNeighbours() } }
+    private let edges = SoftEdges()
     /// Without it iOS lets a finger's 120 Hz go after about half a second.
     private var fullRate: UIUpdateLink?
 
@@ -72,44 +73,45 @@ final class TitleStrip: UIView {
         isUserInteractionEnabled = false
         rail.layer.anchorPoint = .zero
         addSubview(rail)
-        edges.startPoint = CGPoint(x: 0, y: 0.5)
-        edges.endPoint = CGPoint(x: 1, y: 0.5)
-        edges.colors = [UIColor.clear, .black, .black, .clear].map(\.cgColor)
-        layer.mask = edges
+        mask = edges
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func show(_ songs: MiniPlayerTitles.Songs, isInline: Bool) {
-        latest = (songs, isInline)
+    func show(_ songs: MiniPlayerTitles.Songs) {
+        latest = songs
         guard !isChanging else { return }
-        set(songs.before, at: place - 1, isInline: isInline, hides: true)
-        set(songs.current, at: place, isInline: isInline, hides: false)
-        set(songs.after, at: place + 1, isInline: isInline, hides: true)
+        set(songs.before, at: place - 1, hides: true)
+        set(songs.current, at: place, hides: false)
+        set(songs.after, at: place + 1, hides: true)
         for key in cells.keys where abs(key - place) > 1 { cells.removeValue(forKey: key)?.view.removeFromSuperview() }
+        showNeighbours()
     }
 
-    private func set(_ song: Song?, at place: Int, isInline: Bool, hides: Bool) {
+    private func showNeighbours() {
+        for (key, cell) in cells { cell.view.isHidden = key != place && !isSliding }
+    }
+
+    private func set(_ song: Song?, at place: Int, hides: Bool) {
         // With no song at all the bar still says so.
         guard song != nil || !hides else {
             cells.removeValue(forKey: place)?.view.removeFromSuperview()
             return
         }
         let title = UIHostingConfiguration {
-            MiniPlayerTitle(song: song, isInline: isInline).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            MiniPlayerTitle(song: song).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         }.margins(.all, 0)
         if var cell = cells[place] {
-            if cell.song != song || cell.isInline != isInline {
+            if cell.song != song {
                 cell.view.configuration = title
                 cell.song = song
-                cell.isInline = isInline
                 cells[place] = cell
             }
         } else {
             let view = title.makeContentView()
             view.backgroundColor = .clear
-            cells[place] = Cell(song: song, isInline: isInline, view: view)
+            cells[place] = Cell(song: song, view: view)
             UIView.performWithoutAnimation {
                 rail.addSubview(view)
                 lay(view, at: place)
@@ -127,12 +129,8 @@ final class TitleStrip: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         guard edges.frame != bounds else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
         edges.frame = bounds
-        let part = NSNumber(value: Double(MiniPlayerTitles.fade / max(bounds.width, 1)))
-        edges.locations = [0, part, NSNumber(value: 1 - part.doubleValue), 1]
-        CATransaction.commit()
+        edges.layoutIfNeeded()
         for (place, cell) in cells { lay(cell.view, at: place) }
         move(to: offset)
     }
@@ -146,6 +144,7 @@ final class TitleStrip: UIView {
 
     func take() {
         motion += 1
+        isSliding = true
         let shown = rail.layer.presentation()?.affineTransform().tx ?? rail.transform.tx
         rail.layer.removeAllAnimations()
         caught = shown + CGFloat(place) * stride
@@ -187,6 +186,7 @@ final class TitleStrip: UIView {
             self.move(to: 0)
         } completion: { [weak self] _ in
             guard let self, self.motion == id else { return }
+            self.isSliding = false
             self.fullRate?.isEnabled = false
             self.fullRate = nil
         }
@@ -199,8 +199,48 @@ final class TitleStrip: UIView {
             guard let self else { return }
             self.isChanging = false
             // The new songs come with the bar's next update; this is for a change that made none.
-            DispatchQueue.main.async { if let latest = self.latest { self.show(latest.songs, isInline: latest.isInline) } }
+            DispatchQueue.main.async { if let latest = self.latest { self.show(latest) } }
         }
+    }
+}
+
+/// Lets the titles fade in and out at the ends. Made of views, so that it keeps up with the pill as
+/// iOS animates its width; a mask of its own layer was at the new width at once.
+private final class SoftEdges: UIView {
+    private final class Fade: UIView {
+        override class var layerClass: AnyClass { CAGradientLayer.self }
+
+        init(_ colors: [UIColor]) {
+            super.init(frame: .zero)
+            guard let layer = layer as? CAGradientLayer else { return }
+            layer.startPoint = CGPoint(x: 0, y: 0.5)
+            layer.endPoint = CGPoint(x: 1, y: 0.5)
+            layer.colors = colors.map(\.cgColor)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    }
+
+    private let leading = Fade([.clear, .black])
+    private let middle = UIView()
+    private let trailing = Fade([.black, .clear])
+
+    init() {
+        super.init(frame: .zero)
+        middle.backgroundColor = .black
+        for part in [leading, middle, trailing] { addSubview(part) }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let fade = min(MiniPlayerTitles.fade, bounds.width / 2)
+        leading.frame = CGRect(x: 0, y: 0, width: fade, height: bounds.height)
+        middle.frame = CGRect(x: fade, y: 0, width: bounds.width - 2 * fade, height: bounds.height)
+        trailing.frame = CGRect(x: bounds.width - fade, y: 0, width: fade, height: bounds.height)
     }
 }
 

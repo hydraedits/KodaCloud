@@ -173,16 +173,15 @@ struct NowPlayingView: View {
                     .position(x: expanded ? width / 2 : 32,
                               y: expanded ? 12 + coverSpace / 2 : headerHeight / 2)
 
-                // One persistent header keeps the heart and text together on reversals.
-                // Its typography, position and fade follow the same panel transaction.
-                songLines(title: expanded ? .title3.bold() : .headline,
-                          byline: expanded ? .title3 : .subheadline)
-                    .modifier(PlayerDetailsFade(progress: expanded ? 0 : 1))
-                    .frame(width: max(0, width - (expanded ? 0 : 78)), height: detailsHeight)
-                    .position(x: (width + (expanded ? 0 : 78)) / 2,
-                              y: expanded ? height - detailsHeight / 2 : headerHeight / 2)
-                    .allowsHitTesting(!isPanelAnimating)
-                    .accessibilityHidden(isPanelAnimating)
+                // One title under the cover and one beside the small cover. Each stays where it is and
+                // gives way to the other, as in Music. A single one that travelled between the two ran
+                // ahead of the cover and through the queue's buttons and songs on its way (#83).
+                songLines(title: .title3.bold(), byline: .title3, isShown: expanded)
+                    .frame(width: width, height: detailsHeight)
+                    .position(x: width / 2, y: height - detailsHeight / 2)
+                songLines(title: .headline, byline: .subheadline, isShown: !expanded)
+                    .frame(width: max(0, width - 78), height: detailsHeight)
+                    .position(x: (width + 78) / 2, y: headerHeight / 2)
 
                 // Keep hit testing independent of the floating cover's matched transform.
                 Button { setPanel(.artwork) } label: {
@@ -354,25 +353,25 @@ struct NowPlayingView: View {
     }
 
     private var titleRow: some View {
-        songLines(title: .title3.bold(), byline: .title3)
+        songLines(title: .title3.bold(), byline: .title3, isShown: true)
     }
 
     /// The byline: one artist opens at a tap, several offer a choice.
-    private func artistButton(font: Font) -> some View {
+    private func artistButton(font: Font, isShown: Bool) -> some View {
         ArtistLinks(line: player.current?.artistLine ?? "", artists: player.current?.artists ?? [], open: { app.open(.artist($0)) }) {
-            MarqueeText(text: player.current?.artistLine ?? "", font: font)
+            MarqueeText(text: player.current?.artistLine ?? "", font: font, isStill: !isShown)
                 .foregroundStyle(.white.opacity(0.7))
         }
     }
 
     /// Title, byline and like button. A new song's lines fade in over the last one's, and
     /// lines too long to fit scroll sideways, as in Music.
-    private func songLines(title: Font, byline: Font) -> some View {
+    private func songLines(title: Font, byline: Font, isShown: Bool) -> some View {
         ZStack {
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    MarqueeText(text: player.current?.title ?? "", font: title)
-                    artistButton(font: byline)
+                    MarqueeText(text: player.current?.title ?? "", font: title, isStill: !isShown)
+                    artistButton(font: byline, isShown: isShown)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if let song = player.current {
@@ -383,6 +382,13 @@ struct NowPlayingView: View {
             .transition(.opacity)
         }
         .animation(reduceMotion || player.isSkippingRapidly ? nil : .smooth(duration: 0.35), value: player.current?.id)
+        // The one that goes is gone before the cover or the queue comes over it, and the other waits
+        // for them to pass.
+        .animation(reduceMotion ? nil : isShown ? .easeOut(duration: 0.2).delay(0.1) : .easeOut(duration: 0.1)) {
+            $0.opacity(isShown ? 1 : 0)
+        }
+        .allowsHitTesting(isShown && !isPanelAnimating)
+        .accessibilityHidden(!isShown || isPanelAnimating)
     }
 
     /// Lyrics, AirPlay and the queue, as plain symbols like the transport above them, each
@@ -454,21 +460,6 @@ struct NowPlayingView: View {
             guard transition == panelTransition else { return }
             isPanelAnimating = false
         }
-    }
-}
-
-/// Fade the travelling header gently through the middle of its movement. Keeping one
-/// layer avoids overlapping copies of the title and heart when the direction reverses.
-private struct PlayerDetailsFade: AnimatableModifier {
-    var progress: Double
-
-    var animatableData: Double {
-        get { progress }
-        set { progress = newValue }
-    }
-
-    func body(content: Content) -> some View {
-        content.opacity(0.7 + 0.3 * cos(progress * 2 * .pi))
     }
 }
 

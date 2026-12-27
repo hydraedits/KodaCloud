@@ -76,6 +76,17 @@ enum PlayerCoverZoom {
         return (bar.outermost, bar.frame)
     }
 
+    /// Where the mini-player is drawn right now. Its glass swells under a finger, by some 3 %.
+    static func pressedPill() -> (scale: CGFloat, center: CGPoint)? {
+        guard let thumbnail, let window = thumbnail.window, let base = window.layer.presentation(),
+              let shown = thumbnail.layer.presentation(), thumbnail.bounds.width > 0 else { return nil }
+        let rest = thumbnail.convert(thumbnail.bounds, to: window)
+        let now = shown.convert(shown.bounds, to: base)
+        let bar = barFrame(around: thumbnail, in: window)
+        let scale = now.width / rest.width
+        return (scale, CGPoint(x: now.midX + (bar.midX - rest.midX) * scale, y: now.midY + (bar.midY - rest.midY) * scale))
+    }
+
     /// The tabs as they were when a finger last came down on the mini-player.
     ///
     /// Taking a picture waits for the renderer, 10 to 240 ms when that is busy. It used to be taken
@@ -118,19 +129,6 @@ enum PlayerCoverZoom {
     private static func tabBarController(in controller: UIViewController) -> UITabBarController? {
         if let tabs = controller as? UITabBarController { return tabs }
         return controller.children.lazy.compactMap { tabBarController(in: $0) }.first
-    }
-
-    /// Gives the whole mini-player a small push down and lets it spring back, as its menu drops
-    /// into it. Its glass isn't among its views, but goes wherever the outermost of them is moved.
-    static func bounceBar() {
-        guard !UIAccessibility.isReduceMotionEnabled, let bar = barView() else { return }
-        UIView.animate(withDuration: 0.12, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
-            bar.transform = CGAffineTransform(translationX: 0, y: 6).scaledBy(x: 0.975, y: 0.975)
-        } completion: { _ in
-            UIView.animate(springDuration: 0.4, bounce: 0.45, options: [.allowUserInteraction]) {
-                bar.transform = .identity
-            }
-        }
     }
 
     private static func barViews(around thumbnail: UIView, in window: UIWindow) -> (outermost: UIView, frame: CGRect) {
@@ -595,8 +593,10 @@ final class PlayerArtworkFlight {
             self.settle()
         }
         let small = PlayerCoverZoom.origin
-        guard !UIAccessibility.isReduceMotionEnabled, let view = player.viewIfLoaded,
-              let window = view.window, window.bounds == PlayerCoverZoom.sourceBounds else { return }
+        guard !UIAccessibility.isReduceMotionEnabled, let view = player.viewIfLoaded else { return }
+        // Whether or not there is a cover to fly, and from the page's very first frame.
+        Self.holdBack(view, for: 0.15)
+        guard let window = view.window, window.bounds == PlayerCoverZoom.sourceBounds else { return }
         let large = view.convert(target, to: window)
         guard small.width > 0, large.width > small.width, window.bounds.intersects(small),
               let cover = makeCover(size: large.size) else { return }
@@ -633,6 +633,8 @@ final class PlayerArtworkFlight {
             CATransaction.commit()
         }
         place(0)
+        // Until the card is seen to set off, below.
+        Self.holdBack(view, for: 0.6)
         window.addSubview(moving)
         isMoving = true
         let link = UIUpdateLink(view: moving)
@@ -644,7 +646,7 @@ final class PlayerArtworkFlight {
                 var progress: CGFloat?
                 if let shown = card?.presentation(), let base = window.layer.presentation() {
                     // A frame after the card first moves, when the bar has left the tabs for it.
-                    if isGrowing { self.restTabs(covered: 1 - shown.convert(shown.bounds, to: base).minY / barTop) } else { Self.holdBack(view) }
+                    if isGrowing { self.restTabs(covered: 1 - shown.convert(shown.bounds, to: base).minY / barTop) } else { Self.holdBack(view, for: 0.1) }
                     isGrowing = true
                     // Past 1 for a moment as the spring settles, as the card is.
                     progress = max(1 - shown.convert(shown.bounds, to: base).minY / barTop, 0)
@@ -656,7 +658,10 @@ final class PlayerArtworkFlight {
                     // frames, as building the player can hold up the first one, and a cover
                     // that set off by the clock then jumped back to the card.
                     framesWaited += 1
-                    if framesWaited > 24 { leftAlone = CACurrentMediaTime() }
+                    if framesWaited > 24 {
+                        leftAlone = CACurrentMediaTime()
+                        view.layer.removeAnimation(forKey: "holdBack")
+                    }
                 }
                 guard let progress else { return }
                 place(progress)
@@ -701,14 +706,15 @@ final class PlayerArtworkFlight {
     /// iOS shows a copy of the page in the card, in the window below, and hides the page itself.
     /// But the hiding reaches the screen on its own, a frame or two after the page if the app is
     /// busy: the whole player showed for up to 30 ms before it grew out of the mini-player (#77).
+    /// Held back only once the card was seen to move, it could still show in the frame before.
     ///
     /// Only the page may be held back, not the views around it: the card is drawn from those, and
     /// hiding them left the cover to fly alone for 0.1 s before a nearly full-size player popped in.
-    private static func holdBack(_ page: UIView) {
+    private static func holdBack(_ page: UIView, for duration: Double) {
         let hold = CABasicAnimation(keyPath: "opacity")
         hold.fromValue = 0
         hold.toValue = 0
-        hold.duration = 0.1
+        hold.duration = duration
         page.layer.add(hold, forKey: "holdBack")
     }
 

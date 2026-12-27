@@ -191,7 +191,7 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
         flight.carryCover(in: stage, of: player)
         if let landing = PlayerCoverZoom.landing(in: window) {
             func draw(_ style: UIUserInterfaceStyle) -> UIHostingController<AnyView> {
-                let line = UIHostingController(rootView: flight.line(Self.isInline(landing.thumbnail)))
+                let line = UIHostingController(rootView: flight.line(Self.isInline(landing.bar, in: window)))
                 line.safeAreaRegions = []
                 line.overrideUserInterfaceStyle = style
                 line.view.backgroundColor = .clear
@@ -236,8 +236,8 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
         return true
     }
 
-    /// Whether the mini-player with this thumbnail is the small one between the tab bar's buttons.
-    private static func isInline(_ thumbnail: CGRect) -> Bool { thumbnail.width < 28 }
+    /// Whether this mini-player is the small one between the tab bar's buttons, each as wide as it is tall.
+    private static func isInline(_ bar: CGRect, in window: UIWindow) -> Bool { bar.width < window.bounds.width - 2.5 * bar.height }
 
     private func endFullRate() {
         fullRate?.isEnabled = false
@@ -549,7 +549,7 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
                 guard let flight, let window, flight.landingCard === carrier else { return link.isEnabled = false }
                 guard let now = PlayerCoverZoom.landing(in: window),
                       abs(now.bar.minY - goal.bar.minY) + abs(now.bar.minX - goal.bar.minX) + abs(now.bar.width - goal.bar.width) > 1 else { return }
-                let wasInline = Self.isInline(goal.thumbnail), isInline = Self.isInline(now.thumbnail)
+                let wasInline = Self.isInline(goal.bar, in: window), isInline = Self.isInline(now.bar, in: window)
                 goal = now
                 UIView.animate(springDuration: Self.response, bounce: 0, options: [.allowUserInteraction]) {
                     carrier.transform = CGAffineTransform(translationX: 0, y: now.bar.minY)
