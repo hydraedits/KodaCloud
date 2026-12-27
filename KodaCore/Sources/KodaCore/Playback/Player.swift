@@ -262,6 +262,11 @@ public final class Player {
     var streamRewriter: ((ResolvedStream) -> ResolvedStream)?
     /// Other catalogues share this player's queue and native system controls.
     @ObservationIgnored public var externalStream: (@MainActor (Song, StreamQuality) async throws -> ResolvedStream)?
+    /// The same recording from elsewhere, for a song YouTube age-restricts. Gets the length YouTube gave.
+    @ObservationIgnored public var ageRestrictedStream: (@MainActor (Song, StreamQuality) async throws -> ResolvedStream)?
+    /// Songs whose audio came from there or as the signed-in account, by id: never kept as a
+    /// file, and no fault of the anonymous identity when they fail.
+    @ObservationIgnored private var playingElsewhere: Set<String> = []
     private var generation = 0
     @ObservationIgnored private var preparations: [UUID: QueuePreparation] = [:]
     @ObservationIgnored private var currentLookup: Task<ResolvedStream, Error>?
@@ -819,6 +824,10 @@ public final class Player {
         case .unplayable:
             // A verdict on this video; the rest of the queue is fine.
             skipBroken(item, message: "This song isn't available")
+        case .accountAudioUnavailable:
+            skipBroken(item, message: "YouTube couldn't deliver this recording. Try again.")
+        case .ageRestricted:
+            skipBroken(item, message: "YouTube age-restricts this song, and Koda couldn't play it with your account or find the artist's upload on SoundCloud.")
         case .botCheck:
             phase = .failed("YouTube is refusing playback right now. Try again in a little while.")
             isBuffering = false
@@ -1020,11 +1029,29 @@ public final class Player {
             return try await externalStream(song, quality)
         }
         if let file = audioStore?.completeStream(song.id) { return file }
-        var stream = try await music.stream(for: song.id, quality: quality)
+        var stream: ResolvedStream
+        do {
+            stream = try await music.stream(for: song.id, quality: quality)
+        } catch let error as MusicError {
+            let length: TimeInterval?
+            switch error {
+            case .ageRestricted(let seconds), .accountAudioUnavailable(let seconds): length = seconds
+            default: throw error
+            }
+            try Task.checkCancellation()
+            guard let ageRestrictedStream else { throw error }
+            var known = song
+            known.duration = length ?? song.duration
+            do { stream = try await ageRestrictedStream(known, quality) }
+            catch SoundCloudError.noMatch { throw error }
+            playingElsewhere.insert(song.id)
+            return stream
+        }
+        if stream.requiresAccount { playingElsewhere.insert(song.id) } else { playingElsewhere.remove(song.id) }
         try Task.checkCancellation()
         // AVAudioMix needs the progressive asset. Keep the original path for
         // effects, on Wi-Fi, for downloads, and as a one-time recovery path.
-        if useIndex, meteredConnection() || lowDataMode(), !usesChannels,
+        if useIndex, !stream.containsVideo, meteredConnection() || lowDataMode(), !usesChannels,
            !stream.isHLS, !stream.url.isFileURL, streamRewriter == nil {
             stream.indexedPlaylist = await IndexedAudio.load(stream)
             try Task.checkCancellation()
@@ -1039,7 +1066,7 @@ public final class Player {
         if let playlist = stream.indexedPlaylist {
             asset = IndexedAudio.asset(playlist: playlist, userAgent: stream.userAgent)
             AutoMixLog.note("queue indexed AAC preparing=\(preparing)")
-        } else if !stream.isHLS, !song.isSoundCloud, !stream.url.isFileURL, cachesWhileStreaming, !stream.isDataSaver, streamRewriter == nil, let audioStore,
+        } else if !stream.requiresAccount, !stream.isHLS, !song.isSoundCloud, !playingElsewhere.contains(song.id), !stream.url.isFileURL, cachesWhileStreaming, !stream.isDataSaver, streamRewriter == nil, let audioStore,
            let loader = CachingLoader(stream: stream, song: song, store: audioStore, preparing: preparing, metered: meteredConnection()) {
             asset = loader.makeAsset()
         } else {
@@ -1979,7 +2006,8 @@ public final class Player {
         // A whole file that fails to play is damaged; it is fetched again rather than retried.
         if !stalled, audioStore?.entry(current.song.id)?.isComplete == true { audioStore?.discard(current.song.id) }
         Task {
-            if !stalled, !current.song.isSoundCloud { await music.streamFailed(current.song.id) }
+            // Nothing YouTube served failed, so its identity isn't at fault.
+            if !stalled, !current.song.isSoundCloud, !playingElsewhere.contains(current.song.id) { await music.streamFailed(current.song.id) }
             guard token == generation, queue.current?.id == id else { return }
             loadCurrent(at: seconds)
         }

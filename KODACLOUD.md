@@ -22,6 +22,8 @@ SoundCloud's Like timestamp can distinguish a new Like made there after an Unlik
 
 ## Search and playback
 
+If YouTube asks for age verification, KodaCloud requests the selected recording with the active YouTube account. YouTube decides whether the account can play it. If YouTube approves the recording but its audio file fails, KodaCloud can play the audio from the same recording’s combined MP4. This can use more mobile data. Account-only streams are unavailable for download. SoundCloud fallback still requires the same recording from the artist. A different remaster, remix or preview is skipped.
+
 On iPhone, tap the mini-player to expand Now Playing. Drag down to return or reverse the drag to stay in Now Playing. The cover moves between the two sizes when the image is cached and both positions are available. Reduce Motion uses the system transition.
 
 On iPhone, album, artist and playlist pages zoom from the selected cover in Home, Library and Search. While details load, these pages show the cover and title above lightweight placeholder rows. With Reduce Motion enabled or when browsing inside Profile and Settings sheets, these pages use standard navigation. The interrupted zoom uses an optional UIKit setting that can change with iOS. Fast swipe-back behavior needs a physical phone check after system updates.

@@ -7,6 +7,11 @@ public enum MusicError: Error, Sendable, Equatable {
     case badResponse(Int)
     /// A verdict on the video itself: removed, private, region-blocked.
     case unplayable(String?)
+    /// YouTube wants the viewer's age. Not the bot check: a fresh identity gets the same answer.
+    /// Carries the video's length when YouTube gave it, to match the recording elsewhere.
+    case ageRestricted(TimeInterval?)
+    /// YouTube authorized this recording but supplied no usable audio for this device.
+    case accountAudioUnavailable(TimeInterval?)
     /// The bot check refused even a fresh identity; another one will not help right now.
     case botCheck
     /// An account call with no session, or one YouTube answered as signed out.
@@ -47,6 +52,15 @@ struct InnerTube: Sendable {
     /// carries the account (and is signed for www.youtube.com), so Home is the account's own.
     func web(_ endpoint: String, _ payload: [String: Any], signing: Signing = .ifSignedIn) async throws -> JSON {
         try await call(.web, endpoint, payload, signing: signing)
+    }
+
+    /// The active account's own answer for an age-restricted song, with the site's "I understand and
+    /// wish to proceed". Whether the account is old enough stays YouTube's decision.
+    func accountPlayer(_ videoId: String, timestamp: Int) async throws -> JSON {
+        var payload = HistoryPing.playerPayload(videoId: videoId, cpn: HistoryPing.cpn(), signatureTimestamp: timestamp)
+        payload["contentCheckOk"] = true
+        payload["racyCheckOk"] = true
+        return try await call(.music, "player", payload, signing: .required)
     }
 
     private func call(_ site: Site, _ endpoint: String, _ payload: [String: Any], signing: Signing) async throws -> JSON {
@@ -159,7 +173,7 @@ public final class YouTubeMusic: Sendable {
         let identity = VisitorIdentity(session: session, suite: defaultsSuite)
         self.accounts = accounts
         api = InnerTube(session: session, identity: identity, accounts: accounts)
-        streams = StreamResolver(session: session, identity: identity)
+        streams = StreamResolver(api: api, identity: identity)
         signatures = PlayerSignatureTimestamp(session: session, suite: defaultsSuite)
     }
 
