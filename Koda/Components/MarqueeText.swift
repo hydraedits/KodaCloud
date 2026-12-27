@@ -117,10 +117,14 @@ struct MarqueeText: View {
         }
         var still = Transaction()
         still.disablesAnimations = true
-        withTransaction(still) {
-            offset = 0
-            pass += 1
-            isScrolling = false
+        // At its start already, it is left alone: a new line made while the player's titles are on
+        // their way stood where they were going, ahead of the heart beside it.
+        if offset != 0 || isScrolling {
+            withTransaction(still) {
+                offset = 0
+                pass += 1
+                isScrolling = false
+            }
         }
         guard overflows, !isStill else { return }
         let distance = textWidth + Marquee.gap
