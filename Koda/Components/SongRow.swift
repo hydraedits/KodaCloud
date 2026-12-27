@@ -126,7 +126,8 @@ struct SongPreview: View {
 }
 
 /// The card over a menu, as in Music: a small cover, the name and who it is by, as wide as the menu.
-/// With the cover large instead, the menu under it had no room and had to be scrolled.
+/// With the cover large instead, the menu under it had no room and had to be scrolled. A long name
+/// goes on over more lines: this is where to read what the row or the mini-player cut short.
 struct MenuCard: View {
     let title: String
     let subtitle: String?
@@ -139,11 +140,13 @@ struct MenuCard: View {
         HStack(spacing: 12) {
             ArtworkView(artwork: artwork, size: 72, cornerRadius: 10, circle: isArtist)
             VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.scaled(.subheadline).weight(.semibold)).lineLimit(1)
+                Text(title).font(.scaled(.subheadline).weight(.semibold))
                 if let subtitle, !subtitle.isEmpty {
-                    Text(subtitle).font(.scaled(.footnote)).foregroundStyle(.secondary).lineLimit(1)
+                    Text(subtitle).font(.scaled(.footnote)).foregroundStyle(.secondary)
                 }
             }
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             if opens {
                 Image(systemName: "chevron.right").font(.scaled(.footnote).weight(.semibold)).foregroundStyle(.tertiary)
