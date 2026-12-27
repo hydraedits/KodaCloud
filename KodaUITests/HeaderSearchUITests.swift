@@ -4,8 +4,9 @@ import UIKit
 final class HeaderSearchUITests: XCTestCase {
     override func setUpWithError() throws { continueAfterFailure = false }
 
-    @MainActor private func launch() -> XCUIApplication {
+    @MainActor private func launch(snow: Bool = true) -> XCUIApplication {
         let app = XCUIApplication()
+        if !snow { app.launchArguments += ["-koda.festive.snow", "<false/>"] }
         app.launchEnvironment["KODA_UI_SMOKE"] = "1"
         app.launchEnvironment["KODA_PROFILE_DIAGNOSTICS"] = "1"
         app.launch()
@@ -418,7 +419,8 @@ final class HeaderSearchUITests: XCTestCase {
     /// A toolbar row is still on screen after it leaves the navigation bar.
     /// Sample its ink under the status bar, beyond the old one-row removal threshold.
     @MainActor func testHeadersContinueDrawingThroughStatusBar() throws {
-        let app = launch()
+        // A snowflake in the strip outshone the heading.
+        let app = launch(snow: false)
         for (tab, titleID, anchorName) in [("Library", "root.title.Library", "Liked Songs"),
                                            ("Search", "root.title.Search", "Category 1")] {
             select(tab, in: app)
