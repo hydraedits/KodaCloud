@@ -27,7 +27,7 @@ private final class TouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelega
 }
 
 /// Keeps the tab icons' colour in step with their labels when the tab is changed while the bar is
-/// still growing back from its small form.
+/// still growing back from its small form, and Search's from showing twice.
 ///
 /// For the 0.9 s that takes, iOS shows two of the icons as live copies: the tab the bar had shrunk
 /// to, copied from the tinted icon under the selection lens, and Search, copied from the plain one.
@@ -36,6 +36,9 @@ private final class TouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelega
 /// The originals can take the colour that belongs in the copy meanwhile, and are kept out of sight.
 /// Shrunk on Search, it is the other way round: Search is copied from the tinted icon, and the tab
 /// before it from the plain one.
+///
+/// iOS hides the icons its copies stand for, all but the full bar's Search: that was there beside
+/// the copy of it, as a second magnifying glass, each time the bar grew or shrank. It is hidden here.
 ///
 /// Small, the bar is a round button either side of the mini-player. iOS dims the icon of the one
 /// that is touched and lights its glass up white, and gives it its colour only once the bar is on
@@ -91,6 +94,7 @@ final class GrowingTabIcons {
     private var changed: [Painted] = []
     /// The icons taken away from under a copy of the same colour.
     private var covered: [UIImageView] = []
+    private var cover: UIUpdateLink?
     /// The tab other than Search that was last open: the small bar's left button.
     private var left = 0
     private var press: UIUpdateLink?
@@ -117,6 +121,13 @@ final class GrowingTabIcons {
                 self.tabChanged(from: index, in: bar)
             }
         }
+        // Only along with what is drawn anyway, until there is something to put back.
+        let link = UIUpdateLink(view: bar)
+        link.addAction(to: .beforeCATransactionCommit) { [weak self, weak bar] _, _ in
+            MainActor.assumeIsolated { if let bar { self?.coverCopied(in: bar) } }
+        }
+        link.isEnabled = true
+        cover = link
     }
 
     /// A finger came down on the bar, or, with nil, left it.
@@ -209,8 +220,6 @@ final class GrowingTabIcons {
     private func finish() {
         for painted in changed { restore(painted) }
         changed = []
-        for icon in covered { icon.layer.superlayer?.opacity = 1 }
-        covered = []
         growth?.isEnabled = false
         growth = nil
     }
@@ -230,17 +239,29 @@ final class GrowingTabIcons {
         if plain.indices.contains(left) { paint(plain[left], selected == left ? bar.tintColor : nil, blue) }
         // Search's copy starts as one of the small bar's own button.
         if let small = Self.smallSearch(in: bar) { paint(small, selected == last ? bar.tintColor : nil, blue) }
-        cover(Self.isGrowing(bar) && (selected == left || selected == last) ? [tinted[selected], plain[selected]] : [])
+        coverCopied(in: bar)
     }
 
+    /// Search always. The other copied tab only once its copy has had to change colour, with the
+    /// tab: until then iOS hides the right one itself.
+    ///
     /// The colours add up on the glass: with an icon showing under the copy of it, the new tab's
     /// was a pale cyan until the copy was gone. A copy doesn't take on the opacity of the layer it
     /// is made from, which is how iOS hides the ones it knows of.
-    private func cover(_ buttons: [UIControl]) {
-        let icons = buttons.compactMap(Self.icon)
+    private func coverCopied(in bar: UITabBar) {
+        var icons: [UIImageView] = []
+        if Self.isGrowing(bar) {
+            let rows = Self.rows(in: bar).filter { $0.count == bar.items?.count }
+            icons = rows.compactMap { $0.last.flatMap(Self.icon) }
+            if growth != nil, let selected = bar.selectedItem.flatMap({ bar.items?.firstIndex(of: $0) }), selected == left {
+                icons += rows.compactMap { Self.icon(of: $0[selected]) }
+            }
+        } else if covered.isEmpty { return }
         for icon in covered where !icons.contains(icon) { icon.layer.superlayer?.opacity = 1 }
         for icon in icons { icon.layer.superlayer?.opacity = 0 }
         covered = icons
+        // Nothing need be drawn when the bar is done, and they have to come back then.
+        if cover?.requiresContinuousUpdates == icons.isEmpty { cover?.requiresContinuousUpdates = !icons.isEmpty }
     }
 
     private func paint(_ button: UIControl, _ color: UIColor?, _ filters: [Any]? = nil) {
