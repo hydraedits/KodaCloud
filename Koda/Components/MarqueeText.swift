@@ -40,7 +40,7 @@ nonisolated enum Marquee {
 struct MarqueeText: View {
     let text: String
     var font: Font
-    /// Out of sight, and at its start again when it comes back.
+    /// On its way out of sight. It scrolls on until it is, and is at its start when it comes back.
     var isStill = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -48,6 +48,9 @@ struct MarqueeText: View {
     @State private var boxWidth: CGFloat = 0
     @State private var offset: CGFloat = 0
     @State private var isScrolling = false
+    /// Every return to the start is a line of its own. One that was still on its way kept what was
+    /// left of its motion on top of the new place, and stood far out to the right (#77).
+    @State private var pass = 0
 
     private static let fade: CGFloat = 14
 
@@ -78,6 +81,7 @@ struct MarqueeText: View {
                     .font(font)
                     .fixedSize()
                     .offset(x: offset)
+                    .id(pass)
                     .frame(width: boxWidth, alignment: .leading)
                     .clipped()
                     .mask { edgeFade }
@@ -106,10 +110,16 @@ struct MarqueeText: View {
     }
 
     private func scroll() async {
+        if isStill {
+            // Until it has faded out.
+            try? await Task.sleep(for: .seconds(0.3))
+            guard !Task.isCancelled else { return }
+        }
         var still = Transaction()
         still.disablesAnimations = true
         withTransaction(still) {
             offset = 0
+            pass += 1
             isScrolling = false
         }
         guard overflows, !isStill else { return }
@@ -122,7 +132,10 @@ struct MarqueeText: View {
             try? await Task.sleep(for: .seconds(Marquee.duration(distance)))
             guard !Task.isCancelled else { return }
             // The second copy now sits where the first began, so jumping back is invisible.
-            withTransaction(still) { offset = 0 }
+            withTransaction(still) {
+                offset = 0
+                pass += 1
+            }
             withAnimation(.easeInOut(duration: 0.2)) { isScrolling = false }
         }
     }
