@@ -30,7 +30,7 @@ struct MiniPlayerHold: UIViewRepresentable {
             if let song { SongPreview(song: song, opens: true) }
         }.appEnvironment(model))
         layer.slide = slide
-        layer.pill = { AnyView(MiniPlayerLine(isInline: isInline, showsCover: true, shifts: $0).appEnvironment(model)) }
+        layer.pill = { AnyView(MiniPlayerLine(isInline: isInline, showsCover: true, pace: $0).appEnvironment(model)) }
         layer.openCard = {
             guard let song else { return }
             // An upload has no album to go to.
@@ -43,7 +43,7 @@ struct MiniPlayerHold: UIViewRepresentable {
     final class Layer: UIView, UIContextMenuInteractionDelegate {
         /// Where SwiftUI keeps its menu.
         let host = UIHostingController(rootView: AnyView(EmptyView()))
-        var pill: (TitlePace.Shifts) -> AnyView = { _ in AnyView(EmptyView()) }
+        var pill: (TitlePace?) -> AnyView = { _ in AnyView(EmptyView()) }
         weak var slide: MiniPlayerSlide?
         var openCard: () -> Void = {}
         private var copy: UIHostingController<AnyView>?
@@ -118,7 +118,6 @@ struct MiniPlayerHold: UIViewRepresentable {
             }
             coveredPill = nil
             copy = nil
-            slide?.strip?.resume()
         }
 
         /// Puts the real pill back once the copy has come to rest over it.
@@ -176,7 +175,7 @@ struct MiniPlayerHold: UIViewRepresentable {
         /// it has made it. At its size at rest, it shrank for a moment before it rose (#77).
         private func lifted(pressed: Bool) -> UITargetedPreview? {
             guard let bar = PlayerCoverZoom.pill(), let window, let stage = window.rootViewController?.view else { return nil }
-            let copy = UIHostingController(rootView: pill(pressed ? slide?.strip?.freeze() ?? .init() : .init()))
+            let copy = UIHostingController(rootView: pill(slide?.strip?.paceForCopy()))
             copy.safeAreaRegions = []
             copy.view.backgroundColor = .clear
             let view = UIView(frame: CGRect(origin: .zero, size: bar.frame.size))
@@ -221,8 +220,6 @@ struct MiniPlayerHold: UIViewRepresentable {
         func contextMenuInteraction(_ interaction: UIContextMenuInteraction, willDisplayMenuFor configuration: UIContextMenuConfiguration,
                                     animator: (any UIContextMenuInteractionAnimating)?) {
             isShown = true
-            // The copy that comes back down has its title at the start.
-            slide?.strip?.rewind()
             guard let menu else { return }
             menu.delegate.contextMenuInteraction?(menu.interaction, willDisplayMenuFor: configuration, animator: animator)
         }

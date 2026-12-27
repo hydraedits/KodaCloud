@@ -8,32 +8,18 @@ import UIKit
 final class TitlePace {
     enum Part { case title, artist }
 
-    /// How far each line has scrolled.
-    struct Shifts {
-        var title: CGFloat = 0
-        var artist: CGFloat = 0
-    }
-
     fileprivate var lines: [Part: TickerLine] = [:]
+    /// The title this one is a copy of. Its lines are always where that one's are.
+    fileprivate let leader: TitlePace?
+
+    init(following leader: TitlePace? = nil) { self.leader = leader }
 
     var runs = false {
         didSet { if runs != oldValue { lines.values.forEach { $0.update() } } }
     }
-    fileprivate private(set) var isFrozen = false
 
-    func freeze() -> Shifts {
-        isFrozen = true
-        lines.values.forEach { $0.freeze() }
-        return Shifts(title: lines[.title]?.shift ?? 0, artist: lines[.artist]?.shift ?? 0)
-    }
-
-    func resume() {
-        guard isFrozen else { return }
-        isFrozen = false
-        lines.values.forEach { $0.update() }
-    }
-
-    func rewind() { lines.values.forEach { $0.stop() } }
+    /// The line this is a copy of has needed a ticker, so the copy starts out with one.
+    func followsTicker(_ part: Part) -> Bool { leader?.lines[part]?.window != nil }
 }
 
 /// A line of the mini-player that is too long for its space: it rests, scrolls away to the left with
@@ -52,6 +38,8 @@ struct Ticker<Line: View>: UIViewRepresentable {
     func makeUIView(context: Context) -> TickerLine {
         let view = TickerLine()
         view.pace = pace
+        view.leader = pace.leader?.lines[part]
+        view.leader?.followers.add(view)
         pace.lines[part] = view
         return view
     }
@@ -80,6 +68,9 @@ final class TickerLine: UIView {
     fileprivate var content: (_ second: CGFloat?) -> AnyView = { _ in AnyView(EmptyView()) }
     fileprivate var overflows = false
     fileprivate var isAllowed = true
+    /// The line this one is a copy of, and the copies of this one.
+    fileprivate weak var leader: TickerLine?
+    fileprivate let followers = NSHashTable<TickerLine>.weakObjects()
     private var host: (UIView & UIContentView)?
     private var isScrolling = false
     /// The pass it is on is its last.
@@ -130,7 +121,8 @@ final class TickerLine: UIView {
     }
 
     fileprivate func update() {
-        guard width > 0, window != nil, let pace, !pace.isFrozen else { return }
+        if pace?.leader != nil { return follow() }
+        guard width > 0, window != nil, let pace else { return }
         guard pace.runs, isAllowed else { return stop() }
         if overflows, !isScrolling {
             scroll(repeats: true)
@@ -149,14 +141,29 @@ final class TickerLine: UIView {
         guard isScrolling else { return }
         isScrolling = false
         draw()
+        tellFollowers()
     }
 
-    fileprivate func freeze() {
-        let shift = shift
-        host?.layer.removeAllAnimations()
-        host?.transform = CGAffineTransform(translationX: shift, y: 0)
-        isScrolling = false
-        passes += 1
+    private func tellFollowers() { followers.allObjects.forEach { $0.follow() } }
+
+    /// Moves as the line it is a copy of: with the same animations, begun at the same moment.
+    private func follow() {
+        guard let host, width > 0 else { return }
+        host.layer.removeAllAnimations()
+        host.transform = .identity
+        let moving = leader.flatMap { $0.isScrolling ? $0.host?.layer : nil }
+        if isScrolling != (moving != nil) {
+            isScrolling = moving != nil
+            draw()
+        }
+        guard let moving else { return }
+        // Not shown yet, it can't be animated. It is where the other is now, should it be pictured.
+        guard window != nil else { return host.transform = CGAffineTransform(translationX: leader?.shift ?? 0, y: 0) }
+        for key in moving.animationKeys() ?? [] {
+            guard let animation = moving.animation(forKey: key)?.copy() as? CAAnimation else { continue }
+            animation.beginTime = host.layer.convertTime(animation.beginTime, from: moving)
+            host.layer.add(animation, forKey: key)
+        }
     }
 
     /// From where it is to its end, and from then on, if it `repeats`, from its start with a rest
@@ -179,6 +186,7 @@ final class TickerLine: UIView {
             rest = remainder.duration
             host.layer.add(remainder, forKey: Self.key + ".rest")
         }
+        defer { tellFollowers() }
         guard repeats else {
             DispatchQueue.main.asyncAfter(deadline: .now() + rest) { [weak self] in
                 guard let self, self.passes == id else { return }

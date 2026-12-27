@@ -106,17 +106,15 @@ struct MiniPlayer: View {
 
 struct MiniPlayerTitle: View {
     let song: Song?
-    /// In the mini-player itself, whose long lines scroll.
+    /// In the mini-player itself, whose long lines scroll, and in the menu's copy of it.
     var pace: TitlePace?
-    /// In a copy of it: how far the lines had scrolled.
-    var shifts = TitlePace.Shifts()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            FadingLine(part: .title, pace: pace, shift: shifts.title) { Text(song?.title ?? "Not Playing") }
+            FadingLine(part: .title, pace: pace) { Text(song?.title ?? "Not Playing") }
                 .font(.scaled(.subheadline).weight(.semibold))
             if let artist = song?.artistLine {
-                FadingLine(part: .artist, pace: pace, shift: shifts.artist) { Text(artist) }
+                FadingLine(part: .artist, pace: pace) { Text(artist) }
                     .font(.scaled(.caption))
                     .foregroundStyle(.secondary)
             }
@@ -132,12 +130,19 @@ struct MiniPlayerTitle: View {
 private struct FadingLine<Line: View>: View {
     let part: TitlePace.Part
     let pace: TitlePace?
-    let shift: CGFloat
-    @ViewBuilder let line: Line
+    let line: Line
     @State private var width: CGFloat = 0
     @State private var overflows = false
     /// Stays once it has been needed: the pill grows back while the line may be on its way.
-    @State private var hasTicker = false
+    @State private var hasTicker: Bool
+
+    init(part: TitlePace.Part, pace: TitlePace?, @ViewBuilder line: () -> Line) {
+        self.part = part
+        self.pace = pace
+        self.line = line()
+        // A copy of a line on its way is there from its first frame, not from its second.
+        _hasTicker = State(initialValue: pace?.followsTicker(part) == true)
+    }
 
     fileprivate static var fade: CGFloat { 12 }
 
@@ -147,16 +152,10 @@ private struct FadingLine<Line: View>: View {
                 .lineLimit(1)
                 .fixedSize()
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-                .opacity(hasTicker || shift != 0 ? 0 : 1)
+                .opacity(hasTicker ? 0 : 1)
                 .overlay {
                     if let pace, hasTicker {
                         Ticker(line: line.lineLimit(1).fixedSize(), part: part, pace: pace, overflows: overflows)
-                    } else if shift != 0 {
-                        ZStack(alignment: .leading) {
-                            line.lineLimit(1).fixedSize()
-                            line.lineLimit(1).fixedSize().visualEffect { copy, place in copy.offset(x: Ticker<Line>.distance(place.size.width)) }
-                        }
-                        .offset(x: shift)
                     }
                 }
                 // Nothing to fade while it fits.
@@ -201,7 +200,7 @@ struct MiniPlayerLine: View {
     let isInline: Bool
     /// The menu's copy of the pill has the cover in it. The closing card brings its own.
     var showsCover = false
-    var shifts = TitlePace.Shifts()
+    var pace: TitlePace?
     @Environment(Player.self) private var player
 
     var body: some View {
@@ -211,7 +210,7 @@ struct MiniPlayerLine: View {
                     .overlay {
                         if showsCover { ArtworkView(artwork: player.current?.artwork, size: MiniPlayer.coverSize, cornerRadius: 7) }
                     }
-                MiniPlayerTitle(song: player.current, shifts: shifts)
+                MiniPlayerTitle(song: player.current, pace: pace)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             Image(systemName: player.wantsToPlay ? "pause.fill" : "play.fill")

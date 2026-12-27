@@ -201,38 +201,68 @@ struct QueuePanel: View {
 
     private var modeToggles: some View {
         HStack(spacing: 8) {
-            toggle("Shuffle", systemImage: "shuffle", isOn: player.isShuffled) {
+            toggle("Shuffle", isOn: player.isShuffled) { symbol("shuffle") } action: {
                 player.setShuffle(!player.isShuffled)
             }
-            toggle(player.repeatMode == .one ? "Repeat One" : "Repeat",
-                   systemImage: player.repeatMode == .one ? "repeat.1" : "repeat",
-                   isOn: player.repeatMode != .off) {
+            toggle(player.repeatMode == .one ? "Repeat One" : "Repeat", isOn: player.repeatMode != .off) {
+                symbol(player.repeatMode == .one ? "repeat.1" : "repeat")
+            } action: {
                 player.cycleRepeat()
             }
-            toggle("Autoplay", systemImage: "infinity", isOn: player.autoplay) {
+            toggle("Autoplay", isOn: player.autoplay) { symbol("infinity") } action: {
                 player.autoplay.toggle()
             }
-            toggle("AutoMix", systemImage: "waveform", isOn: player.autoMix) {
+            toggle("AutoMix", isOn: player.autoMix) { AutoMixIcon() } action: {
                 player.autoMix.toggle()
             }
         }
     }
 
-    private func toggle(_ title: String, systemImage: String, isOn: Bool, action: @escaping () -> Void) -> some View {
+    private func symbol(_ name: String) -> some View {
+        Image(systemName: name)
+            .font(.scaled(.body).weight(.semibold))
+            .contentTransition(.symbolEffect(.replace))
+    }
+
+    private func toggle(_ title: String, isOn: Bool, @ViewBuilder icon: () -> some View, action: @escaping () -> Void) -> some View {
         Button {
             guard canInteract() else { return }
             action()
         } label: {
-            Label(title, systemImage: systemImage)
-                .labelStyle(.iconOnly)
-                .font(.scaled(.body).weight(.semibold))
+            icon()
                 .frame(maxWidth: .infinity, minHeight: 40)
-                .contentTransition(.symbolEffect(.replace))
         }
         .buttonStyle(PlayerToggleStyle(isOn: isOn, offFill: 0.12))
         .sensoryFeedback(.selection, trigger: isOn)
         .accessibilityLabel(title)
         .accessibilityValue(isOn ? "On" : "Off")
+    }
+}
+
+/// One song running into the next, as Music draws it beside Autoplay: a ring with a heavier one over
+/// its edge. SF Symbols has nothing like it.
+private struct AutoMixIcon: View {
+    @ScaledMetric(relativeTo: .body) private var height: CGFloat = 13
+
+    var body: some View {
+        Rings()
+            .fill(.foreground)
+            .frame(width: height.scaled * Rings.proportion, height: height.scaled)
+    }
+
+    private struct Rings: Shape {
+        /// Of the width to the height.
+        static let proportion: CGFloat = 1.68
+
+        nonisolated func path(in rect: CGRect) -> Path {
+            func disc(_ x: CGFloat, _ radius: CGFloat) -> Path {
+                Path(ellipseIn: CGRect(x: x - radius, y: rect.midY - radius, width: radius * 2, height: radius * 2))
+            }
+            let radius = rect.height / 2
+            let left = rect.minX + radius, right = rect.maxX - radius
+            return disc(left, radius).subtracting(disc(left, radius * 0.7)).subtracting(disc(right, radius))
+                .union(disc(right, radius).subtracting(disc(right, radius * 0.325)))
+        }
     }
 }
 

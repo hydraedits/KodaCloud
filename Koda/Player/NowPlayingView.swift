@@ -67,6 +67,7 @@ struct NowPlayingView: View {
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)
+        .accessibilityAction(.escape) { close() }
         #if os(iOS)
         // Keep video discovery and layer setup out of the opening zoom.
         .task {
@@ -166,7 +167,7 @@ struct NowPlayingView: View {
                 // As one sheet with the title above it, up from below the cover and back down, as in
                 // Music. Any other distance and the queue's buttons cross the title (#83).
                 .offset(y: headerHeight + (expanded ? sweep : 0))
-                .animation(reduceMotion ? nil : .easeOut(duration: expanded ? 0.12 : 0.18)) {
+                .animation(reduceMotion ? nil : .easeInOut(duration: expanded ? 0.2 : 0.24)) {
                     $0.opacity(expanded ? 0 : 1)
                 }
                 // It scrolls from the first moment, as in Music. Its buttons wait for it to arrive.
@@ -186,9 +187,10 @@ struct NowPlayingView: View {
                 songLines(title: .title3.bold(), byline: .title3, isShown: expanded, indent: expanded ? 0 : 78, scale: expanded ? 1 : 0.8)
                     .frame(width: width, height: detailsHeight)
                     .position(x: width / 2, y: height - detailsHeight / 2 - (expanded ? 0 : sweep))
+                // This one keeps clear of the cover, which is still shrinking towards it as it comes up.
                 // A new song's is simply there: over the queue, which moves up by one, a fade as well
                 // was one thing too many.
-                songLines(title: .headline, byline: .subheadline, isShown: !expanded, indent: expanded ? -78 : 0, scale: expanded ? 1.25 : 1, fadesBetweenSongs: false)
+                songLines(title: .headline, byline: .subheadline, isShown: !expanded, indent: expanded ? 14 : 0, fadesBetweenSongs: false)
                     .frame(width: max(0, width - 78), height: detailsHeight)
                     .position(x: (width + 78) / 2, y: headerHeight / 2 + (expanded ? sweep : 0))
 
@@ -266,13 +268,16 @@ struct NowPlayingView: View {
         if let closeNowPlaying { closeNowPlaying() } else { dismiss() }
     }
 
+    /// Only the grab handle, close under the status bar, as in Music. The sleep timer takes its place.
     private var topBar: some View {
-        HStack {
-            if Platform.isMac {
-                // A page on the Mac: the toolbar's back button and Esc close it.
-                Color.clear.frame(width: 44, height: 44)
-            } else {
-                // Bare symbols, as the transport's are: nothing behind them but a soft circle while held.
+        ZStack(alignment: .top) {
+            if app.sleepTimer.isActive {
+                SleepTimerPill()
+                    .padding(.top, 7)
+                    .transition(.scale(scale: 0.8).combined(with: .opacity))
+            } else if !Platform.isMac {
+                // A tap closes the player as well as a pull, for VoiceOver and Switch Control above all.
+                // On the Mac the toolbar's back button and Esc do.
                 Button {
                     #if os(iOS)
                     // Not before the card has come to rest, as in Music.
@@ -280,45 +285,35 @@ struct NowPlayingView: View {
                     #endif
                     close()
                 } label: {
-                    Image(systemName: "chevron.down")
-                        .font(.scaled(.title3).weight(.semibold))
-                        .frame(width: 44, height: 44)
+                    Capsule().fill(.white.opacity(0.4)).frame(width: 60, height: 5)
+                        .padding(.top, 7)
+                        .frame(width: 140, height: 32, alignment: .top)
+                        .contentShape(.rect)
                 }
-                .buttonStyle(TransportButtonStyle(diameter: 44))
+                .buttonStyle(.plain)
                 .accessibilityLabel("Close")
             }
-            Spacer()
-            if app.sleepTimer.isActive {
-                SleepTimerPill()
-                    .transition(.scale(scale: 0.8).combined(with: .opacity))
-            } else {
-                // The phone's grab handle; on the Mac the player closes with its button or Esc.
-                if !Platform.isMac {
-                    Capsule().fill(.white.opacity(0.4)).frame(width: 36, height: 5)
-                }
-            }
-            Spacer()
-            if let song = player.current {
-                Menu {
-                    SongMenuItems(song: song)
-                    Section {
-                        SleepTimerMenu()
-                        if panel == .lyrics { LyricsTimingMenu(songId: song.id) }
-                    }
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.scaled(.title3).weight(.semibold))
-                        .frame(width: 44, height: 44)
-                }
-                .buttonStyle(TransportButtonStyle(diameter: 44))
-                .menuIndicator(.hidden)
-                .accessibilityLabel("More")
-            } else {
-                Color.clear.frame(width: 44, height: 44)
-            }
         }
-        .padding(.top, 8)
+        .frame(maxWidth: .infinity, alignment: .top)
+        .frame(height: Platform.isMac ? 52 : app.sleepTimer.isActive ? 44 : 24, alignment: .top)
         .animation(.spring(response: 0.4, dampingFraction: 0.8), value: app.sleepTimer.isActive)
+    }
+
+    private func moreMenu(for song: Song) -> some View {
+        Menu {
+            SongMenuItems(song: song)
+            Section {
+                SleepTimerMenu()
+                if panel == .lyrics { LyricsTimingMenu(songId: song.id) }
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.scaled(.title3).weight(.semibold))
+                .frame(width: 44, height: 44)
+        }
+        .buttonStyle(TransportButtonStyle(diameter: 44))
+        .menuIndicator(.hidden)
+        .accessibilityLabel("More")
     }
 
     /// Where the big cover goes. The cover itself is `floatingArtwork`, drawn once over
@@ -379,24 +374,30 @@ struct NowPlayingView: View {
     /// lines too long to fit scroll sideways, as in Music. `indent` and
     /// `scale` move and size the words but not the heart.
     private func songLines(title: Font, byline: Font, isShown: Bool, indent: CGFloat = 0, scale: CGFloat = 1, fadesBetweenSongs: Bool = true) -> some View {
-        ZStack {
-            HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    MarqueeText(text: player.current?.title ?? "", font: title, isStill: !isShown)
-                    artistButton(font: byline, isShown: isShown)
+        HStack(alignment: .center, spacing: 4) {
+            ZStack {
+                HStack(alignment: .center, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        MarqueeText(text: player.current?.title ?? "", font: title, isStill: !isShown)
+                        artistButton(font: byline, isShown: isShown)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .scaleEffect(scale, anchor: .leading)
+                    .offset(x: indent)
+                    if let song = player.current {
+                        LikeButton(song: song)
+                    }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .scaleEffect(scale, anchor: .leading)
-                .offset(x: indent)
-                if let song = player.current {
-                    LikeButton(song: song)
-                }
+                .id(player.current?.id)
+                .transition(.opacity)
             }
-            .id(player.current?.id)
-            .transition(.opacity)
+            .animation(reduceMotion || player.isSkippingRapidly || !fadesBetweenSongs ? nil : .smooth(duration: 0.35), value: player.current?.id)
+            // Beside what a new song replaces, not in it, so its menu can stay open through one. The
+            // dots end short of the margin, as in Music; the space to be pressed goes past it.
+            if let song = player.current { moreMenu(for: song).padding(.trailing, -6) }
         }
-        .animation(reduceMotion || player.isSkippingRapidly || !fadesBetweenSongs ? nil : .smooth(duration: 0.35), value: player.current?.id)
-        .animation(reduceMotion ? nil : isShown ? .easeOut(duration: 0.2).delay(0.1) : .easeOut(duration: 0.12)) {
+        // On their way before they fade, and there again before they have arrived, as in Music.
+        .animation(reduceMotion ? nil : isShown ? .easeInOut(duration: 0.24).delay(0.12) : .easeInOut(duration: 0.16).delay(0.04)) {
             $0.opacity(isShown ? 1 : 0)
         }
         .allowsHitTesting(isShown && !isPanelAnimating)
@@ -469,7 +470,7 @@ struct NowPlayingView: View {
     }
 
     private func movePanel(to next: Panel, transition: Int) {
-        let animation: Animation? = reduceMotion ? nil : .smooth(duration: 0.3)
+        let animation: Animation? = reduceMotion ? nil : .smooth(duration: 0.4)
         isPanelAnimating = !reduceMotion
         withAnimation(animation, completionCriteria: .logicallyComplete) {
             if next != .artwork { contentPanel = next }
@@ -523,9 +524,7 @@ struct LikeButton: View {
                 .foregroundStyle(liked ? Color.pink : .white)
                 .contentTransition(.symbolEffect(.replace))
                 .symbolEffect(.bounce, value: liked)
-                // Drawn at the trailing edge of its tap area, so the heart lines up with the
-                // end of the progress bar rather than sitting inside it.
-                .frame(width: 44, height: 44, alignment: .trailing)
+                .frame(width: 44, height: 44)
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)

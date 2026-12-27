@@ -118,10 +118,8 @@ final class TitleStrip: UIView {
         }
     }
 
-    /// Holds the title where it is, for a copy of the pill to take over from there.
-    func freeze() -> TitlePace.Shifts { cells[place]?.pace.freeze() ?? .init() }
-    func resume() { cells[place]?.pace.resume() }
-    func rewind() { cells[place]?.pace.rewind() }
+    /// For a copy of the pill, whose title goes on scrolling as this one does.
+    func paceForCopy() -> TitlePace { TitlePace(following: cells[place]?.pace) }
 
     private func set(_ song: Song?, at place: Int, hides: Bool) {
         // With no song at all the bar still says so.
