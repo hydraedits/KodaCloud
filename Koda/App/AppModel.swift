@@ -310,6 +310,10 @@ final class AppModel {
             let client = self.soundCloud.client
             return try await client.streamWithFallback(for: song, quality: quality, youtube: self.music)
         }
+        player.ageRestrictedStream = { [weak self] song, quality in
+            guard let self else { throw CancellationError() }
+            return try await self.soundCloud.client.artistUpload(of: song, quality: quality)
+        }
         // Koda Cloud: a mark kept offline syncs, the account's profile name becomes this
         // profile's, and what another device sends here is carried out.
         keeper.onChange = { [cloud] in cloud.syncSoon(after: .seconds(1)) }

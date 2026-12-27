@@ -509,6 +509,28 @@ public actor SoundCloudClient {
         throw SoundCloudError.unavailable
     }
 
+    /// The artist's own public upload of a YouTube song, in full, kept under the song's own id.
+    /// Read without the account, as every public stream is.
+    public func artistUpload(of song: Song, quality: StreamQuality) async throws -> ResolvedStream {
+        var tried = Set<String>()
+        for query in SoundCloudRules.fallbackQueries(for: song) {
+            let root = try await api("/search/tracks", query: [.init(name: "q", value: String(query.prefix(300))), .init(name: "limit", value: "20")],
+                                     anonymous: true, timeout: 5)
+            for row in root["collection"].array where row["kind"].string == "track" {
+                try Task.checkCancellation()
+                guard let candidate = SoundCloudRules.song(row),
+                      SoundCloudRules.artistUploadMatches(original: song, candidate: candidate, uploader: row["user"]["username"].string ?? ""),
+                      tried.insert(candidate.id).inserted, tried.count <= 3 else { continue }
+                do {
+                    var found = try await stream(for: candidate, quality: quality, anonymous: true)
+                    found.videoId = song.id
+                    return found
+                } catch SoundCloudError.unavailable { continue }
+            }
+        }
+        throw SoundCloudError.noMatch
+    }
+
     public func streamWithFallback(for song: Song, quality: StreamQuality, youtube: YouTubeMusic) async throws -> ResolvedStream {
         do { return try await stream(for: song, quality: quality) }
         catch is CancellationError { throw CancellationError() }
