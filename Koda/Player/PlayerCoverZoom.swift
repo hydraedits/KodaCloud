@@ -572,8 +572,8 @@ final class PlayerArtworkFlight {
         next()
     }
 
-    /// The card is taken while UIKit still counts the opening as running, which it does for a
-    /// while after the card has come to rest.
+    /// The card is taken, or its cover sent to the corner, while UIKit still counts the opening as
+    /// running, which it does for a while after the card has come to rest.
     func finishOpening() {
         guard follower != nil else { return }
         stop()
