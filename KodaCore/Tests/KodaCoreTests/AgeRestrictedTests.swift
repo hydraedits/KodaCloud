@@ -187,7 +187,8 @@ struct AgeRestrictedTests {
             player.ageRestrictedStream = { song, _ in asked.append(song.duration); throw SoundCloudError.noMatch }
             // Home and Search cards often have no length; YouTube's own is used to match.
             player.play([Song(id: "recording", title: "Fuck My Computer", artistLine: "Ninajirachi")])
-            let deadline = Date().addingTimeInterval(20)
+            // GitHub's Macs run every suite at once: the answer has come after 21 s.
+            let deadline = Date().addingTimeInterval(90)
             while Date() < deadline { if case .failed = player.phase { break }; try await Task.sleep(for: .milliseconds(10)) }
             guard case .failed(let message) = player.phase else { Issue.record("still \(player.phase)"); continue }
             #expect(asked == (mode == "gate" ? [191] : []))
