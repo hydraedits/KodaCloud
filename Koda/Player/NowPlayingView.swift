@@ -167,7 +167,7 @@ struct NowPlayingView: View {
                 // As one sheet with the title above it, up from below the cover and back down, as in
                 // Music. Any other distance and the queue's buttons cross the title (#83).
                 .offset(y: headerHeight + (expanded ? sweep : 0))
-                .animation(reduceMotion ? nil : .easeInOut(duration: expanded ? 0.2 : 0.24)) {
+                .animation(reduceMotion ? nil : .easeOut(duration: expanded ? 0.15 : 0.22)) {
                     $0.opacity(expanded ? 0 : 1)
                 }
                 // It scrolls from the first moment, as in Music. Its buttons wait for it to arrive.
@@ -182,15 +182,16 @@ struct NowPlayingView: View {
                               y: expanded ? 12 + coverSpace / 2 : headerHeight / 2)
 
                 // One title under the cover and one beside the small cover. They travel between the
-                // two places on top of each other, the one that goes fading out, heart and all, before
+                // two places on top of each other, the one that goes fading out, heart and all, as
                 // the other fades in.
-                songLines(title: .title3.bold(), byline: .title3, isShown: expanded, indent: expanded ? 0 : 78, scale: expanded ? 1 : 0.8)
+                songLines(title: .title3.bold(), byline: .title3, isShown: expanded, indent: expanded ? 0 : 78, scale: expanded ? (1, 1) : (1 / 1.15, 1 / 1.27))
                     .frame(width: width, height: detailsHeight)
                     .position(x: width / 2, y: height - detailsHeight / 2 - (expanded ? 0 : sweep))
-                // This one keeps clear of the cover, which is still shrinking towards it as it comes up.
+                // Its words start where the other's do and at their size: a few points apart, the two
+                // read as double while one gave way to the other.
                 // A new song's is simply there: over the queue, which moves up by one, a fade as well
                 // was one thing too many.
-                songLines(title: .headline, byline: .subheadline, isShown: !expanded, indent: expanded ? 14 : 0, fadesBetweenSongs: false)
+                songLines(title: .headline, byline: .subheadline, isShown: !expanded, indent: expanded ? -78 : 0, scale: expanded ? (1.15, 1.27) : (1, 1), fadesBetweenSongs: false)
                     .frame(width: max(0, width - 78), height: detailsHeight)
                     .position(x: (width + 78) / 2, y: headerHeight / 2 + (expanded ? sweep : 0))
 
@@ -285,7 +286,7 @@ struct NowPlayingView: View {
                     #endif
                     close()
                 } label: {
-                    Capsule().fill(.white.opacity(0.4)).frame(width: 60, height: 5)
+                    Capsule().fill(.white.opacity(0.4)).frame(width: 60, height: 4)
                         .padding(.top, 7)
                         .frame(width: 140, height: 32, alignment: .top)
                         .contentShape(.rect)
@@ -372,17 +373,23 @@ struct NowPlayingView: View {
 
     /// Title, byline and like button. A new song's lines fade in over the last one's, and
     /// lines too long to fit scroll sideways, as in Music. `indent` and
-    /// `scale` move and size the words but not the heart.
-    private func songLines(title: Font, byline: Font, isShown: Bool, indent: CGFloat = 0, scale: CGFloat = 1, fadesBetweenSongs: Bool = true) -> some View {
+    /// `scale` move and size the words but not the heart; the scales are how much
+    /// wider the same words are under the cover, measured. The font sets larger type closer, so its
+    /// point sizes say too much, and the two lines drifted apart along their length.
+    private func songLines(title: Font, byline: Font, isShown: Bool, indent: CGFloat = 0,
+                           scale: (title: CGFloat, byline: CGFloat) = (1, 1), fadesBetweenSongs: Bool = true) -> some View {
         HStack(alignment: .center, spacing: 4) {
             ZStack {
                 HStack(alignment: .center, spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
                         MarqueeText(text: player.current?.title ?? "", font: title, isStill: !isShown)
+                            // About the points that bring the lines as close together, or as far
+                            // apart, as they are at the other size.
+                            .scaleEffect(scale.title, anchor: UnitPoint(x: 0, y: 1.33))
                         artistButton(font: byline, isShown: isShown)
+                            .scaleEffect(scale.byline, anchor: UnitPoint(x: 0, y: 0.18))
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .scaleEffect(scale, anchor: .leading)
                     .offset(x: indent)
                     if let song = player.current {
                         LikeButton(song: song)
@@ -396,8 +403,9 @@ struct NowPlayingView: View {
             // dots end short of the margin, as in Music; the space to be pressed goes past it.
             if let song = player.current { moreMenu(for: song).padding(.trailing, -6) }
         }
-        // On their way before they fade, and there again before they have arrived, as in Music.
-        .animation(reduceMotion ? nil : isShown ? .easeInOut(duration: 0.24).delay(0.12) : .easeInOut(duration: 0.16).delay(0.04)) {
+        // On their way before they fade, and fading in while there is still way to go, as in Music.
+        // The two overlap: one after the other, and the heart, in the same place in both, blinked out.
+        .animation(reduceMotion ? nil : isShown ? .easeOut(duration: 0.2).delay(0.05) : .easeInOut(duration: 0.17).delay(0.02)) {
             $0.opacity(isShown ? 1 : 0)
         }
         .allowsHitTesting(isShown && !isPanelAnimating)
@@ -470,7 +478,7 @@ struct NowPlayingView: View {
     }
 
     private func movePanel(to next: Panel, transition: Int) {
-        let animation: Animation? = reduceMotion ? nil : .smooth(duration: 0.4)
+        let animation: Animation? = reduceMotion ? nil : .smooth(duration: 0.35)
         isPanelAnimating = !reduceMotion
         withAnimation(animation, completionCriteria: .logicallyComplete) {
             if next != .artwork { contentPanel = next }

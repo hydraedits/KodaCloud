@@ -212,9 +212,20 @@ struct QueuePanel: View {
             toggle("Autoplay", isOn: player.autoplay) { symbol("infinity") } action: {
                 player.autoplay.toggle()
             }
-            toggle("AutoMix", isOn: player.autoMix) { AutoMixIcon() } action: {
-                player.autoMix.toggle()
+            // Round through all three, as Repeat does, rather than off to Settings for the other one.
+            toggle("Song Transitions", isOn: player.transitions != .off, value: transitionName) {
+                TransitionIcon(isAutomatic: player.transitions == .autoMix)
+            } action: {
+                player.cycleTransitions()
             }
+        }
+    }
+
+    private var transitionName: String {
+        switch player.transitions {
+        case .off: "Off"
+        case .crossfade: "Crossfade"
+        case .autoMix: "AutoMix"
         }
     }
 
@@ -224,7 +235,7 @@ struct QueuePanel: View {
             .contentTransition(.symbolEffect(.replace))
     }
 
-    private func toggle(_ title: String, isOn: Bool, @ViewBuilder icon: () -> some View, action: @escaping () -> Void) -> some View {
+    private func toggle(_ title: String, isOn: Bool, value: String? = nil, @ViewBuilder icon: () -> some View, action: @escaping () -> Void) -> some View {
         Button {
             guard canInteract() else { return }
             action()
@@ -233,35 +244,46 @@ struct QueuePanel: View {
                 .frame(maxWidth: .infinity, minHeight: 40)
         }
         .buttonStyle(PlayerToggleStyle(isOn: isOn, offFill: 0.12))
-        .sensoryFeedback(.selection, trigger: isOn)
+        .sensoryFeedback(.selection, trigger: value ?? "\(isOn)")
         .accessibilityLabel(title)
-        .accessibilityValue(isOn ? "On" : "Off")
+        .accessibilityValue(value ?? (isOn ? "On" : "Off"))
     }
 }
 
-/// One song running into the next, as Music draws it beside Autoplay: a ring with a heavier one over
-/// its edge. SF Symbols has nothing like it.
-private struct AutoMixIcon: View {
+/// One song fading out as the next fades in: two levels crossing, the icon Music has for Crossfade.
+/// SF Symbols has nothing like it. An A beside it for AutoMix, as Repeat has a 1 for the one song.
+private struct TransitionIcon: View {
+    let isAutomatic: Bool
     @ScaledMetric(relativeTo: .body) private var height: CGFloat = 13
 
     var body: some View {
-        Rings()
-            .fill(.foreground)
-            .frame(width: height.scaled * Rings.proportion, height: height.scaled)
+        let height = height.scaled
+        let line = height * 0.16
+        Levels()
+            .stroke(.foreground, style: StrokeStyle(lineWidth: line, lineCap: .round))
+            .padding(line / 2)
+            .frame(width: height * 1.28, height: height)
+            .overlay(alignment: .topTrailing) {
+                Text(verbatim: "A")
+                    .font(.system(size: height * 0.62, weight: .heavy))
+                    .fixedSize()
+                    .offset(x: height * 0.6, y: -height * 0.2)
+                    .opacity(isAutomatic ? 1 : 0)
+                    .scaleEffect(isAutomatic ? 1 : 0.6)
+            }
+            .animation(.smooth(duration: 0.25), value: isAutomatic)
     }
 
-    private struct Rings: Shape {
-        /// Of the width to the height.
-        static let proportion: CGFloat = 1.68
-
+    private struct Levels: Shape {
         nonisolated func path(in rect: CGRect) -> Path {
-            func disc(_ x: CGFloat, _ radius: CGFloat) -> Path {
-                Path(ellipseIn: CGRect(x: x - radius, y: rect.midY - radius, width: radius * 2, height: radius * 2))
+            let bend = rect.width * 0.44
+            var path = Path()
+            for (from, to) in [(rect.minY, rect.maxY), (rect.maxY, rect.minY)] {
+                path.move(to: CGPoint(x: rect.minX, y: from))
+                path.addCurve(to: CGPoint(x: rect.maxX, y: to),
+                              control1: CGPoint(x: rect.minX + bend, y: from), control2: CGPoint(x: rect.maxX - bend, y: to))
             }
-            let radius = rect.height / 2
-            let left = rect.minX + radius, right = rect.maxX - radius
-            return disc(left, radius).subtracting(disc(left, radius * 0.7)).subtracting(disc(right, radius))
-                .union(disc(right, radius).subtracting(disc(right, radius * 0.325)))
+            return path
         }
     }
 }
