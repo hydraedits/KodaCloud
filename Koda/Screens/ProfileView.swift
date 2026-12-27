@@ -154,8 +154,8 @@ struct ProfileView: View {
                 .listRowInsets(EdgeInsets())
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)
-            NavigationLink(value: Route.stats) {
-                Label("All Listening Stats", systemImage: "chart.bar.xaxis")
+            NavigationLink(value: Route.recap(nil)) {
+                Label("Your Recap", systemImage: "play.rectangle")
             }
             .listRowBackground(Color.clear)
         }

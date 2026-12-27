@@ -10,3 +10,6 @@ __pycache__/
 
 # Scratch work: drafts, artwork, probes. Never committed.
 .scratchpad/
+
+# Koda Cloud client libraries, built by CloudFFI/build-client.sh
+CloudFFI/lib/

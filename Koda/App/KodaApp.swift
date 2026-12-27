@@ -20,8 +20,13 @@ struct KodaApp: App {
         // Siri and Shortcuts reach the app's objects through this, also when an intent starts
         // the app in the background.
         AppDependencyManager.shared.add(dependency: model)
+        // Widget taps the extension saw and the app didn't (issue #10).
+        WidgetTapRelay.shared.start(app: model)
         #if os(macOS)
         KodaMacAppDelegate.model = model
+        #else
+        // Taps on Recap's monthly notification open that month's story.
+        RecapNotifications.start(app: model)
         #endif
     }
 
@@ -42,9 +47,14 @@ struct KodaApp: App {
         .onChange(of: scenePhase) { _, phase in
             // The queue and position survive the app being closed from the switcher.
             if phase != .active { model.saveState() }
+            model.live.scenePhaseChanged(active: phase == .active, background: phase == .background)
             if phase == .active {
                 model.lastFM.syncSoon()
                 model.accountsBecameActive()
+                model.cloud.becameActive()
+                #if os(iOS)
+                RecapNotifications.update(app: model)
+                #endif
             }
         }
 

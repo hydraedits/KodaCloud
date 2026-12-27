@@ -28,10 +28,15 @@ struct SongMenuItems: View {
                 }
             }
             GoToArtistItems(song: song) { model.open(.artist($0)) }
-            if let link = song.shareURL {
-                ShareLink(item: link) {
-                    Label("Share", systemImage: "square.and.arrow.up")
+            if song.isSoundCloud {
+                if let link = song.shareURL {
+                    ShareLink(item: link) {
+                        Label("Share", systemImage: "square.and.arrow.up")
+                    }
                 }
+            } else {
+                Button("Share Song…", systemImage: "square.and.arrow.up") { model.share(song) }
+                SendToDeviceMenu(item: CloudSendItem(song: song))
             }
         }
         Section {

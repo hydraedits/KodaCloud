@@ -9,6 +9,7 @@ struct CoverCard<Cover: View>: View {
     /// The page the card opens, which zooms out of its cover.
     var zoom: Route?
     let cover: Cover
+    @Environment(\.snowSettles) private var snowSettles
 
     /// A card with a cover drawn by the caller, such as a playlist's mosaic, at `width` square.
     init(title: String, subtitle: String?, width: CGFloat = 156, zoom: Route? = nil, @ViewBuilder cover: () -> Cover) {
@@ -22,6 +23,7 @@ struct CoverCard<Cover: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             cover
+                .snowLedge(cornerRadius: 10, when: snowSettles)
                 .zoomSource(zoom)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
@@ -137,6 +139,7 @@ struct CollectionMenuItems: View {
                 ShareLink(item: URL(string: "https://music.youtube.com/browse/\(album.id)")!) {
                     Label("Share", systemImage: "square.and.arrow.up")
                 }
+                SendToDeviceMenu(item: CloudSendItem(album: album))
             }
         case .playlist(let playlist):
             Section {
@@ -145,13 +148,17 @@ struct CollectionMenuItems: View {
             }
             Section {
                 let saved = library.isSaved(playlist: playlist.id)
-                Button(saved ? "Remove from Library" : "Add to Library", systemImage: saved ? "minus.circle" : "plus") {
-                    library.toggleSave(playlist)
+                // The account's own playlist is deleted on its page, not taken out of the library.
+                if !library.isOwned(playlist: playlist.id) {
+                    Button(saved ? "Remove from Library" : "Add to Library", systemImage: saved ? "minus.circle" : "plus") {
+                        library.toggleSave(playlist)
+                    }
                 }
                 PinMenuItem(pin: .playlist(playlist))
                 ShareLink(item: URL(string: "https://music.youtube.com/playlist?list=\(playlist.id)")!) {
                     Label("Share", systemImage: "square.and.arrow.up")
                 }
+                SendToDeviceMenu(item: CloudSendItem(playlist: playlist))
             }
         case .artist(let artist):
             Section {
@@ -163,6 +170,7 @@ struct CollectionMenuItems: View {
                 ShareLink(item: URL(string: "https://music.youtube.com/channel/\(artist.id)")!) {
                     Label("Share", systemImage: "square.and.arrow.up")
                 }
+                SendToDeviceMenu(item: CloudSendItem(artist: artist))
             }
         case .song:
             EmptyView()

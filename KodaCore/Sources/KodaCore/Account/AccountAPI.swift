@@ -75,7 +75,7 @@ extension YouTubeMusic {
     }
 
     /// Playlists in the library: the account's own and ones it saved. Liked Music and
-    /// Episodes for Later are left out; liked songs come from `likedSongs`.
+    /// Episodes for Later are left out; liked songs come from `likedSongs`, which reads Liked Music itself.
     public func libraryPlaylists() async throws -> [PlaylistSummary] {
         try await library("FEmusic_liked_playlists").compactMap {
             if case .playlist(let p) = $0, p.id != "LM", p.id != "SE" { return p }
@@ -170,6 +170,19 @@ extension YouTubeMusic {
             ["action": "ACTION_REMOVE_VIDEO_BY_VIDEO_ID", "removedVideoId": videoId]
         }
         try await editPlaylist(String(playlistId.trimmingPrefix("VL")), actions: [action])
+    }
+
+    /// Edit one of the account's own playlists: a new name or description, and its rows taken
+    /// from `original` to `edited` (some of them, in a new order). In batches of 50 actions, as
+    /// Koda for Android sends them, in order, since each move assumes the ones before it.
+    public func editPlaylist(playlistId: String, title: String? = nil, description: String? = nil,
+                             from original: [PlaylistRow] = [], to edited: [PlaylistRow] = []) async throws {
+        let id = String(playlistId.trimmingPrefix("VL"))
+        let actions = PlaylistEdit.details(title: title, description: description) + PlaylistEdit.rows(from: original, to: edited)
+        for start in stride(from: 0, to: actions.count, by: 50) {
+            if start > 0 { try await Task.sleep(for: .milliseconds(400)) }
+            try await editPlaylist(id, actions: Array(actions[start..<min(start + 50, actions.count)]))
+        }
     }
 
     /// Delete one of the account's own playlists.

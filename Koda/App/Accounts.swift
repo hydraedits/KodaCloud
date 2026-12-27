@@ -61,6 +61,8 @@ extension AppModel {
         soundCloud.activate(profile: profile.id, directory: roster.folder(for: profile.id), library: library)
         enqueueAccountWork { [self] in
             await activateSession(for: profile)
+            // What was prepared as one account isn't played as another.
+            player.resetQueuePreparation()
             if leaving.isSignedIn || profile.isSignedIn { await music.renewVisitorIdentity() }
         }
         stopSync()
@@ -125,7 +127,10 @@ extension AppModel {
         if profileID != source {
             switchProfile(to: profileID)
         } else {
-            enqueueAccountWork { [self] in await music.renewVisitorIdentity() }
+            enqueueAccountWork { [self] in
+            player.resetQueuePreparation()
+            await music.renewVisitorIdentity()
+        }
             syncAccount(force: true)
         }
     }
@@ -144,7 +149,10 @@ extension AppModel {
         try? FileManager.default.removeItem(at: mirrorFile(id))
         guard wasActive else { return }
         stopSync()
-        enqueueAccountWork { [self] in await music.renewVisitorIdentity() }
+        enqueueAccountWork { [self] in
+            player.resetQueuePreparation()
+            await music.renewVisitorIdentity()
+        }
     }
 
     /// Nothing more is sent or saved for the profile's account.
@@ -208,6 +216,7 @@ extension AppModel {
                 } else if !mirror(id).settling.isEmpty, accountSyncMessages[id] == nil {
                     accountSyncMessages[id] = "Library refreshed. Waiting for YouTube Music to show your recent changes."
                 }
+                await learnOwnedPlaylists(for: id, liked: account.liked)
                 // Home was made before the account's likes arrived, so Your Mix had nothing to seed from.
                 if firstSync, home.profile == id { Task { await loadHome(home) } }
                 if let info {
@@ -232,12 +241,26 @@ extension AppModel {
         }
     }
 
+    /// Which of the library's playlists are the account's own. YouTube's Add to Playlist list
+    /// holds only the playlists the account can add to, and asking it needs a song, any song;
+    /// the library cards don't say whose a playlist is. A playlist's own page settles it too.
+    private func learnOwnedPlaylists(for id: UUID, liked: [Song]) async {
+        let seed = [liked, library.liked, library.recent].lazy.compactMap { songs in
+            songs.first { !$0.isSoundCloud }?.id
+        }.first
+        guard let seed,
+              let editable = try? await music.editablePlaylists(for: [seed]),
+              !Task.isCancelled, roster.activeID == id else { return }
+        library.setOwnedPlaylists(Set(editable.map(\.id)))
+    }
+
     /// Load Home once the session has settled, so a Home made by a switch or a sign-in is asked
     /// for as the right account (or as none), not the one being left.
     func loadHome(_ model: HomeModel) async {
         await accountWork?.value
         await model.load(music: music, library: library, signedIn: roster.profile(model.profile)?.isSignedIn == true,
                          includesMix: settings.showsMixOnHome,
+                         festive: settings.festiveMusic && FestiveSeason.isSnowing(on: .now),
                          // The Spotlight card is the iPhone's; the Mac's Home has none to fill.
                          motion: Platform.isMac || settings.animatedArt == .off ? nil : motionArtwork)
     }
@@ -415,6 +438,28 @@ extension AppModel {
             }
             return true
         } ?? false
+    }
+
+    /// Rename one of the account's own playlists, change its description, or take its rows
+    /// from `original` to `edited`; whether it went. Library takes the new name at once.
+    func editAccountPlaylist(_ playlistId: String, title: String?, description: String?,
+                             from original: [PlaylistRow], to edited: [PlaylistRow]) async -> Bool {
+        let sent = await commentWrite { music in
+            try await music.editPlaylist(playlistId: playlistId, title: title, description: description, from: original, to: edited)
+            return true
+        } ?? false
+        if sent, let title { library.retitleAccountPlaylist(playlistId, to: title) }
+        return sent
+    }
+
+    /// Delete one of the account's own playlists, there and here; whether it went.
+    func deleteAccountPlaylist(_ playlistId: String) async -> Bool {
+        let sent = await commentWrite { music in
+            try await music.deletePlaylist(playlistId: playlistId)
+            return true
+        } ?? false
+        if sent { library.removeAccountPlaylist(playlistId) }
+        return sent
     }
 
     /// A comment write (post, reply, like, delete) as the active account, in its turn among the

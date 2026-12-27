@@ -40,6 +40,20 @@ extension SoundCloudRules {
 
     static func fallbackTextMatches(original: Song, candidate: Song) -> Bool {
         guard !candidate.isSoundCloud else { return false }
+        return sameRecording(original, candidate)
+    }
+
+    /// The other way round, a SoundCloud upload of a YouTube song, is held to the same rules and
+    /// must also be on the artist's own account: search is full of edits and re-uploads.
+    static func artistUploadMatches(original: Song, candidate: Song, uploader: String) -> Bool {
+        let account = words(artistName(uploader))
+        return candidate.isSoundCloud && !account.isEmpty
+            && account.isSubset(of: words(artistName(original.artistLine)))
+            && sameRecording(original, candidate)
+            && fallbackDurationMatches(original: original.duration, candidate: candidate.duration)
+    }
+
+    private static func sameRecording(_ original: Song, _ candidate: Song) -> Bool {
         let artist = words(artistName(original.artistLine))
         let sourceTitle = words(title(original.title, artist: artist).0, ignoringDecorations: true)
         let (label, credited) = title(candidate.title, artist: artist)
@@ -98,6 +112,7 @@ enum SoundCloudFallback {
                         return resolved
                     } catch is CancellationError { throw CancellationError() }
                     catch MusicError.unplayable { continue }
+                    catch MusicError.ageRestricted, MusicError.accountAudioUnavailable { continue }
                 }
             }
         }

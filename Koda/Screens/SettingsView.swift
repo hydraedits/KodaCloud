@@ -8,6 +8,12 @@ struct SettingsView: View {
     @Environment(Library.self) private var library
     @Environment(\.dismiss) private var dismiss
     @State private var tuningTaste = false
+    /// The snow's switch shows only while it can snow, from 1 December to 6 January.
+    private let isFestive = FestiveSeason.isSnowing(on: .now)
+
+    private var lookAndFeelFooter: String {
+        "The colours of the playing song's cover drift behind Now Playing. Turned off, they hold still. They always hold still with Reduce Motion on.\n\nAnimated Art plays album covers that move, in Now Playing and on the Lock Screen. Koda finds them by looking up the playing song's title and artist in Apple Music's catalogue. Covers already downloaded play on any network."
+    }
 
     var body: some View {
         @Bindable var player = player
@@ -17,6 +23,15 @@ struct SettingsView: View {
                 Section {
                     NavigationLink { MusicSourcesView() } label: {
                         SettingLabel("Music Sources", systemImage: "music.note.list", tint: .blue)
+                    }
+                    NavigationLink {
+                        CloudSettingsView()
+                    } label: {
+                        LabeledContent {
+                            Text(app.cloud.hasAccount ? "On" : "Off")
+                        } label: {
+                            SettingLabel("Koda Cloud", systemImage: "cloud.fill", tint: .cyan)
+                        }
                     }
                 } header: { Text("Accounts") }
                 Section {
@@ -85,6 +100,22 @@ struct SettingsView: View {
                         } label: {
                             SettingLabel("Default Quality", systemImage: "sparkles.tv.fill", tint: .purple)
                         }
+                        Picker(selection: Binding(get: { app.videoDownloads.defaultLines }, set: { app.videoDownloads.defaultLines = $0 })) {
+                            ForEach(VideoDownloads.qualityChoices, id: \.self) { Text(VideoQualityName.download($0)).tag($0) }
+                        } label: {
+                            SettingLabel("Download Quality", systemImage: "arrow.down.circle.fill", tint: .blue)
+                        }
+                        // On only once Koda may add to Photos; asked as it is turned on.
+                        Toggle(isOn: Binding(get: { app.settings.savesVideosToPhotos }, set: { on in
+                            let settings = app.settings
+                            if on {
+                                Task { settings.savesVideosToPhotos = await PhotosSaver.requestAccess() }
+                            } else {
+                                settings.savesVideosToPhotos = false
+                            }
+                        })) {
+                            SettingLabel("Save Downloads to Photos", systemImage: "photo.on.rectangle.angled", tint: .orange)
+                        }
                         Toggle(isOn: $settings.autoplaysVideos) {
                             SettingLabel("Autoplay Next Video", systemImage: "play.square.stack.fill", tint: .red)
                         }
@@ -128,8 +159,37 @@ struct SettingsView: View {
                     } label: {
                         SettingLabel("Animated Art", systemImage: "sparkles.rectangle.stack.fill", tint: .pink)
                     }
+                    #if os(iOS)
+                    // Out of season only while the Christmas icon is still on, to take it off.
+                    if !isFestive, AppIconPicker.isAlternate {
+                        AppIconPicker()
+                    }
+                    #endif
                 } header: {
                     Text("Look and Feel")
+                } footer: {
+                    Text(lookAndFeelFooter)
+                }
+
+                if isFestive {
+                    Section {
+                        Toggle(isOn: $settings.festiveSnow) {
+                            SettingLabel("Snow", systemImage: "snowflake", tint: .cyan)
+                        }
+                        Toggle(isOn: $settings.festiveLights) {
+                            SettingLabel("Fairy Lights", systemImage: "light.max", tint: .orange)
+                        }
+                        Toggle(isOn: $settings.festiveMusic) {
+                            SettingLabel("Christmas on Home", systemImage: "gift.fill", tint: .red)
+                        }
+                        #if os(iOS)
+                        AppIconPicker()
+                        #endif
+                    } header: {
+                        Text("Christmas")
+                    } footer: {
+                        Text("Until 6 January. Snow falls and settles on Home's covers and the player, drifting the way you tilt your phone; it rests with Reduce Motion or Low Power Mode on. Fairy Lights hang across Home and along the player in the playing song's colours, and flash on its beat once Koda has the whole song. Christmas on Home adds YouTube Music's holiday playlists, your artists' Christmas songs, a Christmas station on Radio and a present that opens on Christmas Eve. None of it shows over a video. With snow on, Koda puts on its Christmas icon once by itself if you use the usual one, and takes it off after 6 January; what you pick here stays.")
+                    }
                 }
 
                 Section {
@@ -179,6 +239,34 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Toggle(isOn: $settings.showsRecapOnHome) {
+                        SettingLabel("Recap on Home", systemImage: "sparkles.rectangle.stack.fill", tint: .teal)
+                    }
+                    Toggle(isOn: $settings.recapSound) {
+                        SettingLabel("Music in Stories", systemImage: "speaker.wave.2.fill", tint: .pink)
+                    }
+                    // On only once notifications are allowed; asked as it is turned on.
+                    Toggle(isOn: Binding(get: { app.settings.notifiesRecap }, set: { on in
+                        let app = app
+                        if on {
+                            Task {
+                                app.settings.notifiesRecap = await RecapNotifications.requestPermission()
+                                RecapNotifications.update(app: app)
+                            }
+                        } else {
+                            app.settings.notifiesRecap = false
+                            RecapNotifications.update(app: app)
+                        }
+                    })) {
+                        SettingLabel("Monthly Recap", systemImage: "bell.badge.fill", tint: .red)
+                    }
+                } header: {
+                    Text("Recap")
+                } footer: {
+                    Text("Recap on Home shows last month's Recap in the first week of each month, and the year so far in December. Monthly Recap sends a notification on the first of the month when last month's is ready.")
+                }
+
+                Section {
                     NavigationLink {
                         PrivacySettingsView()
                     } label: {
@@ -201,6 +289,9 @@ struct SettingsView: View {
                 Section {
                     LabeledContent("Version", value: AppBuildInfo.versionDescription)
                     UpdateCheckRow()
+                    #if os(iOS)
+                    NavigationLink("Widget Taps") { WidgetTapsView() }
+                    #endif
                     Link(destination: URL(string: "https://github.com/Ivorisnoob/iKoda")!) {
                         Label("Koda on GitHub", systemImage: "chevron.left.forwardslash.chevron.right")
                     }

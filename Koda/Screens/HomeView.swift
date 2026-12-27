@@ -65,6 +65,22 @@ final class HomeModel {
     private(set) var spotlight: Spotlight?
     /// The next artists for the card, should the listener Suggest Less of the one on it.
     private var spotlightAlternatives: [Spotlight] = []
+    /// In season, YouTube Music's Christmas playlists and the top artists' Christmas songs.
+    private(set) var holiday: HolidayMusic.Picks?
+    /// The present's Christmas Mix, from the listener's plays this year; empty until read, or
+    /// when there aren't enough plays to make one.
+    private(set) var christmasMix: [Song] = []
+
+    /// Reads every play off the main thread and makes the present's mix.
+    func loadChristmasMix(library: Library) async {
+        let plays = await library.allPlays()
+        let hidden = library.notInterested
+        let year = FestiveSeason.christmasYear(of: .now)
+        let songs = await Task.detached(priority: .utility) {
+            HolidayGift.songs(from: plays, year: year, hidden: hidden)
+        }.value
+        withAnimation(.smooth) { christmasMix = songs }
+    }
     /// When Home last loaded, so a window coming back to it after a long while can refresh it.
     private(set) var loadedAt: Date?
     /// What's shown came from the last launch's snapshot and hasn't been refreshed yet.
@@ -79,6 +95,7 @@ final class HomeModel {
         var latestReleases: [AlbumSummary]?
         var similar: [SimilarArtists]?
         var spotlight: Spotlight?
+        var holiday: HolidayMusic.Picks?
     }
 
     /// Whose Home this is: each profile's is its own, and so is its snapshot.
@@ -96,6 +113,7 @@ final class HomeModel {
         latestReleases = saved.latestReleases ?? []
         similar = saved.similar ?? []
         spotlight = saved.spotlight
+        holiday = saved.holiday
         isFromSnapshot = true
     }
 
@@ -108,7 +126,9 @@ final class HomeModel {
     /// `signedIn`: the profile has a YouTube Music account, whose own Home then gives Quick picks.
     /// `includesMix`: off when the listener turned Your Mix off, which then isn't made at all.
     /// `motion`: Apple's catalogue, for the Spotlight card; nil with Animated Art off.
-    func load(music: YouTubeMusic, library: Library, signedIn: Bool, includesMix: Bool = true, motion: MotionArtwork? = nil) async {
+    /// `festive`: in season with Christmas on Home turned on, so the holiday rows are found too.
+    func load(music: YouTubeMusic, library: Library, signedIn: Bool, includesMix: Bool = true, festive: Bool = false,
+              motion: MotionArtwork? = nil) async {
         // Worked out here, not in the view's body: the body is drawn again every few seconds
         // while music plays, as listening time is added, and this ranks every song ever played.
         yourArtists = topArtists(library)
@@ -159,7 +179,11 @@ final class HomeModel {
                 group.addTask { await self.buildMix(music: music, taste: taste, picks: pickedArtists, recent: recent, hidden: hidden) }
             }
             group.addTask { await self.loadArtists(music: music, picks: pickedArtists, library: library, hidden: hidden, motion: motion) }
+            if festive {
+                group.addTask { await self.loadHoliday(music: music, hidden: hidden) }
+            }
         }
+        if !festive { holiday = nil }
         // Radios that all failed still leave a card: trending songs, as for someone new.
         if includesMix, mix == nil, let trending = state.value?.trending, !trending.isEmpty {
             mix = Mix(artists: Array(Set(trending.map(Taste.leadArtist))).sorted().prefix(3).map { $0 }, songs: trending, isPersonal: false)
@@ -168,8 +192,19 @@ final class HomeModel {
         if let content = state.value, let loadedAt {
             isFromSnapshot = false
             Snapshot.save(Saved(content: content, mix: mix, artistPhotos: artistPhotos, loadedAt: loadedAt,
-                                latestReleases: latestReleases, similar: similar, spotlight: spotlight), snapshotName)
+                                latestReleases: latestReleases, similar: similar, spotlight: spotlight, holiday: holiday), snapshotName)
         }
+    }
+
+    /// The season's rows, asked once a day: Home loads every half hour, and these don't change.
+    private func loadHoliday(music: YouTubeMusic, hidden: NotInterested) async {
+        let parts = Calendar.current.dateComponents([.year, .month, .day], from: Date())
+        let day = String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+        if let holiday, holiday.day == day, !holiday.isEmpty { return }
+        let picks = await HolidayMusic.load(music: music, artists: yourArtists, hidden: hidden, day: day)
+        // A failed search keeps yesterday's rows rather than emptying them.
+        guard !picks.isEmpty || holiday == nil else { return }
+        withAnimation(.smooth) { holiday = picks }
     }
 
     /// Your Mix: a radio from each top artist's favourite song, woven together.
@@ -325,11 +360,13 @@ struct HomeView: View {
     @Environment(AppModel.self) private var app
     @Environment(Player.self) private var player
     @Environment(Library.self) private var library
+    @State private var recapStory: RecapPeriod?
     private var model: HomeModel { app.home }
 
     var body: some View {
         ScrollView {
             VStack(spacing: 0) {
+                FairyLightString()
                 Group {
                     switch model.state {
                     case .loading:
@@ -361,6 +398,7 @@ struct HomeView: View {
                     }
                 }
             .animation(.smooth, value: model.state.value == nil)
+            .environment(\.snowSettles, true)
             }
         }
         #if os(iOS)
@@ -381,6 +419,15 @@ struct HomeView: View {
         .onChange(of: app.settings.showsMixOnHome) { _, shows in
             if shows, model.mix == nil { Task { await load() } }
         }
+        // Whether a recap is due for its card: the plays are read off the main thread as Home
+        // appears, and only if they changed since. Not on every play: Home stays alive in its tab.
+        .task {
+            if app.settings.showsRecapOnHome, !Platform.isMac { await app.recap.refresh() }
+        }
+        .task(id: christmasMixKey) {
+            if christmasMixKey.map({ $0 >= 0 }) == true { await model.loadChristmasMix(library: library) }
+        }
+        .recapStories($recapStory)
     }
 
     @ViewBuilder
@@ -388,6 +435,7 @@ struct HomeView: View {
         if app.settings.showsMixOnHome {
             if let mix = model.mix {
                 MixHero(mix: mix)
+                    .snowLedge(cornerRadius: 26)
                     .padding(.horizontal, 20)
                     .contextMenu { HideMixButton() }
                     .transition(.scale(scale: 0.96).combined(with: .opacity))
@@ -398,12 +446,28 @@ struct HomeView: View {
             }
         }
 
+        if showsPresent, !model.christmasMix.isEmpty {
+            HolidayPresentCard(songs: model.christmasMix)
+                .snowLedge(cornerRadius: HolidayPresentCard.cornerRadius)
+                .padding(.horizontal, 20)
+        }
+
+        if app.settings.showsRecapOnHome, !Platform.isMac, let due = app.recap.homeMoment {
+            RecapHomeCard(preview: due) { recapStory = due.period }
+                .snowLedge(cornerRadius: 26)
+                .padding(.horizontal, 20)
+                .transition(.scale(scale: 0.96).combined(with: .opacity))
+        }
+
         JumpBackIn()
 
         if !content.quickPicks.isEmpty {
             SongColumnsShelf(title: content.quickPicksTitle, strapline: content.quickPicks == content.trending ? "Trending now" : "Start with these", songs: content.quickPicks) { index in
                 player.play(content.quickPicks, startAt: index)
             }
+        }
+        if showsHoliday, let holiday = model.holiday {
+            holidayShelves(holiday)
         }
         if !library.recent.isEmpty {
             ShelfView(title: "Recently played", seeAll: .songs(title: "Recently Played", source: .recent)) {
@@ -474,6 +538,42 @@ struct HomeView: View {
         player.startRadio(from: song)
     }
 
+    /// Christmas on Home: in season, on the music side, unless turned off in Settings.
+    private var showsHoliday: Bool {
+        app.settings.festiveMusic && FestiveSeason.isSnowing(on: .now)
+    }
+
+    private var showsPresent: Bool { showsHoliday && FestiveSeason.showsPresent(on: .now) }
+
+    /// Read again as plays arrive until there are enough for a mix; once there is one it stays.
+    private var christmasMixKey: Int? {
+        guard showsPresent else { return nil }
+        return model.christmasMix.isEmpty ? library.playsVersion : -1
+    }
+
+    @ViewBuilder
+    private func holidayShelves(_ holiday: HolidayMusic.Picks) -> some View {
+        let songs = holiday.fromYourArtists
+        if songs.count >= 3 {
+            ShelfView(title: "Christmas from your artists", strapline: "Their holiday songs") {
+                ForEach(Array(songs.enumerated()), id: \.element.id) { index, song in
+                    Button { player.play(songs, startAt: index) } label: {
+                        CoverCard(artwork: song.artwork, title: song.title, subtitle: song.artistLine, width: 140)
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu { SongMenuItems(song: song) } preview: { SongPreview(song: song) }
+                }
+            }
+        }
+        if !holiday.playlists.isEmpty {
+            ShelfView(title: "Christmas", strapline: "Holiday playlists from YouTube Music") {
+                ForEach(holiday.playlists) { playlist in
+                    ItemCard(item: .playlist(playlist)) { _ in }
+                }
+            }
+        }
+    }
+
     private func load() async {
         await app.loadHome(model)
     }
@@ -524,6 +624,7 @@ struct ArtistSpotlight: View {
                     }
                 }
                 .clipShape(.rect(cornerRadius: 22, style: .continuous))
+                .snowLedge(cornerRadius: 22)
                 .zoomSource(.artist(artist), shape: RoundedRectangle(cornerRadius: 22, style: .continuous))
                 .contentShape(.rect)
         }

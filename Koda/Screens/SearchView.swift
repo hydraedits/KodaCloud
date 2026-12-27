@@ -410,6 +410,7 @@ struct SearchView: View {
     private func submit(_ text: String) {
         isClosingSearch = false
         if let link = YouTubeLink(text: text) { model.query = ""; app.openLink(link); return }
+        if let link = SpotifyLink(text: text) { model.query = ""; app.openSpotify(link.url); return }
         // A recent search or suggestion fills the field, so Library's live filter shows its matches too.
         if model.query != text { model.query = text }
         guard model.scope != .library else {
@@ -429,8 +430,8 @@ struct SearchView: View {
             Button { submit(model.query) } label: {
                 Label("Search for “\(model.query)”", systemImage: "magnifyingglass")
             }
-            if let link = YouTubeLink(text: model.query) {
-                Button { submit(model.query) } label: { Label(link.openTitle, systemImage: "link") }
+            if let title = YouTubeLink(text: model.query)?.openTitle ?? SpotifyLink(text: model.query)?.openTitle {
+                Button { submit(model.query) } label: { Label(title, systemImage: "link") }
             }
             ForEach(model.suggestions, id: \.self) { suggestion in
                 Button { submit(suggestion) } label: {
@@ -1039,6 +1040,17 @@ private struct TopResultCard: View {
         case .album(let a): a.cardSubtitle
         case .playlist(let p): ["Playlist", p.subtitle].compactMap { $0 }.joined(separator: " · ")
         case .song(let s): ["Song", s.artistLine].joined(separator: " · ")
+        }
+    }
+}
+
+extension SpotifyLink {
+    /// The row offered when a Spotify link is pasted into search.
+    var openTitle: String {
+        switch self {
+        case .track: "Find Spotify Song"
+        case .album: "Find Spotify Album"
+        case .playlist: "Find Spotify Playlist"
         }
     }
 }

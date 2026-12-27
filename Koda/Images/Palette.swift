@@ -72,14 +72,16 @@ enum PaletteExtractor {
 final class PaletteModel {
     private(set) var palette: Palette = .fallback
     private var loadedFor: URL?
+    /// The size a cover is read at for its colours; what's fetched ahead for them asks the same.
+    nonisolated static let pixels = 200
 
     /// `fades` animates whatever else changes in the same moment too. A page that is still getting
     /// its details turns it off and fades only its colours: otherwise its layout drifted into
     /// place over 0.6 s, taking the cover away from the card it was opening from (#67).
     func load(_ artwork: Artwork?, fades: Bool = true) async {
-        guard let url = artwork?.url(pixels: 200), url != loadedFor else { return }
+        guard let url = artwork?.url(pixels: Self.pixels), url != loadedFor else { return }
         loadedFor = url
-        guard let image = await ImagePipeline.shared.image(url, pixels: 200) else { return }
+        guard let image = await ImagePipeline.shared.image(url, pixels: Self.pixels) else { return }
         let next = PaletteExtractor.palette(for: image)
         guard loadedFor == url else { return }
         withAnimation(fades ? .easeInOut(duration: 0.6) : nil) { palette = next }

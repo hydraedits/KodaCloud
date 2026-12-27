@@ -7,6 +7,11 @@ public enum MusicError: Error, Sendable, Equatable {
     case badResponse(Int)
     /// A verdict on the video itself: removed, private, region-blocked.
     case unplayable(String?)
+    /// YouTube wants the viewer's age. Not the bot check: a fresh identity gets the same answer.
+    /// Carries the video's length when YouTube gave it, to match the recording elsewhere.
+    case ageRestricted(TimeInterval?)
+    /// YouTube authorized this recording but supplied no usable audio for this device.
+    case accountAudioUnavailable(TimeInterval?)
     /// The bot check refused even a fresh identity; another one will not help right now.
     case botCheck
     /// An account call with no session, or one YouTube answered as signed out.
@@ -47,6 +52,15 @@ struct InnerTube: Sendable {
     /// carries the account (and is signed for www.youtube.com), so Home is the account's own.
     func web(_ endpoint: String, _ payload: [String: Any], signing: Signing = .ifSignedIn) async throws -> JSON {
         try await call(.web, endpoint, payload, signing: signing)
+    }
+
+    /// The active account's own answer for an age-restricted song, with the site's "I understand and
+    /// wish to proceed". Whether the account is old enough stays YouTube's decision.
+    func accountPlayer(_ videoId: String, timestamp: Int) async throws -> JSON {
+        var payload = HistoryPing.playerPayload(videoId: videoId, cpn: HistoryPing.cpn(), signatureTimestamp: timestamp)
+        payload["contentCheckOk"] = true
+        payload["racyCheckOk"] = true
+        return try await call(.music, "player", payload, signing: .required)
     }
 
     private func call(_ site: Site, _ endpoint: String, _ payload: [String: Any], signing: Signing) async throws -> JSON {
@@ -159,7 +173,7 @@ public final class YouTubeMusic: Sendable {
         let identity = VisitorIdentity(session: session, suite: defaultsSuite)
         self.accounts = accounts
         api = InnerTube(session: session, identity: identity, accounts: accounts)
-        streams = StreamResolver(session: session, identity: identity)
+        streams = StreamResolver(api: api, identity: identity)
         signatures = PlayerSignatureTimestamp(session: session, suite: defaultsSuite)
     }
 
@@ -345,10 +359,11 @@ public final class YouTubeMusic: Sendable {
     }
 
     /// The next page of a playlist's tracks.
-    public func playlistMore(_ continuation: String) async throws -> (songs: [Song], continuation: String?) {
+    public func playlistMore(_ continuation: String) async throws -> (songs: [Song], setVideoIds: [String?], continuation: String?) {
         let root = try await api.music("browse", ["continuation": continuation])
         let next = Pages.playlistContinuation(root)
-        return (Pages.playlistSongs(root), next == continuation ? nil : next)
+        let rows = Pages.playlistRows(root)
+        return (rows.map(\.song), rows.map(\.setVideoId), next == continuation ? nil : next)
     }
 
     /// Every track of a playlist, following continuations.
@@ -389,6 +404,14 @@ public final class YouTubeMusic: Sendable {
     public func songDetails(_ videoId: String) async throws -> Song? {
         guard !videoId.hasPrefix("sc:") else { return nil }
         return Pages.queue(try await api.music("next", ["videoId": videoId, "isAudioOnly": true])).songs.first { $0.id == videoId }
+    }
+
+    /// Songs by video id, as the player's queue knows them, in the order asked for; ids YouTube
+    /// doesn't answer for are left out. For a queue another device handed over, which names
+    /// its songs by id alone.
+    public func songs(_ videoIds: [String]) async throws -> [Song] {
+        guard !videoIds.isEmpty else { return [] }
+        return Pages.queueDatas(try await api.music("music/get_queue", ["videoIds": videoIds]), asked: videoIds)
     }
 
     /// A playlist's own play queue (`RDCLAK…` mixes, artist mixes).
