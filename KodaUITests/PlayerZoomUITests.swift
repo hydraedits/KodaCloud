@@ -59,8 +59,12 @@ final class PlayerZoomUITests: XCTestCase {
         XCTAssertTrue(close.waitForNonExistence(timeout: 6), "The list's top pulls the card")
         XCTAssertTrue(title.isHittable)
 
-        // From the bottom row, where there is hardly any screen left to pull it over.
+        // It opens again where it was closed.
         open()
+        XCTAssertTrue(app.buttons["Queue"].firstMatch.isSelected, "The player forgot it was on the queue")
+        app.buttons["Queue"].firstMatch.tap()
+        XCTAssertFalse(app.buttons["Queue"].firstMatch.isSelected)
+        // From the bottom row, where there is hardly any screen left to pull it over.
         pull(at(0.35, 0.91), at(0.35, 0.99), 900)
         XCTAssertTrue(close.waitForNonExistence(timeout: 6), "A swipe from the bottom row closes it")
         XCTAssertTrue(title.isHittable)

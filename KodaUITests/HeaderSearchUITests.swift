@@ -120,7 +120,8 @@ final class HeaderSearchUITests: XCTestCase {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.3)).tap()
         let menuClosed = expectation(for: NSPredicate(format: "exists == false"),
                                      evaluatedWith: app.descendants(matching: .any)["Video"].firstMatch)
-        wait(for: [menuClosed], timeout: 10)
+        // One look at the screen has taken 9 s on GitHub's Mac.
+        wait(for: [menuClosed], timeout: 30)
         // Native menu dismissal/glass settling can outlast the idle signal on CI.
         Thread.sleep(forTimeInterval: 0.8)
         let profile = app.buttons["home.profile"]
@@ -340,7 +341,8 @@ final class HeaderSearchUITests: XCTestCase {
                     cover.press(forDuration: 0.01,
                                 thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.88)),
                                 withVelocity: XCUIGestureVelocity(rawValue: 1600), thenHoldForDuration: 0)
-                    XCTAssertFalse(back.exists, "A downward swipe must zoom-dismiss the album")
+                    // The page is still closing as the finger lifts, for longer on a busy Mac.
+                    XCTAssertTrue(back.waitForNonExistence(timeout: 5), "A downward swipe must zoom-dismiss the album")
                 }
                 XCTAssertTrue(filters.waitForExistence(timeout: 5),
                               "One Back must return to Search, without stacked sibling results")
