@@ -616,7 +616,8 @@ final class PlayerArtworkFlight {
         var leftAlone: CFTimeInterval?
         var last: CGFloat = 0
         var framesStill = 0
-        func place(_ progress: CGFloat) {
+        var framesJoined = 0
+        func place(_ progress: CGFloat, in card: CGRect? = nil) {
             func between(_ from: CGFloat, _ to: CGFloat, _ progress: CGFloat) -> CGFloat { from + (to - from) * progress }
             func center(_ progress: CGFloat) -> CGPoint {
                 CGPoint(x: between(small.midX, large.midX, progress), y: between(small.midY, large.midY, progress))
@@ -624,10 +625,22 @@ final class PlayerArtworkFlight {
             func scale(_ progress: CGFloat) -> CGFloat { between(small.width, large.width, progress) / large.width }
             // The radius is inside the scaled view: keep the corner as seen between the two.
             func radius(_ progress: CGFloat) -> CGFloat { max(between(thumbRadius, cover.radius, progress), 0) / scale(progress) }
+            var middle = center(progress), size = scale(progress)
+            // Opened on the queue or lyrics, the cover ends at the card's edge, not across it. The
+            // card is narrower than the screen on its way, so straight there was outside it: the
+            // small cover joins its place in the card early on and rides up with that.
+            if let card, large.width < 90, window.bounds.width > 0 {
+                let part = card.width / window.bounds.width
+                let joined = min(max(progress / 0.35, 0), 1)
+                let share = joined * joined * (3 - 2 * joined)
+                middle.x = between(middle.x, card.minX + large.midX * part, share)
+                middle.y = between(middle.y, card.minY + large.midY * part, share)
+                size = between(size, part, share)
+            }
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            moving.center = center(progress)
-            moving.transform = CGAffineTransform(scaleX: scale(progress), y: scale(progress))
+            moving.center = middle
+            moving.transform = CGAffineTransform(scaleX: size, y: size)
             cover.shade(progress)
             picture.layer.cornerRadius = radius(progress)
             CATransaction.commit()
@@ -644,7 +657,9 @@ final class PlayerArtworkFlight {
                 guard let self, self.flightID == id, let window = PlayerCoverZoom.sourceWindow else { return }
                 if card == nil, leftAlone == nil { card = self.zoomCard(in: window) }
                 var progress: CGFloat?
+                var frame: CGRect?
                 if let shown = card?.presentation(), let base = window.layer.presentation() {
+                    frame = shown.convert(shown.bounds, to: base)
                     // A frame after the card first moves, when the bar has left the tabs for it.
                     if isGrowing { self.restTabs(covered: 1 - shown.convert(shown.bounds, to: base).minY / barTop) } else { Self.holdBack(view, for: 0.1) }
                     isGrowing = true
@@ -664,7 +679,16 @@ final class PlayerArtworkFlight {
                     }
                 }
                 guard let progress else { return }
-                place(progress)
+                place(progress, in: frame)
+                // In its place in the card, and the card's page is no longer faint: the page's own
+                // small cover takes over. iOS puts the card on screen by a way of its own, now and
+                // then a frame ahead of this, and next to the title that showed as a dip.
+                if frame != nil, large.width < 90, framesJoined > 0 || progress > 0.62 {
+                    framesJoined += 1
+                    if framesJoined == 1 { self.isMoving = false }
+                    // The page draws it in the frame after.
+                    if framesJoined == 3 { moving.isHidden = true }
+                }
                 // Within a point or two of the top.
                 if progress > 0.997, !self.hasOpened { self.arrive() }
                 // It swings some eight points past it first. Down to a point or two and all but

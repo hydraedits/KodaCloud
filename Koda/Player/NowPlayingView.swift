@@ -12,14 +12,16 @@ struct NowPlayingView: View {
     @Environment(Library.self) private var library
     @Environment(\.dismiss) private var dismiss
     @Environment(\.closeNowPlaying) private var closeNowPlaying
-    @State private var panel: Panel = .artwork
+    @State private var panel: Panel
     @State private var isPanelAnimating = false
+    /// The panels are where they belong, and what isn't shown can be put where it next sets off from.
+    @State private var isPanelAtRest = true
     @State private var panelTransition = 0
     // Keep the outgoing panel through a reversal, but don't build an invisible
     // queue or fetch lyrics on every song change behind the artwork.
     @State private var contentPanel: Panel?
     @ScaledMetric(relativeTo: .title3) private var detailsHeight: CGFloat = 50
-    var flight = PlayerArtworkFlight()
+    var flight: PlayerArtworkFlight
     @Namespace private var artworkSpace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Room for the cover and the lyrics or queue side by side: a Mac window, an iPad in landscape.
@@ -32,6 +34,14 @@ struct NowPlayingView: View {
     private let startMotionArt = true
     #endif
     @State private var size: CGSize = .zero
+
+    /// `panel` is there from the first frame, not opened once the player is: its cover flies up from
+    /// the mini-player to wherever that panel has it.
+    init(flight: PlayerArtworkFlight = PlayerArtworkFlight(), panel: Panel = .artwork) {
+        self.flight = flight
+        _panel = State(initialValue: panel)
+        _contentPanel = State(initialValue: panel == .artwork ? nil : panel)
+    }
 
     /// With a tall loop the album's art moves in place of the square cover, as Music shows it:
     /// across the top of the one-column player while its cover page is open, and down the whole
@@ -88,6 +98,7 @@ struct NowPlayingView: View {
         .onChange(of: player.current?.id) { _, _ in
             if panel == .artwork && !isPanelAnimating { contentPanel = nil }
         }
+        .onChange(of: panel) { _, panel in app.lastPanel = panel }
         .onChange(of: player.current == nil) { _, isEmpty in if isEmpty { close() } }
         .onChange(of: app.requestedPanel, initial: true) { _, requested in
             guard let requested else { return }
@@ -148,6 +159,11 @@ struct NowPlayingView: View {
             let coverSide = min(width, coverSpace)
             // From the title under the cover to the one beside the small cover.
             let sweep = max(0, height - detailsHeight / 2 - headerHeight / 2)
+            // Measured frame by frame in Music (iOS 27, nine openings and closings of its queue), as
+            // are the fades below. What leaves and what arrives don't travel equally far, and
+            // each is out of sight as it changes from one distance to the other.
+            let drop = sweep * (isPanelAtRest ? 1 : 1.235)
+            let rise = sweep * (isPanelAtRest ? 1.31 : 0.905)
 
             ZStack(alignment: .topLeading) {
                 // A real container, not a Group: a Group hands its offset and fade to each panel
@@ -164,10 +180,9 @@ struct NowPlayingView: View {
                     }
                 }
                 .frame(width: width, height: max(0, height - headerHeight))
-                // As one sheet with the title above it, up from below the cover and back down, as in
-                // Music. Any other distance and the queue's buttons cross the title (#83).
-                .offset(y: headerHeight + (expanded ? sweep : 0))
-                .animation(reduceMotion ? nil : .easeOut(duration: expanded ? 0.15 : 0.22)) {
+                // As one sheet with the title above it, up from below the cover and back down.
+                .offset(y: headerHeight + (expanded ? drop : 0))
+                .animation(reduceMotion ? nil : expanded ? .easeInOut(duration: 0.18) : .easeInOut(duration: 0.24).delay(0.13)) {
                     $0.opacity(expanded ? 0 : 1)
                 }
                 // It scrolls from the first moment, as in Music. Its buttons wait for it to arrive.
@@ -181,19 +196,19 @@ struct NowPlayingView: View {
                     .position(x: expanded ? width / 2 : 32,
                               y: expanded ? 12 + coverSpace / 2 : headerHeight / 2)
 
-                // One title under the cover and one beside the small cover. They travel between the
-                // two places on top of each other, the one that goes fading out, heart and all, as
-                // the other fades in.
-                songLines(title: .title3.bold(), byline: .title3, isShown: expanded, indent: expanded ? 0 : 78, scale: expanded ? (1, 1) : (1 / 1.15, 1 / 1.27))
+                // One title under the cover, which sets off with it and is gone before the queue shows,
+                // and one beside the small cover, the last thing to appear and the first to go. Not
+                // one that turns into the other: that was tried in build 169 and isn't what Music does.
+                songLines(title: .title3.bold(), byline: .title3, isShown: expanded,
+                          fade: expanded ? .easeInOut(duration: 0.18).delay(0.135) : .easeInOut(duration: 0.1).delay(0.065))
                     .frame(width: width, height: detailsHeight)
-                    .position(x: width / 2, y: height - detailsHeight / 2 - (expanded ? 0 : sweep))
-                // Its words start where the other's do and at their size: a few points apart, the two
-                // read as double while one gave way to the other.
+                    .position(x: width / 2, y: height - detailsHeight / 2 - (expanded ? 0 : rise))
                 // A new song's is simply there: over the queue, which moves up by one, a fade as well
                 // was one thing too many.
-                songLines(title: .headline, byline: .subheadline, isShown: !expanded, indent: expanded ? -78 : 0, scale: expanded ? (1.15, 1.27) : (1, 1), fadesBetweenSongs: false)
+                songLines(title: .headline, byline: .subheadline, isShown: !expanded,
+                          fade: expanded ? nil : .easeInOut(duration: 0.17).delay(0.215), fadesBetweenSongs: false)
                     .frame(width: max(0, width - 78), height: detailsHeight)
-                    .position(x: (width + 78) / 2, y: headerHeight / 2 + (expanded ? sweep : 0))
+                    .position(x: (width + 78) / 2, y: headerHeight / 2 + (expanded ? drop : 0))
 
                 // Keep hit testing independent of the floating cover's matched transform.
                 Button { setPanel(.artwork) } label: {
@@ -372,25 +387,16 @@ struct NowPlayingView: View {
     }
 
     /// Title, byline and like button. A new song's lines fade in over the last one's, and
-    /// lines too long to fit scroll sideways, as in Music. `indent` and
-    /// `scale` move and size the words but not the heart; the scales are how much
-    /// wider the same words are under the cover, measured. The font sets larger type closer, so its
-    /// point sizes say too much, and the two lines drifted apart along their length.
-    private func songLines(title: Font, byline: Font, isShown: Bool, indent: CGFloat = 0,
-                           scale: (title: CGFloat, byline: CGFloat) = (1, 1), fadesBetweenSongs: Bool = true) -> some View {
+    /// lines too long to fit scroll sideways, as in Music. `fade` is how they come and go, heart and all.
+    private func songLines(title: Font, byline: Font, isShown: Bool, fade: Animation? = nil, fadesBetweenSongs: Bool = true) -> some View {
         HStack(alignment: .center, spacing: 4) {
             ZStack {
                 HStack(alignment: .center, spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
                         MarqueeText(text: player.current?.title ?? "", font: title, isStill: !isShown)
-                            // About the points that bring the lines as close together, or as far
-                            // apart, as they are at the other size.
-                            .scaleEffect(scale.title, anchor: UnitPoint(x: 0, y: 1.33))
                         artistButton(font: byline, isShown: isShown)
-                            .scaleEffect(scale.byline, anchor: UnitPoint(x: 0, y: 0.18))
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .offset(x: indent)
                     if let song = player.current {
                         LikeButton(song: song)
                     }
@@ -403,9 +409,7 @@ struct NowPlayingView: View {
             // dots end short of the margin, as in Music; the space to be pressed goes past it.
             if let song = player.current { moreMenu(for: song).padding(.trailing, -6) }
         }
-        // On their way before they fade, and fading in while there is still way to go, as in Music.
-        // The two overlap: one after the other, and the heart, in the same place in both, blinked out.
-        .animation(reduceMotion ? nil : isShown ? .easeOut(duration: 0.2).delay(0.05) : .easeInOut(duration: 0.17).delay(0.02)) {
+        .animation(reduceMotion ? nil : fade) {
             $0.opacity(isShown ? 1 : 0)
         }
         .allowsHitTesting(isShown && !isPanelAnimating)
@@ -478,15 +482,17 @@ struct NowPlayingView: View {
     }
 
     private func movePanel(to next: Panel, transition: Int) {
-        let animation: Animation? = reduceMotion ? nil : .smooth(duration: 0.35)
+        let animation: Animation? = reduceMotion ? nil : .smooth(duration: 0.314)
         isPanelAnimating = !reduceMotion
         withAnimation(animation, completionCriteria: .logicallyComplete) {
             if next != .artwork { contentPanel = next }
             panel = next
+            isPanelAtRest = false
         } completion: {
             // An interrupted animation can complete after the replacement has started.
             guard transition == panelTransition else { return }
             isPanelAnimating = false
+            isPanelAtRest = true
         }
     }
 }

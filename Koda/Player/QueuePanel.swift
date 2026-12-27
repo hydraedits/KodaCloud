@@ -250,40 +250,65 @@ struct QueuePanel: View {
     }
 }
 
-/// One song fading out as the next fades in: two levels crossing, the icon Music has for Crossfade.
-/// SF Symbols has nothing like it. An A beside it for AutoMix, as Repeat has a 1 for the one song.
+/// The icons Music has for its two kinds of transition, neither of them in SF Symbols: for Crossfade
+/// two levels crossing, for AutoMix a ring with a heavier one over its edge. One blurs into the other,
+/// as the symbols beside it do.
 private struct TransitionIcon: View {
     let isAutomatic: Bool
     @ScaledMetric(relativeTo: .body) private var height: CGFloat = 13
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let height = height.scaled
         let line = height * 0.16
-        Levels()
-            .stroke(.foreground, style: StrokeStyle(lineWidth: line, lineCap: .round))
-            .padding(line / 2)
-            .frame(width: height * 1.28, height: height)
-            .overlay(alignment: .topTrailing) {
-                Text(verbatim: "A")
-                    .font(.system(size: height * 0.62, weight: .heavy))
-                    .fixedSize()
-                    .offset(x: height * 0.6, y: -height * 0.2)
-                    .opacity(isAutomatic ? 1 : 0)
-                    .scaleEffect(isAutomatic ? 1 : 0.6)
+        ZStack {
+            if isAutomatic {
+                Rings()
+                    .fill(.foreground)
+                    .frame(width: height * Rings.proportion, height: height)
+                    .transition(.blurReplace)
+            } else {
+                // The song going out is the fainter, as on the iPhone; on the Mac Music draws them alike.
+                ZStack {
+                    Level(rises: false).stroke(.foreground.opacity(0.47), style: StrokeStyle(lineWidth: line, lineCap: .round))
+                    Level(rises: true).stroke(.foreground, style: StrokeStyle(lineWidth: line, lineCap: .round))
+                }
+                    .padding(line / 2)
+                    .frame(width: height * 1.28, height: height)
+                    .transition(.blurReplace)
             }
-            .animation(.smooth(duration: 0.25), value: isAutomatic)
+        }
+        // As wide as the wider, or the one that leaves is squeezed.
+        .frame(width: height * Rings.proportion, height: height)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: isAutomatic)
     }
 
-    private struct Levels: Shape {
+    private struct Level: Shape {
+        let rises: Bool
+
         nonisolated func path(in rect: CGRect) -> Path {
             let bend = rect.width * 0.44
+            let from = rises ? rect.maxY : rect.minY, to = rises ? rect.minY : rect.maxY
             var path = Path()
-            for (from, to) in [(rect.minY, rect.maxY), (rect.maxY, rect.minY)] {
-                path.move(to: CGPoint(x: rect.minX, y: from))
-                path.addCurve(to: CGPoint(x: rect.maxX, y: to),
-                              control1: CGPoint(x: rect.minX + bend, y: from), control2: CGPoint(x: rect.maxX - bend, y: to))
-            }
+            path.move(to: CGPoint(x: rect.minX, y: from))
+            path.addCurve(to: CGPoint(x: rect.maxX, y: to),
+                          control1: CGPoint(x: rect.minX + bend, y: from), control2: CGPoint(x: rect.maxX - bend, y: to))
             return path
+        }
+    }
+
+    private struct Rings: Shape {
+        /// Of the width to the height.
+        static let proportion: CGFloat = 1.68
+
+        nonisolated func path(in rect: CGRect) -> Path {
+            func disc(_ x: CGFloat, _ radius: CGFloat) -> Path {
+                Path(ellipseIn: CGRect(x: x - radius, y: rect.midY - radius, width: radius * 2, height: radius * 2))
+            }
+            let radius = rect.height / 2
+            let left = rect.minX + radius, right = rect.maxX - radius
+            return disc(left, radius).subtracting(disc(left, radius * 0.7)).subtracting(disc(right, radius))
+                .union(disc(right, radius).subtracting(disc(right, radius * 0.325)))
         }
     }
 }
