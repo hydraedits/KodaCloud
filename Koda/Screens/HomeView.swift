@@ -476,7 +476,7 @@ struct HomeView: View {
                         CoverCard(artwork: song.artwork, title: song.title, subtitle: song.artistLine, width: 140)
                     }
                     .buttonStyle(.plain)
-                    .contextMenu { SongMenuItems(song: song) } preview: { SongPreview(song: song) }
+                    .songMenu(song)
                 }
             }
         }
@@ -521,7 +521,7 @@ struct HomeView: View {
                         CoverCard(artwork: song.artwork, title: song.title, subtitle: song.artistLine, width: 140)
                     }
                     .buttonStyle(.plain)
-                    .contextMenu { SongMenuItems(song: song) } preview: { SongPreview(song: song) }
+                    .songMenu(song)
                 }
             }
         }
@@ -561,7 +561,7 @@ struct HomeView: View {
                         CoverCard(artwork: song.artwork, title: song.title, subtitle: song.artistLine, width: 140)
                     }
                     .buttonStyle(.plain)
-                    .contextMenu { SongMenuItems(song: song) } preview: { SongPreview(song: song) }
+                    .songMenu(song)
                 }
             }
         }

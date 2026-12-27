@@ -569,7 +569,7 @@ private struct VideoShelf: View {
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .contextMenu { SongMenuItems(song: video) } preview: { SongPreview(song: video) }
+            .songMenu(video)
         }
     }
 }
