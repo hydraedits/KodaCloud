@@ -1,21 +1,9 @@
 name: Build
 
-# A change that only touches docs skips the build, on main and in pull requests: there are few
-# Xcode 27 machines, and a docs PR holding one left app PRs queued until GitHub cancelled them.
-# The app in a docs-only commit is the one in the last commit that built. Nothing on main requires
-# these checks to pass; if that changes, docs PRs would wait for a check that never comes.
 on:
   push:
     branches: [main, beta]
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
-      - '.github/ISSUE_TEMPLATE/**'
   pull_request:
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
-      - '.github/ISSUE_TEMPLATE/**'
   workflow_dispatch:
 
 concurrency:
@@ -23,7 +11,46 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # A change that only touches docs skips the Mac jobs: there are few Xcode 27 machines, and a docs
+  # PR holding one left app PRs queued until GitHub cancelled them. The workflow itself has to start,
+  # because main requires both checks: a job skipped by its own condition counts as passed, while one
+  # of a workflow that never ran (`paths-ignore`) is waited for forever. Whatever goes wrong here,
+  # the Mac jobs run.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.files.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: files
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          case "$EVENT" in
+            # The checkout is the pull request merged into its base, which is the first parent.
+            pull_request) base='HEAD^1' ;;
+            push) base="$BEFORE" ;;
+            *) base='' ;;
+          esac
+          docs_only=false
+          files=''
+          # Without renames, a source file moved into docs still counts as one that is gone.
+          if [ -n "$base" ] && files=$(git diff --name-only --no-renames "$base" HEAD --) && [ -n "$files" ] \
+            && ! grep -qvE '\.md$|^docs/|^\.github/ISSUE_TEMPLATE/' <<< "$files"; then
+            docs_only=true
+          fi
+          head -50 <<< "$files"
+          echo "docs_only=$docs_only" | tee -a "$GITHUB_OUTPUT"
+
   build:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     # Xcode 27 (preview image): the iOS 27 SDK has the audio schemas the new Siri uses
     # (Koda/Intents/SiriSchemas.swift). Without it that file is left out and the app still builds.
     runs-on: xcode-27
@@ -117,6 +144,8 @@ jobs:
   # is nothing better to sign with. Same bundle id as the Catalyst app it replaced, so it opens
   # the same library, settings and Keychain items.
   mac:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     # Match the allocated iOS toolchain pool; macos-26 repeatedly exhausted hosted capacity.
     runs-on: xcode-27
     timeout-minutes: 45
