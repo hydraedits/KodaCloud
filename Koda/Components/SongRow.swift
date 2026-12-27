@@ -49,11 +49,7 @@ struct SongRow: View {
         // The row's tap target stops short of the menu button, which sits in the space kept for it.
         .padding(.trailing, 32)
         .overlay(alignment: .trailing) { SongMenuButton(song: song).offset(x: 6) }
-        .contextMenu {
-            SongMenuItems(song: song)
-        } preview: {
-            SongPreview(song: song)
-        }
+        .songMenu(song)
         .songSwipeActions(song, removal: swipeRemoval, enabled: swipesEnabled)
     }
 
@@ -108,22 +104,52 @@ struct RowButtonStyle: ButtonStyle {
     }
 }
 
-/// What a long press lifts out of the list.
+extension View {
+    /// The song's menu at a long press, with its card over it.
+    func songMenu(_ song: Song) -> some View {
+        contextMenu {
+            SongMenuItems(song: song)
+        } preview: {
+            SongPreview(song: song)
+        }
+    }
+}
+
+/// What a long press lifts over the menu of a song.
 struct SongPreview: View {
     let song: Song
+    var opens = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            ArtworkView(artwork: song.artwork, size: 260, cornerRadius: 12)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(song.title).font(.scaled(.headline)).lineLimit(2)
-                Text(song.artistLine).font(.scaled(.subheadline)).foregroundStyle(.secondary).lineLimit(1)
-                if let album = song.album?.title {
-                    Text(album).font(.scaled(.subheadline)).foregroundStyle(.tertiary).lineLimit(1)
+        MenuCard(title: song.title, subtitle: song.artistLine, artwork: song.artwork, opens: opens)
+    }
+}
+
+/// The card over a menu, as in Music: a small cover, the name and who it is by, as wide as the menu.
+/// With the cover large instead, the menu under it had no room and had to be scrolled.
+struct MenuCard: View {
+    let title: String
+    let subtitle: String?
+    let artwork: Artwork?
+    var isArtist = false
+    /// A tap on the card opens it. A menu of SwiftUI's own only closes at that, and has no arrow.
+    var opens = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            ArtworkView(artwork: artwork, size: 72, cornerRadius: 10, circle: isArtist)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.scaled(.subheadline).weight(.semibold)).lineLimit(1)
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle).font(.scaled(.footnote)).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if opens {
+                Image(systemName: "chevron.right").font(.scaled(.footnote).weight(.semibold)).foregroundStyle(.tertiary)
+            }
         }
-        .padding(16)
-        .frame(width: 292)
+        .padding(14)
+        .frame(width: 290)
     }
 }

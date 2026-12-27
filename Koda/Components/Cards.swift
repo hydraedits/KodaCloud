@@ -93,7 +93,7 @@ struct ItemCard: View {
                 CoverCard(artwork: song.artwork, title: song.title, subtitle: subtitle ?? song.artistLine, width: width)
             }
             .buttonStyle(.plain)
-            .contextMenu { SongMenuItems(song: song) } preview: { SongPreview(song: song) }
+            .songMenu(song)
         case .album(let album):
             NavigationLink(value: Route.album(album)) {
                 CoverCard(artwork: album.artwork, title: album.title, subtitle: subtitle ?? album.cardSubtitle, width: width, zoom: .album(album))
@@ -178,29 +178,18 @@ struct CollectionMenuItems: View {
     }
 }
 
-/// What a long press lifts out of a shelf for an album, playlist or artist: its cover large,
-/// with its name, as `SongPreview` does for a song.
+/// What a long press lifts over the menu of an album, playlist or artist, as `SongPreview` does
+/// for a song.
 struct CollectionPreview: View {
     let item: MusicItem
     var subtitle: String?
+    var opens = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if case .artist = item {
-                ArtworkView(artwork: item.artwork, size: 260, circle: true)
-            } else {
-                ArtworkView(artwork: item.artwork, size: 260, cornerRadius: 12)
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.title).font(.scaled(.headline)).lineLimit(2)
-                if let line = subtitle ?? defaultSubtitle, !line.isEmpty {
-                    Text(line).font(.scaled(.subheadline)).foregroundStyle(.secondary).lineLimit(1)
-                }
-            }
-        }
-        .padding(16)
-        .frame(width: 292, alignment: .leading)
+        MenuCard(title: item.title, subtitle: subtitle ?? defaultSubtitle, artwork: item.artwork, isArtist: isArtist, opens: opens)
     }
+
+    private var isArtist: Bool { if case .artist = item { true } else { false } }
 
     private var defaultSubtitle: String? {
         switch item {
