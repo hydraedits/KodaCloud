@@ -141,6 +141,15 @@ public final class Player {
     /// How songs change over: the three choices of Settings' Song Transitions.
     public enum Transitions: String, CaseIterable, Sendable {
         case autoMix, crossfade, off
+
+        /// What a tap on the button beside Autoplay turns to, as Repeat goes round.
+        public var next: Transitions {
+            switch self {
+            case .off: .crossfade
+            case .crossfade: .autoMix
+            case .autoMix: .off
+            }
+        }
     }
 
     public var transitions: Transitions {
@@ -157,6 +166,10 @@ public final class Player {
                 crossfades = false
             }
         }
+    }
+
+    public func cycleTransitions() {
+        transitions = transitions.next
     }
 
     /// An AutoMix transition under way, for the "Mixing" badge on Now Playing and the player bar.
