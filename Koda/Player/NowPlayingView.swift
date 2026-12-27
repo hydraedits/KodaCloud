@@ -161,9 +161,14 @@ struct NowPlayingView: View {
                     }
                 }
                 .frame(width: width, height: max(0, height - headerHeight))
-                .offset(y: expanded ? height : headerHeight)
-                .opacity(expanded ? 0 : 1)
-                .allowsHitTesting(!isPanelAnimating && !expanded)
+                .offset(y: headerHeight + (expanded ? 48 : 0))
+                // Gone before the title comes: sent off to the bottom as it faded, the queue's
+                // buttons crossed the title on their way (#83).
+                .animation(reduceMotion ? nil : expanded ? .easeOut(duration: 0.12) : .easeOut(duration: 0.22).delay(0.12)) {
+                    $0.opacity(expanded ? 0 : 1)
+                }
+                // It scrolls from the first moment, as in Music. Its buttons wait for it to arrive.
+                .allowsHitTesting(!expanded)
                 .accessibilityHidden(expanded || isPanelAnimating)
 
                 Color.clear
@@ -173,15 +178,18 @@ struct NowPlayingView: View {
                     .position(x: expanded ? width / 2 : 32,
                               y: expanded ? 12 + coverSpace / 2 : headerHeight / 2)
 
-                // One title under the cover and one beside the small cover. Each stays where it is and
-                // gives way to the other, as in Music. A single one that travelled between the two ran
-                // ahead of the cover and through the queue's buttons and songs on its way (#83).
+                // One title under the cover and one beside the small cover. The one that goes sets off
+                // after the cover as it fades, and the other comes the last of the way with it, as in
+                // Music. A single one that travelled between the two ran ahead of the cover and through
+                // the queue's buttons and songs on its way (#83).
                 songLines(title: .title3.bold(), byline: .title3, isShown: expanded)
                     .frame(width: width, height: detailsHeight)
-                    .position(x: width / 2, y: height - detailsHeight / 2)
-                songLines(title: .headline, byline: .subheadline, isShown: !expanded)
+                    .position(x: width / 2, y: height - detailsHeight / 2 - (expanded ? 0 : 40))
+                // A new song's is simply there: over the queue, which moves up by one, a fade as well
+                // was one thing too many.
+                songLines(title: .headline, byline: .subheadline, isShown: !expanded, fadesBetweenSongs: false)
                     .frame(width: max(0, width - 78), height: detailsHeight)
-                    .position(x: (width + 78) / 2, y: headerHeight / 2)
+                    .position(x: (width + 78) / 2, y: headerHeight / 2 + (expanded ? 40 : 0))
 
                 // Keep hit testing independent of the floating cover's matched transform.
                 Button { setPanel(.artwork) } label: {
@@ -331,7 +339,9 @@ struct NowPlayingView: View {
         let big = isWide || panel == .artwork
         let radius: CGFloat = big ? 18 : 8
         // The animated cover plays only at full size, as in Music, not in the lyrics and queue header.
-        return MixingCovers(artwork: player.current?.artwork, mixing: player.mixing, cornerRadius: radius,
+        // Rounded by the clip below, which goes from one radius to the other as the cover grows and
+        // shrinks. The picture's own corners don't: they jumped, and showed inside the clip's.
+        return MixingCovers(artwork: player.current?.artwork, mixing: player.mixing, cornerRadius: player.mixing == nil ? 0 : radius,
                             animated: startMotionArt && big && !showsMotionArt && !player.defersArtworkEffects ? player.current : nil,
                             isPlaying: player.wantsToPlay, previewOnly: player.defersArtworkEffects) { flight.showsSquareLoop = $0 }
             .clipShape(.rect(cornerRadius: radius, style: .continuous))
@@ -366,7 +376,7 @@ struct NowPlayingView: View {
 
     /// Title, byline and like button. A new song's lines fade in over the last one's, and
     /// lines too long to fit scroll sideways, as in Music.
-    private func songLines(title: Font, byline: Font, isShown: Bool) -> some View {
+    private func songLines(title: Font, byline: Font, isShown: Bool, fadesBetweenSongs: Bool = true) -> some View {
         ZStack {
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -381,10 +391,10 @@ struct NowPlayingView: View {
             .id(player.current?.id)
             .transition(.opacity)
         }
-        .animation(reduceMotion || player.isSkippingRapidly ? nil : .smooth(duration: 0.35), value: player.current?.id)
+        .animation(reduceMotion || player.isSkippingRapidly || !fadesBetweenSongs ? nil : .smooth(duration: 0.35), value: player.current?.id)
         // The one that goes is gone before the cover or the queue comes over it, and the other waits
         // for them to pass.
-        .animation(reduceMotion ? nil : isShown ? .easeOut(duration: 0.2).delay(0.1) : .easeOut(duration: 0.1)) {
+        .animation(reduceMotion ? nil : isShown ? .easeOut(duration: 0.22).delay(fadesBetweenSongs ? 0.12 : 0.18) : .easeOut(duration: 0.12)) {
             $0.opacity(isShown ? 1 : 0)
         }
         .allowsHitTesting(isShown && !isPanelAnimating)
@@ -414,6 +424,10 @@ struct NowPlayingView: View {
     private func panelButton(_ target: Panel, systemImage: String, activeImage: String, label: String) -> some View {
         let active = panel == target
         return Button {
+            #if os(iOS)
+            // The cover is still on its way up, and can't set off for the corner from there.
+            guard flight.hasSettled else { return }
+            #endif
             setPanel(panel == target ? .artwork : target)
         } label: {
             Image(systemName: active ? activeImage : systemImage)
@@ -450,9 +464,9 @@ struct NowPlayingView: View {
     }
 
     private func movePanel(to next: Panel, transition: Int) {
-        let animation: Animation? = reduceMotion ? nil : .smooth(duration: 0.22)
+        let animation: Animation? = reduceMotion ? nil : .smooth(duration: 0.35)
         isPanelAnimating = !reduceMotion
-        withAnimation(animation, completionCriteria: .removed) {
+        withAnimation(animation, completionCriteria: .logicallyComplete) {
             if next != .artwork { contentPanel = next }
             panel = next
         } completion: {

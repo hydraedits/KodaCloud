@@ -12,6 +12,24 @@ struct QueuePanel: View {
     @State private var removals = 0
     @State private var isScrolling = false
     @State private var scrollEdges = ScrollEdges()
+    @State private var seen = Seen()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// What was next when the list was last drawn. Only looked at, so not observed.
+    private final class Seen {
+        var ids: [QueueItem.ID] = []
+    }
+
+    private var nextIDs: [QueueItem.ID] { player.upcoming.prefix(30).map(\.id) }
+
+    /// The queue went on, or back, by a song or a few: the rows move up or down to where they belong,
+    /// as in Music. Another queue altogether is drawn afresh, not shuffled about row by row.
+    private var hasStepped: Bool {
+        guard let last = seen.ids.first else { return false }
+        let next = nextIDs
+        guard let first = next.first else { return seen.ids.count == 1 }
+        return first != last && (seen.ids.contains(first) || next.contains(last))
+    }
 
     private struct ScrollEdges: Equatable {
         var top = false
@@ -88,6 +106,10 @@ struct QueuePanel: View {
                 }
             }
             .listStyle(.plain)
+            .transaction(value: player.current?.id) { [hasStepped] in
+                if hasStepped, !reduceMotion, !player.isSkippingRapidly { $0.animation = .smooth(duration: 0.35) }
+            }
+            .onChange(of: nextIDs, initial: true) { _, ids in seen.ids = ids }
             // Shuffle reorders every row; a fresh list draws only the rows on screen,
             // where diffing would animate a move for each of hundreds of songs.
             .id(player.isShuffled)
@@ -111,7 +133,6 @@ struct QueuePanel: View {
             .scrollContentBackground(.hidden)
             .sensoryFeedback(.impact(weight: .light), trigger: removals)
         }
-        .allowsHitTesting(canInteract())
         .accessibilityHidden(!canInteract())
         .task(id: undo) {
             guard undo != nil else { return }

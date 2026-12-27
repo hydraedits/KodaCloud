@@ -26,7 +26,7 @@ struct MiniPlayerHold: UIViewRepresentable {
         layer.host.rootView = AnyView(Color.clear.contentShape(.rect).contextMenu {
             if let song { SongMenuItems(song: song) }
         } preview: {
-            if let song { MiniPlayerCard(song: song) }
+            if let song { SongPreview(song: song, opens: true) }
         }.appEnvironment(model))
         layer.pill = { AnyView(MiniPlayerLine(isInline: isInline, showsCover: true).appEnvironment(model)) }
         layer.openCard = {
@@ -234,26 +234,6 @@ struct MiniPlayerHold: UIViewRepresentable {
             animator.preferredCommitStyle = .dismiss
             animator.addCompletion { [weak self] in self?.openCard() }
         }
-    }
-}
-
-/// The song over its menu, as Music has it: a little wider than the menu, a much larger cover than
-/// the pill's, small text, and a chevron to its album.
-private struct MiniPlayerCard: View {
-    let song: Song
-
-    var body: some View {
-        HStack(spacing: 12) {
-            ArtworkView(artwork: song.artwork, size: 72, cornerRadius: 10)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(song.title).font(.scaled(.subheadline).weight(.semibold)).lineLimit(1)
-                Text(song.artistLine).font(.scaled(.footnote)).foregroundStyle(.secondary).lineLimit(1)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Image(systemName: "chevron.right").font(.scaled(.footnote).weight(.semibold)).foregroundStyle(.tertiary)
-        }
-        .padding(14)
-        .frame(width: 290)
     }
 }
 #endif
