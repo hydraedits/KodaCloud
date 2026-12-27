@@ -19,6 +19,8 @@ struct MiniPlayerTitles: UIViewRepresentable {
 
     let songs: Songs
     let slide: MiniPlayerSlide
+    /// Now Playing is over it.
+    let isCovered: Bool
 
     /// How far the soft edges reach out on both sides of the titles.
     static let fade: CGFloat = 8
@@ -32,6 +34,7 @@ struct MiniPlayerTitles: UIViewRepresentable {
     func updateUIView(_ strip: TitleStrip, context: Context) {
         slide.strip = strip
         strip.show(songs)
+        strip.isCovered = isCovered
     }
 }
 
@@ -45,6 +48,7 @@ final class TitleStrip: UIView {
     private struct Cell {
         var song: Song?
         let view: UIView & UIContentView
+        let pace: TitlePace
     }
 
     /// Holds the titles a width apart, each at a place of its own that it keeps when the song
@@ -91,7 +95,33 @@ final class TitleStrip: UIView {
 
     private func showNeighbours() {
         for (key, cell) in cells { cell.view.isHidden = key != place && !isSliding }
+        pace()
     }
+
+    /// Only the title in the middle scrolls, and one that slides out of it carries on until it is gone.
+    private func pace() {
+        guard !isSliding else { return }
+        for (key, cell) in cells { cell.pace.runs = key == place && !isStill }
+    }
+
+    private var isStill = false { didSet { if isStill != oldValue { pace() } } }
+
+    /// Now Playing's card comes back down with the title at its start, so that is where this one has
+    /// to be. It goes there once the card is over it.
+    var isCovered = false {
+        didSet {
+            guard isCovered != oldValue else { return }
+            guard isCovered else { return isStill = false }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                if let self, self.isCovered { self.isStill = true }
+            }
+        }
+    }
+
+    /// Holds the title where it is, for a copy of the pill to take over from there.
+    func freeze() -> TitlePace.Shifts { cells[place]?.pace.freeze() ?? .init() }
+    func resume() { cells[place]?.pace.resume() }
+    func rewind() { cells[place]?.pace.rewind() }
 
     private func set(_ song: Song?, at place: Int, hides: Bool) {
         // With no song at all the bar still says so.
@@ -99,8 +129,11 @@ final class TitleStrip: UIView {
             cells.removeValue(forKey: place)?.view.removeFromSuperview()
             return
         }
+        let pace = cells[place]?.pace ?? TitlePace()
         let title = UIHostingConfiguration {
-            MiniPlayerTitle(song: song).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            MiniPlayerTitle(song: song, pace: pace)
+                .id(song?.id)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         }.margins(.all, 0)
         if var cell = cells[place] {
             if cell.song != song {
@@ -111,7 +144,7 @@ final class TitleStrip: UIView {
         } else {
             let view = title.makeContentView()
             view.backgroundColor = .clear
-            cells[place] = Cell(song: song, view: view)
+            cells[place] = Cell(song: song, view: view, pace: pace)
             UIView.performWithoutAnimation {
                 rail.addSubview(view)
                 lay(view, at: place)

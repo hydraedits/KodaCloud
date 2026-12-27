@@ -13,6 +13,7 @@ struct MiniPlayer: View {
     let flight: PlayerArtworkFlight
     let open: () -> Void
     @Environment(Player.self) private var player
+    @Environment(AppModel.self) private var model
     @Environment(\.tabViewBottomAccessoryPlacement) private var placement
     @Environment(\.displayScale) private var scale
 
@@ -34,7 +35,7 @@ struct MiniPlayer: View {
                     .frame(width: Self.coverSize, height: Self.coverSize)
                     .playerZoomThumbnail(in: zoom)
                     .overlay { cover }
-                MiniPlayerTitles(songs: songs, slide: slide)
+                MiniPlayerTitles(songs: songs, slide: slide, isCovered: model.isNowPlayingPresented)
                     .padding(.horizontal, -MiniPlayerTitles.fade)
                     // VoiceOver finds nothing in the views UIKit hosts there.
                     .accessibilityRepresentation { MiniPlayerTitle(song: player.current) }
@@ -67,7 +68,7 @@ struct MiniPlayer: View {
         // The tab bar draws its glass a little outside the player's own content, so the snow
         // settles on that, the container it sits in.
         .snowLedge(capsule: true, fillsContainer: true, lights: true)
-        .background { MiniPlayerHold(song: player.current, isInline: isInline, open: open) }
+        .background { MiniPlayerHold(song: player.current, isInline: isInline, slide: slide, open: open) }
         .onTapGesture {
             guard player.current != nil else { return }
             open()
@@ -105,13 +106,17 @@ struct MiniPlayer: View {
 
 struct MiniPlayerTitle: View {
     let song: Song?
+    /// In the mini-player itself, whose long lines scroll.
+    var pace: TitlePace?
+    /// In a copy of it: how far the lines had scrolled.
+    var shifts = TitlePace.Shifts()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            FadingLine { Text(song?.title ?? "Not Playing") }
+            FadingLine(part: .title, pace: pace, shift: shifts.title) { Text(song?.title ?? "Not Playing") }
                 .font(.scaled(.subheadline).weight(.semibold))
             if let artist = song?.artistLine {
-                FadingLine { Text(artist) }
+                FadingLine(part: .artist, pace: pace, shift: shifts.artist) { Text(artist) }
                     .font(.scaled(.caption))
                     .foregroundStyle(.secondary)
             }
@@ -123,9 +128,16 @@ struct MiniPlayerTitle: View {
 ///
 /// The mini-player's width changes with the tab bar's. Text cut short with dots is set anew for
 /// each width, so the end of every long title jumped as the bar shrank and grew. This is drawn
-/// once, whole, and only covered (#77).
+/// once, whole, and only covered (#77). One too long for its space scrolls to show the rest (`Ticker`).
 private struct FadingLine<Line: View>: View {
+    let part: TitlePace.Part
+    let pace: TitlePace?
+    let shift: CGFloat
     @ViewBuilder let line: Line
+    @State private var width: CGFloat = 0
+    @State private var overflows = false
+    /// Stays once it has been needed: the pill grows back while the line may be on its way.
+    @State private var hasTicker = false
 
     fileprivate static var fade: CGFloat { 12 }
 
@@ -134,13 +146,31 @@ private struct FadingLine<Line: View>: View {
             line
                 .lineLimit(1)
                 .fixedSize()
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+                .opacity(hasTicker || shift != 0 ? 0 : 1)
+                .overlay {
+                    if let pace, hasTicker {
+                        Ticker(line: line.lineLimit(1).fixedSize(), part: part, pace: pace, overflows: overflows)
+                    } else if shift != 0 {
+                        ZStack(alignment: .leading) {
+                            line.lineLimit(1).fixedSize()
+                            line.lineLimit(1).fixedSize().visualEffect { copy, place in copy.offset(x: Ticker<Line>.distance(place.size.width)) }
+                        }
+                        .offset(x: shift)
+                    }
+                }
                 // Nothing to fade while it fits.
                 .padding(.trailing, Self.fade)
                 .frame(minWidth: 0, alignment: .leading)
+                .onGeometryChange(for: Bool.self) { [width] in width > 0 && $0.size.width < width + Self.fade - 1 } action: {
+                    overflows = $0
+                    if $0 { hasTicker = pace != nil }
+                }
                 .mask {
                     HStack(spacing: 0) {
-                        // Letters reach out past their line.
-                        Color.black.padding(.vertical, -4).padding(.leading, -2)
+                        // Letters reach out past their line, and those that scroll away fade out
+                        // under the soft edge of the titles.
+                        Color.black.padding(.vertical, -4).padding(.leading, -MiniPlayerTitles.fade)
                         LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
                             .frame(width: Self.fade)
                             .padding(.vertical, -4)
@@ -171,6 +201,7 @@ struct MiniPlayerLine: View {
     let isInline: Bool
     /// The menu's copy of the pill has the cover in it. The closing card brings its own.
     var showsCover = false
+    var shifts = TitlePace.Shifts()
     @Environment(Player.self) private var player
 
     var body: some View {
@@ -180,7 +211,7 @@ struct MiniPlayerLine: View {
                     .overlay {
                         if showsCover { ArtworkView(artwork: player.current?.artwork, size: MiniPlayer.coverSize, cornerRadius: 7) }
                     }
-                MiniPlayerTitle(song: player.current)
+                MiniPlayerTitle(song: player.current, shifts: shifts)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             Image(systemName: player.wantsToPlay ? "pause.fill" : "play.fill")
