@@ -132,7 +132,7 @@ Block the main thread for 0.35 s every 0.45 s from a temporary timer, relaunch, 
 
 - With playback paused, compare the first and second taps on albums, artists and playlists in Home, Library and Search. Check the time from releasing the card to its first movement separately from the duration of the zoom. Use the same device, motion setting and build configuration for both runs.
 - Keep the header and destination artwork visible while details load. Placeholder rows must have no menus, playback actions or pagination. Verify a hold still lifts only the selected card, dragging scrolls without opening, and a fast swipe back still releases the page.
-- Tap Search in the small bar, then Home, and scroll at once; repeat from the full bar. Search must be white in the small and the full bar, and only one Search icon may show while the bar grows.
+- Tap Search in the small bar, then Home, and scroll at once; repeat from the full bar. Search must be white in the small and the full bar, and only one Search icon may show while the bar grows. Also scroll down and back to the top without changing tab, on Home and on Search: still one icon, growing and shrinking.
 - Hold an album, a song and an artist on Home, near the top and near the bottom of the screen. The small card and every action must show without scrolling.
-- Open the player and press Queue or Lyrics before it has come to rest: nothing may happen. Then open and close both: the queue's buttons may not cross the title, and the cover's corners may not jump.
+- Open the player and press Queue or Lyrics before it has come to rest: nothing may happen. Press Queue the moment it has: no second, full-size cover may stay behind. Then open and close both: the queue's buttons may not cross the title, and the cover's corners may not jump.
 - With Up Next open, press Next and Previous. The rows move up or down by one; the title and cover above them change at once.
