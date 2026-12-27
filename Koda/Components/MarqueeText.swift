@@ -6,6 +6,8 @@ import SwiftUI
 struct MarqueeText: View {
     let text: String
     var font: Font
+    /// Out of sight, and at its start again when it comes back.
+    var isStill = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var textWidth: CGFloat = 0
@@ -55,7 +57,7 @@ struct MarqueeText: View {
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(text)
-            .task(id: ScrollKey(text: text, overflows: overflows, distance: textWidth + Self.gap)) {
+            .task(id: ScrollKey(text: text, overflows: overflows, distance: textWidth + Self.gap, isStill: isStill)) {
                 await scroll()
             }
     }
@@ -81,7 +83,7 @@ struct MarqueeText: View {
             offset = 0
             isScrolling = false
         }
-        guard overflows else { return }
+        guard overflows, !isStill else { return }
         let distance = textWidth + Self.gap
         let duration = Double(distance / Self.speed)
         while !Task.isCancelled {
@@ -102,4 +104,5 @@ private struct ScrollKey: Equatable {
     var text: String
     var overflows: Bool
     var distance: CGFloat
+    var isStill: Bool
 }
