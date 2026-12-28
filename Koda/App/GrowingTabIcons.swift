@@ -63,11 +63,11 @@ final class GrowingTabIcons {
         var own: [Any]?
         var filters: [Any]?
 
-        private var layer: CALayer? { icon.layer.superlayer }
+        private var layer: CALayer? { GrowingTabIcons.wrapper(of: icon) }
 
         init(_ icon: UIImageView, own: [Any]? = nil) {
             self.icon = icon
-            self.own = own ?? icon.layer.superlayer?.filters
+            self.own = own ?? GrowingTabIcons.wrapper(of: icon)?.filters
         }
 
         mutating func wear(_ filters: [Any]) {
@@ -118,6 +118,7 @@ final class GrowingTabIcons {
             MainActor.assumeIsolated {
                 guard let self, let items = bar.items, let old = change.oldValue ?? nil, let index = items.firstIndex(of: old) else { return }
                 if index != items.count - 1 { self.left = index }
+                self.showAll(in: bar)
                 self.tabChanged(from: index, in: bar)
             }
         }
@@ -147,7 +148,7 @@ final class GrowingTabIcons {
         endPress()
         guard let selected = bar.selectedItem.flatMap({ bar.items?.firstIndex(of: $0) }),
               let tinted = Self.rows(in: bar).first(where: { $0.first?.tintColor == bar.tintColor }), tinted.indices.contains(selected),
-              let blue = Self.icon(of: tinted[selected])?.layer.superlayer?.filters else { return }
+              let blue = Self.icon(of: tinted[selected]).flatMap(Self.wrapper)?.filters else { return }
         pressed = Painted(icon)
         pressed?.wear(blue)
         // Looked after each frame: iOS dims the button and lights the glass up a little later still.
@@ -232,7 +233,7 @@ final class GrowingTabIcons {
               tinted.count == plain.count, tinted.count == bar.items?.count, tinted.indices.contains(old),
               let label = plain.first?.tintColor,
               let selected = bar.selectedItem.flatMap({ bar.items?.firstIndex(of: $0) }) else { return }
-        let blue = Self.icon(of: tinted[selected])?.layer.superlayer?.filters
+        let blue = Self.icon(of: tinted[selected]).flatMap(Self.wrapper)?.filters
         paint(tinted[old], selected == old ? nil : label)
         let last = plain.count - 1
         paint(plain[last], selected == last ? bar.tintColor : nil, blue)
@@ -257,11 +258,30 @@ final class GrowingTabIcons {
                 icons += rows.compactMap { Self.icon(of: $0[selected]) }
             }
         } else if covered.isEmpty { return }
-        for icon in covered where !icons.contains(icon) { icon.layer.superlayer?.opacity = 1 }
-        for icon in icons { icon.layer.superlayer?.opacity = 0 }
+        UIView.performWithoutAnimation {
+            for icon in covered where !icons.contains(icon) { icon.alpha = 1 }
+            for icon in icons where icon.alpha != 0 { icon.alpha = 0 }
+        }
         covered = icons
+        if icons.isEmpty { showAll(in: bar) }
         // Nothing need be drawn when the bar is done, and they have to come back then.
         if cover?.requiresContinuousUpdates == icons.isEmpty { cover?.requiresContinuousUpdates = !icons.isEmpty }
+    }
+
+    /// At rest every tab is in sight. One that isn't was left hidden, and stayed so in both modes
+    /// until the app was started again: Search was an empty lens once it was open (#49).
+    private func showAll(in bar: UITabBar) {
+        guard !Self.isGrowing(bar), !Self.isSmall(bar) else { return }
+        for button in Self.rows(in: bar).joined() {
+            if button.isHidden { button.isHidden = false }
+            for view in [button] + button.subviews {
+                var layer: CALayer? = view.layer
+                while let hidden = layer, hidden !== button.superview?.layer {
+                    if hidden.opacity == 0 { hidden.opacity = 1 }
+                    layer = hidden.superlayer
+                }
+            }
+        }
     }
 
     private func paint(_ button: UIControl, _ color: UIColor?, _ filters: [Any]? = nil) {
@@ -296,6 +316,13 @@ final class GrowingTabIcons {
         return bar.subviews.first { "\(type(of: $0))" == "_UITabBarAuxiliaryView" }.flatMap { button(in: $0) }
     }
 
+    /// The layer iOS puts around an icon to colour it. There isn't always one, and what is around
+    /// the icon then is its whole tab: hidden for the icon, that took Search's label along, and
+    /// stayed away for good once the icon had been given a layer to be shown by instead (#49).
+    private static func wrapper(of icon: UIImageView) -> CALayer? {
+        icon.layer.superlayer.flatMap { $0 === icon.superview?.layer ? nil : $0 }
+    }
+
     private static func icon(of button: UIControl) -> UIImageView? {
         button.subviews.lazy.compactMap { $0 as? UIImageView }.first
     }
@@ -312,10 +339,15 @@ final class GrowingTabIcons {
         return right.subviews.contains { !$0.isHidden }
     }
 
-    /// Each row of two or more tab buttons, which iOS keeps in the order of the tabs.
+    /// Each row of two or more tab buttons, in the order of the tabs. iOS doesn't always keep them
+    /// in it: when the tabs change with the app's mode, the tinted row had Search first, which left
+    /// Search white and Library without an icon.
     private static func rows(in view: UIView) -> [[UIControl]] {
         let buttons = view.subviews.compactMap { $0 as? UIControl }
-        if buttons.count > 1 { return [buttons] }
+        if buttons.count > 1 {
+            let isMirrored = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
+            return [buttons.sorted { isMirrored ? $0.center.x > $1.center.x : $0.center.x < $1.center.x }]
+        }
         return view.subviews.flatMap { rows(in: $0) }
     }
 

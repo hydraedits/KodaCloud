@@ -189,7 +189,18 @@ final class AppModel {
             if UITestConfiguration.pausedPlayer {
                 var queue = PlayQueue()
                 let art = ImagePipeline.shared.playerFixture()
-                queue.replace(with: [Song(id: "ui-paused-player", title: "Zoom Fixture", artistLine: "Demo", duration: 240, artwork: art)])
+                var songs = [Song(id: "ui-paused-player", title: "Zoom Fixture", artistLine: "Demo", duration: 240, artwork: art)]
+                if UITestConfiguration.queue {
+                    songs += (1...20).map { Song(id: "ui-queued-\($0)", title: "Queued \($0)", artistLine: "Demo", duration: 240, artwork: art) }
+                    // The oldest first, an hour ago, for the queue's History.
+                    if !library.history.contains(where: { $0.song.id == "ui-played-1" }) {
+                        for number in 1...12 {
+                            library.recordPlay(Song(id: "ui-played-\(number)", title: "Played \(number)", artistLine: "Demo", duration: 240, artwork: art),
+                                               at: Date(timeIntervalSinceNow: Double(number) * 60 - 3600))
+                        }
+                    }
+                }
+                queue.replace(with: songs)
                 player.take(queue, at: 32, playing: false)
             }
             #endif
