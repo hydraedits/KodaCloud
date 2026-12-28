@@ -46,15 +46,18 @@ struct MarqueeText: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var textWidth: CGFloat = 0
     @State private var boxWidth: CGFloat = 0
-    @State private var offset: CGFloat = 0
-    @State private var isScrolling = false
-    /// Every return to the start is a line of its own. One that was still on its way kept what was
+    /// How far the line has gone in all, pass after pass. It is never set back at the end of one:
+    /// the copy that has arrived is the line from there on.
+    @State private var travel: CGFloat = 0
+    /// A line sent back to its start is a new one. One that was still on its way kept what was
     /// left of its motion on top of the new place, and stood far out to the right (#77).
-    @State private var pass = 0
-
-    private static let fade: CGFloat = 14
+    @State private var line = 0
+    @Environment(\.displayScale) private var scale
 
     private var overflows: Bool { !reduceMotion && textWidth > boxWidth + 1 }
+
+    /// From the line to its next copy, in whole pixels: the copy is drawn just as the line was.
+    private var distance: CGFloat { ((textWidth + Marquee.gap) * scale).rounded(.up) / scale }
 
     var body: some View {
         // The truncated line sets the height and takes the width offered; it is what shows
@@ -74,38 +77,55 @@ struct MarqueeText: View {
             }
             .overlay(alignment: .leading) {
                 if overflows {
-                    HStack(spacing: Marquee.gap) {
+                    ZStack(alignment: .leading) {
                         Text(text)
-                        Text(text)
+                        Text(text).offset(x: distance)
                     }
                     .font(font)
                     .fixedSize()
-                    .offset(x: offset)
-                    .id(pass)
-                    .frame(width: boxWidth, alignment: .leading)
-                    .clipped()
-                    .mask { edgeFade }
+                    .modifier(Travel(travel: travel, distance: distance, width: boxWidth))
+                    .id(line)
                     .accessibilityHidden(true)
                 }
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(text)
-            .task(id: ScrollKey(text: text, overflows: overflows, distance: textWidth + Marquee.gap, isStill: isStill)) {
+            .task(id: ScrollKey(text: text, overflows: overflows, distance: distance, isStill: isStill)) {
                 await scroll()
             }
     }
 
-    /// The text fades out at the far edge, and at the near edge only while it moves, so at
-    /// rest its first letter sits sharp at the start of the line.
-    private var edgeFade: some View {
-        HStack(spacing: 0) {
-            LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
-                .frame(width: Self.fade)
-                .opacity(isScrolling ? 1 : 0)
-                .background(Color.black.opacity(isScrolling ? 0 : 1))
-            Color.black
-            LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
-                .frame(width: Self.fade)
+    /// The line `travel` on its way, fading out at the ends of its space. At the near end only as far
+    /// as it has left its start, or its next copy has yet to come: a fade that went away once the
+    /// line had stopped lit up the first letters after the rest.
+    private struct Travel: ViewModifier, Animatable {
+        var travel: CGFloat
+        let distance: CGFloat
+        let width: CGFloat
+
+        private static var fade: CGFloat { 14 }
+
+        var animatableData: CGFloat {
+            get { travel }
+            set { travel = newValue }
+        }
+
+        func body(content: Content) -> some View {
+            let gone = travel.truncatingRemainder(dividingBy: distance)
+            let faded = min(1, gone / Self.fade, (distance - gone) / Self.fade)
+            content
+                .offset(x: -gone)
+                .frame(width: width, alignment: .leading)
+                .clipped()
+                .mask {
+                    HStack(spacing: 0) {
+                        LinearGradient(colors: [.black.opacity(1 - faded), .black], startPoint: .leading, endPoint: .trailing)
+                            .frame(width: Self.fade)
+                        Color.black
+                        LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                            .frame(width: Self.fade)
+                    }
+                }
         }
     }
 
@@ -115,32 +135,23 @@ struct MarqueeText: View {
             try? await Task.sleep(for: .seconds(0.3))
             guard !Task.isCancelled else { return }
         }
-        var still = Transaction()
-        still.disablesAnimations = true
         // At its start already, it is left alone: a new line made while the player's titles are on
         // their way stood where they were going, ahead of the heart beside it.
-        if offset != 0 || isScrolling {
+        if travel != 0 {
+            var still = Transaction()
+            still.disablesAnimations = true
             withTransaction(still) {
-                offset = 0
-                pass += 1
-                isScrolling = false
+                travel = 0
+                line += 1
             }
         }
         guard overflows, !isStill else { return }
-        let distance = textWidth + Marquee.gap
+        let distance = distance
         while !Task.isCancelled {
             try? await Task.sleep(for: .seconds(Marquee.rest))
             guard !Task.isCancelled else { return }
-            withAnimation(.easeInOut(duration: 0.2)) { isScrolling = true }
-            withAnimation(Animation(Marquee.Glide(distance: distance))) { offset = -distance }
+            withAnimation(Animation(Marquee.Glide(distance: distance))) { travel += distance }
             try? await Task.sleep(for: .seconds(Marquee.duration(distance)))
-            guard !Task.isCancelled else { return }
-            // The second copy now sits where the first began, so jumping back is invisible.
-            withTransaction(still) {
-                offset = 0
-                pass += 1
-            }
-            withAnimation(.easeInOut(duration: 0.2)) { isScrolling = false }
         }
     }
 }

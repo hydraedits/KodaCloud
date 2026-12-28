@@ -76,6 +76,8 @@ struct LibraryToggleButton: View {
 /// from then on. The playing song, turned down, is skipped at once.
 struct NotInterestedMenu: View {
     let song: Song
+    /// Asked for less of the song, or of one of its artists.
+    var onHide: () -> Void = {}
     @Environment(Player.self) private var player
     @Environment(Library.self) private var library
 
@@ -101,6 +103,7 @@ struct NotInterestedMenu: View {
 
     private func hide(_ change: () -> Void) {
         change()
+        onHide()
         if player.current?.id == song.id, library.isHidden(song) { player.next() }
     }
 }
