@@ -20,6 +20,11 @@ struct NowPlayingView: View {
     // Keep the outgoing panel through a reversal, but don't build an invisible
     // queue or fetch lyrics on every song change behind the artwork.
     @State private var contentPanel: Panel?
+    /// The queue is up and the song in its own page has taken over from the one that came up with it.
+    @State private var isQueueSettled: Bool
+    @State private var isMovingRow = false
+    /// The controls and what is under them, down to the bottom of the screen.
+    @State private var foot: CGFloat = 0
     @ScaledMetric(relativeTo: .title3) private var detailsHeight: CGFloat = 50
     var flight: PlayerArtworkFlight
     @Namespace private var artworkSpace
@@ -41,6 +46,7 @@ struct NowPlayingView: View {
         self.flight = flight
         _panel = State(initialValue: panel)
         _contentPanel = State(initialValue: panel == .artwork ? nil : panel)
+        _isQueueSettled = State(initialValue: panel == .queue)
     }
 
     /// With a tall loop the album's art moves in place of the square cover, as Music shows it:
@@ -116,32 +122,88 @@ struct NowPlayingView: View {
                 topBar
                 tallPanel
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    // Lyrics already reserve side bleed for breathing dots and glowing words.
-                    // Clip vertical panel travel while retaining that horizontal drawing room.
-                    .padding(.horizontal, SyncedLyrics.bleed)
-                    .clipped()
-                    .padding(.horizontal, -SyncedLyrics.bleed)
-                if case .failed(let message) = player.phase {
-                    FailureBanner(message: message) { player.resume() }
-                        .padding(.top, 12)
-                }
-                Scrubber()
-                    .keepsPlayerStill()
-                    .padding(.top, 20)
-                TransportControls()
-                    .padding(.vertical, 18)
-                VolumeSlider()
-                    .frame(height: 34)
-                    .keepsPlayerStill()
-                bottomBar
-                    .padding(.top, 14)
+                    // Vertical panel travel stays out of the controls. Sideways there is room for the
+                    // lyrics' breathing dots and glowing words and for the queue's full-width rows.
+                    .clipShape(PanelClip(below: isMovingRow ? foot : 0))
+                controls
+                    // Out of the way of a song that is being moved, as in Music: the queue has the
+                    // whole screen until it is let go.
+                    .offset(y: isMovingRow ? foot : 0)
+                    .opacity(isMovingRow ? 0 : 1)
+                    // The queue goes on behind them, and has no use for a finger there.
+                    .background {
+                        Color.clear
+                            .contentShape(.rect)
+                            .onTapGesture {}
+                            .accessibilityHidden(true)
+                            .padding(.horizontal, -24)
+                    }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height + $0.safeAreaInsets.bottom + 8 } action: { foot = $0 }
             }
+            .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: isMovingRow)
             .padding(.horizontal, 24)
             .padding(.bottom, 8)
             .overlay {
                 if player.current != nil { floatingArtwork }
             }
     }
+
+    private var controls: some View {
+        VStack(spacing: 0) {
+            if case .failed(let message) = player.phase {
+                FailureBanner(message: message) { player.resume() }
+                    .padding(.top, 12)
+            }
+            Scrubber()
+                .keepsPlayerStill()
+                .padding(.top, 20)
+            TransportControls()
+                .padding(.vertical, 18)
+            VolumeSlider()
+                .frame(height: 34)
+                .keepsPlayerStill()
+            bottomBar
+                .padding(.top, 14)
+        }
+    }
+
+    private struct PanelClip: Shape {
+        var below: CGFloat
+
+        var animatableData: CGFloat {
+            get { below }
+            set { below = newValue }
+        }
+
+        nonisolated func path(in rect: CGRect) -> Path {
+            Path(CGRect(x: rect.minX - 40, y: rect.minY, width: rect.width + 80, height: rect.height + below))
+        }
+    }
+
+    /// The song playing, in the queue's page.
+    private var queueSong: some View {
+        HStack(spacing: 14) {
+            Button { setPanel(.artwork) } label: {
+                MixingCovers(artwork: player.current?.artwork, mixing: player.mixing, cornerRadius: 0, animated: nil,
+                             isPlaying: false, previewOnly: true) { _ in }
+                    .frame(width: 64, height: 64)
+                    .clipShape(.rect(cornerRadius: 8, style: .continuous))
+                    .shadow(color: .black.opacity(0.25), radius: 8, y: 4)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .opacity(flight.isMoving ? 0 : 1)
+            .animation(nil, value: flight.isMoving)
+            .accessibilityLabel("Show Album Artwork")
+            songLines(title: .headline, byline: .subheadline, isShown: true, fadesBetweenSongs: false)
+                .frame(height: detailsHeight)
+        }
+        .opacity(showsQueueSong ? 1 : 0)
+        .allowsHitTesting(showsQueueSong)
+        .accessibilityHidden(!showsQueueSong)
+    }
+
+    private var showsQueueSong: Bool { !isWide && panel == .queue && isQueueSettled }
 
     private var panelSwap: AnyTransition {
         .asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .opacity)
@@ -173,15 +235,18 @@ struct NowPlayingView: View {
                     // as it does from the cover, while the old one fades where it is.
                     if contentPanel == .lyrics {
                         LyricsPanel()
+                            .padding(.top, headerHeight)
                             .transition(panelSwap)
                     } else if contentPanel == .queue {
-                        QueuePanel(canInteract: { !isPanelAnimating && panel == .queue })
+                        QueuePanel(canInteract: { !isPanelAnimating && panel == .queue },
+                                   page: .init(header: AnyView(queueSong), headerHeight: headerHeight, foot: foot,
+                                               isMovingRow: $isMovingRow) { isQueueSettled = true })
                             .transition(panelSwap)
                     }
                 }
-                .frame(width: width, height: max(0, height - headerHeight))
+                .frame(width: width, height: max(0, height))
                 // As one sheet with the title above it, up from below the cover and back down.
-                .offset(y: headerHeight + (expanded ? drop : 0))
+                .offset(y: expanded ? drop : 0)
                 .animation(reduceMotion ? nil : expanded ? .easeInOut(duration: 0.18) : .easeInOut(duration: 0.24).delay(0.13)) {
                     $0.opacity(expanded ? 0 : 1)
                 }
@@ -205,8 +270,8 @@ struct NowPlayingView: View {
                     .position(x: width / 2, y: height - detailsHeight / 2 - (expanded ? 0 : rise))
                 // A new song's is simply there: over the queue, which moves up by one, a fade as well
                 // was one thing too many.
-                songLines(title: .headline, byline: .subheadline, isShown: !expanded,
-                          fade: expanded ? nil : .easeInOut(duration: 0.17).delay(0.215), fadesBetweenSongs: false)
+                songLines(title: .headline, byline: .subheadline, isShown: !expanded && !showsQueueSong,
+                          fade: expanded || showsQueueSong ? nil : .easeInOut(duration: 0.17).delay(0.215), fadesBetweenSongs: false)
                     .frame(width: max(0, width - 78), height: detailsHeight)
                     .position(x: (width + 78) / 2, y: headerHeight / 2 + (expanded ? drop : 0))
 
@@ -218,8 +283,8 @@ struct NowPlayingView: View {
                 }
                 .buttonStyle(.plain)
                 .position(x: 32, y: headerHeight / 2)
-                .allowsHitTesting(!expanded)
-                .accessibilityHidden(expanded)
+                .allowsHitTesting(!expanded && !showsQueueSong)
+                .accessibilityHidden(expanded || showsQueueSong)
                 .accessibilityLabel("Show Album Artwork")
             }
         }
@@ -367,8 +432,8 @@ struct NowPlayingView: View {
             // The full-screen loop takes the square cover's place.
             .opacity(showsMotionArt && (isWide || panel == .artwork) ? 0 : 1)
             .animation(.smooth(duration: 0.6), value: hasTallArt)
-            .opacity(flight.isMoving ? 0 : 1)
-            .animation(nil, value: flight.isMoving)
+            .opacity(flight.isMoving || showsQueueSong ? 0 : 1)
+            .animation(nil, value: flight.isMoving || showsQueueSong)
             // The visible compact placeholder owns the button's actual hit area.
             .allowsHitTesting(false)
             .accessibilityHidden(true)
@@ -484,6 +549,7 @@ struct NowPlayingView: View {
     private func movePanel(to next: Panel, transition: Int) {
         let animation: Animation? = reduceMotion ? nil : .smooth(duration: 0.314)
         isPanelAnimating = !reduceMotion
+        isQueueSettled = false
         withAnimation(animation, completionCriteria: .logicallyComplete) {
             if next != .artwork { contentPanel = next }
             panel = next
@@ -493,6 +559,12 @@ struct NowPlayingView: View {
             guard transition == panelTransition else { return }
             isPanelAnimating = false
             isPanelAtRest = true
+            guard next == .queue else { return }
+            // Not before the title has faded in.
+            Task {
+                try? await Task.sleep(for: .milliseconds(reduceMotion ? 0 : 150))
+                if transition == panelTransition { isQueueSettled = true }
+            }
         }
     }
 }
@@ -553,8 +625,6 @@ struct LikeButton: View {
 struct TransportControls: View {
     @Environment(AppModel.self) private var app
     @Environment(Player.self) private var player
-    @State private var backs = 0
-    @State private var forwards = 0
     @State private var rewinds = 0
     @State private var advances = 0
 
@@ -570,18 +640,12 @@ struct TransportControls: View {
                 .frame(maxWidth: .infinity)
                 .disabled(player.phase != .ready)
             }
-            skipButton("backward.fill", label: "Previous", taps: backs) {
-                backs += 1
-                player.previous()
-            }
-            .frame(maxWidth: .infinity)
+            SkipButton(isBack: true, size: 32, width: 72, height: 60)
+                .frame(maxWidth: .infinity)
             PlayPauseButton(size: 44)
                 .frame(maxWidth: .infinity)
-            skipButton("forward.fill", label: "Next", taps: forwards) {
-                forwards += 1
-                player.next()
-            }
-            .frame(maxWidth: .infinity)
+            SkipButton(isBack: false, size: 32, width: 72, height: 60)
+                .frame(maxWidth: .infinity)
             if settings.showsSkipButtons {
                 skipButton(interval.forwardSymbol, label: "Ahead \(interval.rawValue) Seconds", size: 24, taps: advances) {
                     advances += 1
@@ -591,12 +655,12 @@ struct TransportControls: View {
                 .disabled(player.phase != .ready)
             }
         }
-        .sensoryFeedback(.impact(weight: .light), trigger: backs + forwards + rewinds + advances)
+        .sensoryFeedback(.impact(weight: .light), trigger: rewinds + advances)
         .disabled(player.current == nil)
     }
 
     /// Only the pressed button answers: its own symbol bounces.
-    private func skipButton(_ symbol: String, label: String, size: CGFloat = 32, taps: Int, action: @escaping () -> Void) -> some View {
+    private func skipButton(_ symbol: String, label: String, size: CGFloat, taps: Int, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.scaledSystem(size: size))
@@ -606,23 +670,6 @@ struct TransportControls: View {
         }
         .buttonStyle(TransportButtonStyle())
         .accessibilityLabel(label)
-    }
-}
-
-/// A soft circle behind the symbol while it is held, as Music's transport buttons show.
-private struct TransportButtonStyle: ButtonStyle {
-    var diameter: CGFloat = 64
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .background {
-                Circle()
-                    .fill(.white.opacity(configuration.isPressed ? 0.14 : 0))
-                    .frame(width: diameter, height: diameter)
-            }
-            .contentShape(.rect)
-            .scaleEffect(configuration.isPressed ? 0.9 : 1)
-            .animation(.snappy(duration: 0.2), value: configuration.isPressed)
     }
 }
 

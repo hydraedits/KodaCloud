@@ -47,8 +47,7 @@ final class MiniPlayerSlide {
 final class TitleStrip: UIView {
     private struct Cell {
         var song: Song?
-        let view: UIView & UIContentView
-        let pace: TitlePace
+        let view: TitleView
     }
 
     /// Holds the titles a width apart, each at a place of its own that it keeps when the song
@@ -66,7 +65,7 @@ final class TitleStrip: UIView {
     /// The titles either side are in sight only while they slide. Always there, the next one showed
     /// beside the play button as the pill grew, before its own place had moved out (#77).
     private var isSliding = false { didSet { showNeighbours() } }
-    private let edges = SoftEdges()
+    private let edges = SoftEdges(start: MiniPlayerTitles.fade, end: MiniPlayerTitles.fade)
     /// Without it iOS lets a finger's 120 Hz go after about half a second.
     private var fullRate: UIUpdateLink?
 
@@ -101,7 +100,7 @@ final class TitleStrip: UIView {
     /// Only the title in the middle scrolls, and one that slides out of it carries on until it is gone.
     private func pace() {
         guard !isSliding else { return }
-        for (key, cell) in cells { cell.pace.runs = key == place && !isStill }
+        for (key, cell) in cells { cell.view.pace.runs = key == place && !isStill }
     }
 
     private var isStill = false { didSet { if isStill != oldValue { pace() } } }
@@ -119,7 +118,7 @@ final class TitleStrip: UIView {
     }
 
     /// For a copy of the pill, whose title goes on scrolling as this one does.
-    func paceForCopy() -> TitlePace { TitlePace(following: cells[place]?.pace) }
+    func paceForCopy() -> TitlePace { TitlePace(following: cells[place]?.view.pace) }
 
     private func set(_ song: Song?, at place: Int, hides: Bool) {
         // With no song at all the bar still says so.
@@ -127,26 +126,19 @@ final class TitleStrip: UIView {
             cells.removeValue(forKey: place)?.view.removeFromSuperview()
             return
         }
-        let pace = cells[place]?.pace ?? TitlePace()
-        let title = UIHostingConfiguration {
-            MiniPlayerTitle(song: song, pace: pace)
-                .id(song?.id)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        }.margins(.all, 0)
         if var cell = cells[place] {
             if cell.song != song {
-                cell.view.configuration = title
+                cell.view.show(song)
                 cell.song = song
                 cells[place] = cell
             }
         } else {
-            let view = title.makeContentView()
-            view.backgroundColor = .clear
-            cells[place] = Cell(song: song, view: view, pace: pace)
+            let view = TitleView()
+            view.show(song)
+            cells[place] = Cell(song: song, view: view)
             UIView.performWithoutAnimation {
                 rail.addSubview(view)
                 lay(view, at: place)
-                view.layoutIfNeeded()
             }
         }
         cells[place]?.view.accessibilityElementsHidden = hides
@@ -155,6 +147,8 @@ final class TitleStrip: UIView {
     private func lay(_ view: UIView, at place: Int) {
         let fade = MiniPlayerTitles.fade
         view.frame = CGRect(x: CGFloat(place) * stride + fade, y: 0, width: max(stride - 2 * fade, 0), height: bounds.height)
+        // Now, in iOS's own animation if there is one.
+        view.layoutIfNeeded()
     }
 
     override func layoutSubviews() {
@@ -235,8 +229,97 @@ final class TitleStrip: UIView {
     }
 }
 
-/// Lets the titles fade in and out at the ends. Made of views, so that it keeps up with the pill as
-/// iOS animates its width; a mask of its own layer was at the new width at once.
+/// A song's title and artist, each on a line of its own (`MiniPlayerTitle`, in UIKit).
+///
+/// The width they have changes with the tab bar's, and it is Core Animation that takes them there.
+/// SwiftUI works out each step on the main thread, and in between, the title on the screen can be
+/// back where the last change began: a page being built, as when the tab is changed just after the
+/// bar has grown, left it cut off at the small bar's width for half a second (#77).
+private final class TitleView: UIView {
+    let pace = TitlePace()
+    private let title: LineView
+    private let artist: LineView
+
+    init() {
+        title = LineView(.title, pace: pace)
+        artist = LineView(.artist, pace: pace)
+        super.init(frame: .zero)
+        addSubview(title)
+        addSubview(artist)
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (view: TitleView, _) in view.setNeedsLayout() }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func show(_ song: Song?) {
+        title.show(MiniPlayerTitle.title(of: song))
+        artist.show(song.map(MiniPlayerTitle.artist))
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let heights = [title, artist].map { $0.measure() }
+        let pixel = 1 / max(traitCollection.displayScale, 1)
+        var y = ((bounds.height - heights.reduce(0, +)) / 2 / pixel).rounded() * pixel
+        for (line, height) in zip([title, artist], heights) {
+            line.frame = CGRect(x: 0, y: y, width: bounds.width, height: height)
+            line.layoutIfNeeded()
+            y += height
+        }
+    }
+}
+
+/// One line that fades out at the end of its space. The text is laid out once,
+/// whole, and only what covers its end moves (`FadingLine`).
+private final class LineView: UIView {
+    private let ticker = TickerLine()
+    private let space = UIView()
+    private let cover = SoftEdges(start: 0, end: FadingLineMetrics.fade)
+    private var text: AnyView?
+    private var whole = CGSize.zero
+
+    init(_ part: TitlePace.Part, pace: TitlePace) {
+        super.init(frame: .zero)
+        ticker.keep(part, of: pace)
+        addSubview(space)
+        space.addSubview(ticker)
+        space.mask = cover
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func show(_ text: (some View)?) {
+        self.text = text.map { AnyView($0.lineLimit(1).fixedSize()) }
+        ticker.show(self.text ?? AnyView(EmptyView()))
+    }
+
+    /// Its height; none without a text.
+    func measure() -> CGFloat {
+        guard let text else { return 0 }
+        whole = UIHostingController(rootView: text).sizeThatFits(in: CGSize(width: CGFloat.infinity, height: .infinity))
+        return whole.height
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+                space.frame = bounds
+        // Letters reach out past their line, and those that scroll away fade out under the soft
+        // edge of the titles.
+        cover.frame = CGRect(x: -MiniPlayerTitles.fade, y: -4, width: bounds.width + MiniPlayerTitles.fade, height: bounds.height + 8)
+        cover.layoutIfNeeded()
+        UIView.performWithoutAnimation {
+            ticker.frame = CGRect(origin: .zero, size: whole)
+            ticker.layoutIfNeeded()
+            ticker.fit(overflows: bounds.width < whole.width - 1)
+        }
+    }
+}
+
+/// Lets what it masks fade in and out at the ends. Made of views, so that it keeps up with the pill
+/// as iOS animates its width; a mask of its own layer was at the new width at once.
 private final class SoftEdges: UIView {
     private final class Fade: UIView {
         override class var layerClass: AnyClass { CAGradientLayer.self }
@@ -256,8 +339,12 @@ private final class SoftEdges: UIView {
     private let leading = Fade([.clear, .black])
     private let middle = UIView()
     private let trailing = Fade([.black, .clear])
+    private let start: CGFloat
+    private let end: CGFloat
 
-    init() {
+    init(start: CGFloat, end: CGFloat) {
+        self.start = start
+        self.end = end
         super.init(frame: .zero)
         middle.backgroundColor = .black
         for part in [leading, middle, trailing] { addSubview(part) }
@@ -268,10 +355,10 @@ private final class SoftEdges: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let fade = min(MiniPlayerTitles.fade, bounds.width / 2)
-        leading.frame = CGRect(x: 0, y: 0, width: fade, height: bounds.height)
-        middle.frame = CGRect(x: fade, y: 0, width: bounds.width - 2 * fade, height: bounds.height)
-        trailing.frame = CGRect(x: bounds.width - fade, y: 0, width: fade, height: bounds.height)
+        let start = min(start, bounds.width / 2), end = min(end, bounds.width - start)
+        leading.frame = CGRect(x: 0, y: 0, width: start, height: bounds.height)
+        middle.frame = CGRect(x: start, y: 0, width: bounds.width - start - end, height: bounds.height)
+        trailing.frame = CGRect(x: bounds.width - end, y: 0, width: end, height: bounds.height)
     }
 }
 

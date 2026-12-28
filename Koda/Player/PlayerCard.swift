@@ -60,6 +60,8 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
     private var fill: UIHostingController<MeshBackground>?
 
     private weak var touchedScroll: UIScrollView?
+    /// On the song at the top of the queue, whose list goes on above it.
+    private var isOnQueueSong = false
     private var touchTime: TimeInterval = 0
     /// How far down the screen the finger came down.
     private var touchY: CGFloat = 0
@@ -92,15 +94,19 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
         touchTime = touch.timestamp
         touchY = touch.location(in: nil).y
         touchedScroll = nil
+        isOnQueueSong = false
         // The progress and volume bars keep the finger that lands on them.
         for bar in PlayerCoverZoom.bars.allObjects where bar.window != nil && bar.isDescendant(of: view) {
             if bar.bounds.contains(touch.location(in: bar)) { return false }
         }
+        // And so do the lines that move a song in the queue.
+        if touch.view is QueueGrip.GripView { return false }
         var next = touch.view
         while let inner = next, inner !== view {
             if let scroll = inner as? UIScrollView, scroll.isScrollEnabled,
                scroll.alwaysBounceVertical || scroll.contentSize.height > scroll.bounds.height {
                 touchedScroll = scroll
+                isOnQueueSong = QueueListFinder.isSong(under: touch, in: scroll)
                 break
             }
             next = inner.superview
@@ -116,7 +122,7 @@ final class PlayerCard: NSObject, UIGestureRecognizerDelegate {
         // left some swipes doing nothing.
         guard let scroll = touchedScroll else { return true }
         let velocity = pan.velocity(in: pan.view)
-        let isAtTop = scroll.contentOffset.y <= -scroll.adjustedContentInset.top + 0.5
+        let isAtTop = isOnQueueSong || scroll.contentOffset.y <= -scroll.adjustedContentInset.top + 0.5
         // A row held first is being moved, not the card.
         let wasHeld = ProcessInfo.processInfo.systemUptime - touchTime > 0.4
         return isAtTop && !wasHeld && velocity.y > abs(velocity.x)
