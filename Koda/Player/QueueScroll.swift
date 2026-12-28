@@ -49,6 +49,8 @@ final class QueueScroll {
     /// The song stays where it is on the screen.
     func willChange(songsAbove count: Int) {
         if wanted == nil, let list, let song { wanted = song - list.contentOffset.y }
+        // With History cleared from under it there is nothing left to hold it down there.
+        if count == 0 { wanted = 0 }
         songsAbove = count
     }
 
@@ -63,7 +65,8 @@ final class QueueScroll {
     private func settle() {
         guard let wanted, let list, list.numberOfSections > 0,
               list.numberOfItems(inSection: 0) >= songsAbove + 2, let song else { return }
-        let offset = song - wanted
+        // Nor further down than there are songs above it: that is an empty screen.
+        let offset = max(song - wanted, -list.adjustedContentInset.top)
         // Rows the list hasn't sized yet can leave it too short for that at first. It sizes them as
         // it gets there, and this is asked again.
         if list.contentSize.height + list.adjustedContentInset.bottom - list.bounds.height >= offset - 1 { isReady = true }
