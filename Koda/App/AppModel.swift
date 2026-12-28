@@ -192,6 +192,8 @@ final class AppModel {
                 var songs = [Song(id: "ui-paused-player", title: "Zoom Fixture", artistLine: "Demo", duration: 240, artwork: art)]
                 if UITestConfiguration.queue {
                     songs += (1...20).map { Song(id: "ui-queued-\($0)", title: "Queued \($0)", artistLine: "Demo", duration: 240, artwork: art) }
+                    // A test that cleared History mustn't leave the next one without.
+                    UserDefaults.standard.removeObject(forKey: "queueHistoryClearedAt")
                     // The oldest first, an hour ago, for the queue's History.
                     if !library.history.contains(where: { $0.song.id == "ui-played-1" }) {
                         for number in 1...12 {
