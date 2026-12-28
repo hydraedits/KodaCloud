@@ -52,11 +52,12 @@ final class PlayerZoomUITests: XCTestCase {
         XCTAssertTrue(close.waitForNonExistence(timeout: 6))
         XCTAssertTrue(title.isHittable)
 
-        // The queue: from its header, and from the list's top.
+        // The queue: from the song at its top. In the list under it a pull brings up History.
         open()
         app.buttons["Queue"].firstMatch.tap()
-        pull(at(0.5, 0.45), at(0.5, 0.9), 900)
-        XCTAssertTrue(close.waitForNonExistence(timeout: 6), "The list's top pulls the card")
+        Thread.sleep(forTimeInterval: 1)
+        pull(at(0.45, 0.14), at(0.45, 0.7), 900)
+        XCTAssertTrue(close.waitForNonExistence(timeout: 6), "The song in the queue pulls the card")
         XCTAssertTrue(title.isHittable)
 
         // It opens again where it was closed.
@@ -91,6 +92,92 @@ final class PlayerZoomUITests: XCTestCase {
         close.tap()
         XCTAssertTrue(close.waitForNonExistence(timeout: 6))
         XCTAssertTrue(title.isHittable)
+    }
+
+    // The lines at the end of a row move the song, and only the song: the swipe that closes the
+    // player once came down with it, from the first row, where the list is at its top.
+    @MainActor func testQueueRowIsMovedByItsLines() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["KODA_UI_SMOKE"] = "1"
+        app.launchEnvironment["KODA_UI_PLAYER"] = "1"
+        app.launchEnvironment["KODA_UI_QUEUE"] = "1"
+        app.launch()
+        let title = app.staticTexts["Zoom Fixture"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 20))
+        title.tap()
+        XCTAssertTrue(app.buttons["Close"].firstMatch.waitForExistence(timeout: 6))
+        let queue = app.buttons["Queue"].firstMatch
+        let first = app.staticTexts["Queued 1"].firstMatch
+        let third = app.staticTexts["Queued 3"].firstMatch
+        // Until the opening has settled the button does nothing.
+        for _ in 0..<4 where !queue.isSelected {
+            queue.tap()
+            _ = first.waitForExistence(timeout: 3)
+        }
+        XCTAssertTrue(first.waitForExistence(timeout: 6))
+        XCTAssertTrue(third.isHittable)
+        Thread.sleep(forTimeInterval: 1)
+
+        let step = third.frame.midY - first.frame.midY
+        let lines = app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: app.frame.width - 29, dy: first.frame.midY + 8))
+        let top = queue.frame.minY
+        let remove = app.buttons["Remove from Queue"].firstMatch
+        // Resting on the lines first: the row's menu came up under the finger and took the row from it.
+        lines.press(forDuration: 1.2, thenDragTo: lines.withOffset(CGVector(dx: 0, dy: 10)),
+                    withVelocity: XCUIGestureVelocity(rawValue: 100), thenHoldForDuration: 0.2)
+        XCTAssertFalse(remove.exists, "The menu came up under a finger on the lines")
+        XCTAssertLessThan(first.frame.midY, third.frame.midY)
+        lines.press(forDuration: 0.9, thenDragTo: lines.withOffset(CGVector(dx: 0, dy: step + 6)),
+                    withVelocity: XCUIGestureVelocity(rawValue: 500), thenHoldForDuration: 0.4)
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual(queue.frame.minY, top, accuracy: 1, "The player came down with the row")
+        XCTAssertGreaterThan(first.frame.midY, third.frame.midY, "The row did not move")
+
+        third.press(forDuration: 1)
+        XCTAssertTrue(remove.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Play Next"].firstMatch.exists)
+    }
+
+    /// The songs played before are above the one playing, out of sight until the page is pulled down.
+    @MainActor func testQueueHistoryIsAboveTheSongPlaying() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["KODA_UI_SMOKE"] = "1"
+        app.launchEnvironment["KODA_UI_PLAYER"] = "1"
+        app.launchEnvironment["KODA_UI_QUEUE"] = "1"
+        app.launch()
+        let title = app.staticTexts["Zoom Fixture"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 20))
+        title.tap()
+        XCTAssertTrue(app.buttons["Close"].firstMatch.waitForExistence(timeout: 6))
+        let queue = app.buttons["Queue"].firstMatch
+        let first = app.staticTexts["Queued 1"].firstMatch
+        for _ in 0..<4 where !queue.isSelected {
+            queue.tap()
+            _ = first.waitForExistence(timeout: 3)
+        }
+        XCTAssertTrue(first.waitForExistence(timeout: 6))
+        Thread.sleep(forTimeInterval: 1)
+        let rest = first.frame.midY
+        let clear = app.buttons["Clear History"].firstMatch
+        XCTAssertFalse(clear.exists, "History shows before it is asked for")
+
+        let middle = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+        let below = middle.withOffset(CGVector(dx: 0, dy: 130))
+        middle.press(forDuration: 0.05, thenDragTo: below, withVelocity: 600, thenHoldForDuration: 0.3)
+        XCTAssertTrue(clear.waitForExistence(timeout: 3))
+        let newest = app.staticTexts["Played 12"].firstMatch
+        XCTAssertTrue(newest.isHittable)
+        XCTAssertLessThan(newest.frame.midY, first.frame.midY)
+
+        // A flick back stops at the song playing, not somewhere in the queue.
+        below.press(forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: 0, dy: -60)),
+                    withVelocity: 3000, thenHoldForDuration: 0)
+        Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertEqual(first.frame.midY, rest, accuracy: 1)
+        XCTAssertFalse(clear.exists)
     }
 
     @MainActor func testPausedArtworkReturnsAfterDragAndReversal() throws {
