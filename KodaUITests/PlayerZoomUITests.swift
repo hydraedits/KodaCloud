@@ -178,6 +178,19 @@ final class PlayerZoomUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 1.5)
         XCTAssertEqual(first.frame.midY, rest, accuracy: 1)
         XCTAssertFalse(clear.exists)
+
+        // Cleared, the page goes back to the song. It once stayed down where History had been, blank.
+        for _ in 0..<2 {
+            middle.press(forDuration: 0.05, thenDragTo: below, withVelocity: 600, thenHoldForDuration: 0.3)
+        }
+        XCTAssertTrue(clear.waitForExistence(timeout: 3))
+        clear.tap()
+        app.alerts.buttons["Clear"].firstMatch.tap()
+        XCTAssertTrue(clear.waitForNonExistence(timeout: 3))
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertFalse(newest.exists)
+        XCTAssertEqual(first.frame.midY, rest, accuracy: 1)
+        XCTAssertTrue(first.isHittable)
     }
 
     @MainActor func testPausedArtworkReturnsAfterDragAndReversal() throws {
