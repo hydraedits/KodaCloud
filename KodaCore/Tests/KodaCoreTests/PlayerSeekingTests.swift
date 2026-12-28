@@ -51,4 +51,34 @@ struct PlayerSeekingTests {
         #expect(player.loadedItemCount == 0)
         #expect(!player.wantsToPlay)
     }
+
+    @Test(arguments: [true, false]) func holdingASkipButtonRunsThroughTheSongUntilItIsLetGo(forward: Bool) async throws {
+        let directory = try directory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let player = Player(music: YouTubeMusic(defaultsSuite: "koda.seektests"), storageDirectory: directory)
+        player.beginScan(forward: forward)
+        #expect(player.isScanning)
+        try await Task.sleep(for: .milliseconds(400))
+        let reached = player.position()
+        #expect(forward ? reached > 38 : reached < 36)
+        player.endScan()
+        #expect(!player.isScanning)
+        let left = player.position()
+        #expect(forward ? left >= reached : left <= reached)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(player.position() == left)
+        #expect(!player.wantsToPlay)
+    }
+
+    @Test func runningBackStopsAtTheStart() async throws {
+        let directory = try directory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let player = Player(music: YouTubeMusic(defaultsSuite: "koda.seektests"), storageDirectory: directory)
+        player.seek(to: 1)
+        player.beginScan(forward: false)
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(player.position() == 0)
+        player.endScan()
+        #expect(player.position() == 0)
+    }
 }
