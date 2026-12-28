@@ -4,8 +4,9 @@ import UIKit
 final class HeaderSearchUITests: XCTestCase {
     override func setUpWithError() throws { continueAfterFailure = false }
 
-    @MainActor private func launch() -> XCUIApplication {
+    @MainActor private func launch(snow: Bool = true) -> XCUIApplication {
         let app = XCUIApplication()
+        if !snow { app.launchArguments += ["-koda.festive.snow", "<false/>"] }
         app.launchEnvironment["KODA_UI_SMOKE"] = "1"
         app.launchEnvironment["KODA_PROFILE_DIAGNOSTICS"] = "1"
         app.launch()
@@ -119,7 +120,8 @@ final class HeaderSearchUITests: XCTestCase {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.3)).tap()
         let menuClosed = expectation(for: NSPredicate(format: "exists == false"),
                                      evaluatedWith: app.descendants(matching: .any)["Video"].firstMatch)
-        wait(for: [menuClosed], timeout: 10)
+        // One look at the screen has taken 9 s on GitHub's Mac.
+        wait(for: [menuClosed], timeout: 30)
         // Native menu dismissal/glass settling can outlast the idle signal on CI.
         Thread.sleep(forTimeInterval: 0.8)
         let profile = app.buttons["home.profile"]
@@ -314,6 +316,12 @@ final class HeaderSearchUITests: XCTestCase {
                 XCTAssertTrue(back.waitForExistence(timeout: 5))
                 XCTAssertTrue(app.staticTexts[title + String(index + 1)].firstMatch.waitForExistence(timeout: 5),
                               "Only the selected result should open")
+                if category == "Albums" {
+                    // Fixture albums have no playable tracks. Reserve the same space as a loaded album.
+                    let download = app.navigationBars.buttons["Download"].firstMatch
+                    XCTAssertTrue(download.waitForExistence(timeout: 3))
+                    XCTAssertFalse(download.isEnabled)
+                }
                 screenshot("search-" + category.lowercased() + "-opened-" + String(index))
                 if category == "Artists" {
                     let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
@@ -322,6 +330,8 @@ final class HeaderSearchUITests: XCTestCase {
                                withVelocity: XCUIGestureVelocity(rawValue: index == 0 ? 120 : 1600), thenHoldForDuration: index == 0 ? 0.5 : 0)
                     if index == 0 {
                         XCTAssertTrue(back.waitForExistence(timeout: 5), "A cancelled swipe must keep the artist page")
+                        XCTAssertTrue(back.isHittable, "A cancelled zoom must restore the outgoing toolbar")
+                        XCTAssertTrue(app.navigationBars.buttons["More"].firstMatch.isHittable)
                         screenshot("artist-after-cancelled-back")
                         back.tap()
                     }
@@ -331,7 +341,8 @@ final class HeaderSearchUITests: XCTestCase {
                     cover.press(forDuration: 0.01,
                                 thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.88)),
                                 withVelocity: XCUIGestureVelocity(rawValue: 1600), thenHoldForDuration: 0)
-                    XCTAssertFalse(back.exists, "A downward swipe must zoom-dismiss the album")
+                    // The page is still closing as the finger lifts, for longer on a busy Mac.
+                    XCTAssertTrue(back.waitForNonExistence(timeout: 5), "A downward swipe must zoom-dismiss the album")
                 }
                 XCTAssertTrue(filters.waitForExistence(timeout: 5),
                               "One Back must return to Search, without stacked sibling results")
@@ -410,7 +421,8 @@ final class HeaderSearchUITests: XCTestCase {
     /// A toolbar row is still on screen after it leaves the navigation bar.
     /// Sample its ink under the status bar, beyond the old one-row removal threshold.
     @MainActor func testHeadersContinueDrawingThroughStatusBar() throws {
-        let app = launch()
+        // A snowflake in the strip outshone the heading.
+        let app = launch(snow: false)
         for (tab, titleID, anchorName) in [("Library", "root.title.Library", "Liked Songs"),
                                            ("Search", "root.title.Search", "Category 1")] {
             select(tab, in: app)

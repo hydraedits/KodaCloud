@@ -12,6 +12,24 @@ struct QueuePanel: View {
     @State private var removals = 0
     @State private var isScrolling = false
     @State private var scrollEdges = ScrollEdges()
+    @State private var seen = Seen()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// What was next when the list was last drawn. Only looked at, so not observed.
+    private final class Seen {
+        var ids: [QueueItem.ID] = []
+    }
+
+    private var nextIDs: [QueueItem.ID] { player.upcoming.prefix(30).map(\.id) }
+
+    /// The queue went on, or back, by a song or a few: the rows move up or down to where they belong,
+    /// as in Music. Another queue altogether is drawn afresh, not shuffled about row by row.
+    private var hasStepped: Bool {
+        guard let last = seen.ids.first else { return false }
+        let next = nextIDs
+        guard let first = next.first else { return seen.ids.count == 1 }
+        return first != last && (seen.ids.contains(first) || next.contains(last))
+    }
 
     private struct ScrollEdges: Equatable {
         var top = false
@@ -88,6 +106,10 @@ struct QueuePanel: View {
                 }
             }
             .listStyle(.plain)
+            .transaction(value: player.current?.id) { [hasStepped] in
+                if hasStepped, !reduceMotion, !player.isSkippingRapidly { $0.animation = .smooth(duration: 0.35) }
+            }
+            .onChange(of: nextIDs, initial: true) { _, ids in seen.ids = ids }
             // Shuffle reorders every row; a fresh list draws only the rows on screen,
             // where diffing would animate a move for each of hundreds of songs.
             .id(player.isShuffled)
@@ -111,7 +133,6 @@ struct QueuePanel: View {
             .scrollContentBackground(.hidden)
             .sensoryFeedback(.impact(weight: .light), trigger: removals)
         }
-        .allowsHitTesting(canInteract())
         .accessibilityHidden(!canInteract())
         .task(id: undo) {
             guard undo != nil else { return }
@@ -180,38 +201,115 @@ struct QueuePanel: View {
 
     private var modeToggles: some View {
         HStack(spacing: 8) {
-            toggle("Shuffle", systemImage: "shuffle", isOn: player.isShuffled) {
+            toggle("Shuffle", isOn: player.isShuffled) { symbol("shuffle") } action: {
                 player.setShuffle(!player.isShuffled)
             }
-            toggle(player.repeatMode == .one ? "Repeat One" : "Repeat",
-                   systemImage: player.repeatMode == .one ? "repeat.1" : "repeat",
-                   isOn: player.repeatMode != .off) {
+            toggle(player.repeatMode == .one ? "Repeat One" : "Repeat", isOn: player.repeatMode != .off) {
+                symbol(player.repeatMode == .one ? "repeat.1" : "repeat")
+            } action: {
                 player.cycleRepeat()
             }
-            toggle("Autoplay", systemImage: "infinity", isOn: player.autoplay) {
+            toggle("Autoplay", isOn: player.autoplay) { symbol("infinity") } action: {
                 player.autoplay.toggle()
             }
-            toggle("AutoMix", systemImage: "waveform", isOn: player.autoMix) {
-                player.autoMix.toggle()
+            // Round through all three, as Repeat does, rather than off to Settings for the other one.
+            toggle("Song Transitions", isOn: player.transitions != .off, value: transitionName) {
+                TransitionIcon(isAutomatic: player.transitions == .autoMix)
+            } action: {
+                player.cycleTransitions()
             }
         }
     }
 
-    private func toggle(_ title: String, systemImage: String, isOn: Bool, action: @escaping () -> Void) -> some View {
+    private var transitionName: String {
+        switch player.transitions {
+        case .off: "Off"
+        case .crossfade: "Crossfade"
+        case .autoMix: "AutoMix"
+        }
+    }
+
+    private func symbol(_ name: String) -> some View {
+        Image(systemName: name)
+            .font(.scaled(.body).weight(.semibold))
+            .contentTransition(.symbolEffect(.replace))
+    }
+
+    private func toggle(_ title: String, isOn: Bool, value: String? = nil, @ViewBuilder icon: () -> some View, action: @escaping () -> Void) -> some View {
         Button {
             guard canInteract() else { return }
             action()
         } label: {
-            Label(title, systemImage: systemImage)
-                .labelStyle(.iconOnly)
-                .font(.scaled(.body).weight(.semibold))
+            icon()
                 .frame(maxWidth: .infinity, minHeight: 40)
-                .contentTransition(.symbolEffect(.replace))
         }
         .buttonStyle(PlayerToggleStyle(isOn: isOn, offFill: 0.12))
-        .sensoryFeedback(.selection, trigger: isOn)
+        .sensoryFeedback(.selection, trigger: value ?? "\(isOn)")
         .accessibilityLabel(title)
-        .accessibilityValue(isOn ? "On" : "Off")
+        .accessibilityValue(value ?? (isOn ? "On" : "Off"))
+    }
+}
+
+/// The icons Music has for its two kinds of transition, neither of them in SF Symbols: for Crossfade
+/// two levels crossing, for AutoMix a ring with a heavier one over its edge. One blurs into the other,
+/// as the symbols beside it do.
+private struct TransitionIcon: View {
+    let isAutomatic: Bool
+    @ScaledMetric(relativeTo: .body) private var height: CGFloat = 13
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let height = height.scaled
+        let line = height * 0.16
+        ZStack {
+            if isAutomatic {
+                Rings()
+                    .fill(.foreground)
+                    .frame(width: height * Rings.proportion, height: height)
+                    .transition(.blurReplace)
+            } else {
+                // The song going out is the fainter, as on the iPhone; on the Mac Music draws them alike.
+                ZStack {
+                    Level(rises: false).stroke(.foreground.opacity(0.47), style: StrokeStyle(lineWidth: line, lineCap: .round))
+                    Level(rises: true).stroke(.foreground, style: StrokeStyle(lineWidth: line, lineCap: .round))
+                }
+                    .padding(line / 2)
+                    .frame(width: height * 1.28, height: height)
+                    .transition(.blurReplace)
+            }
+        }
+        // As wide as the wider, or the one that leaves is squeezed.
+        .frame(width: height * Rings.proportion, height: height)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: isAutomatic)
+    }
+
+    private struct Level: Shape {
+        let rises: Bool
+
+        nonisolated func path(in rect: CGRect) -> Path {
+            let bend = rect.width * 0.44
+            let from = rises ? rect.maxY : rect.minY, to = rises ? rect.minY : rect.maxY
+            var path = Path()
+            path.move(to: CGPoint(x: rect.minX, y: from))
+            path.addCurve(to: CGPoint(x: rect.maxX, y: to),
+                          control1: CGPoint(x: rect.minX + bend, y: from), control2: CGPoint(x: rect.maxX - bend, y: to))
+            return path
+        }
+    }
+
+    private struct Rings: Shape {
+        /// Of the width to the height.
+        static let proportion: CGFloat = 1.68
+
+        nonisolated func path(in rect: CGRect) -> Path {
+            func disc(_ x: CGFloat, _ radius: CGFloat) -> Path {
+                Path(ellipseIn: CGRect(x: x - radius, y: rect.midY - radius, width: radius * 2, height: radius * 2))
+            }
+            let radius = rect.height / 2
+            let left = rect.minX + radius, right = rect.maxX - radius
+            return disc(left, radius).subtracting(disc(left, radius * 0.7)).subtracting(disc(right, radius))
+                .union(disc(right, radius).subtracting(disc(right, radius * 0.325)))
+        }
     }
 }
 

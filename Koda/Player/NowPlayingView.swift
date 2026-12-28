@@ -12,21 +12,36 @@ struct NowPlayingView: View {
     @Environment(Library.self) private var library
     @Environment(\.dismiss) private var dismiss
     @Environment(\.closeNowPlaying) private var closeNowPlaying
-    @State private var panel: Panel = .artwork
+    @State private var panel: Panel
     @State private var isPanelAnimating = false
+    /// The panels are where they belong, and what isn't shown can be put where it next sets off from.
+    @State private var isPanelAtRest = true
     @State private var panelTransition = 0
     // Keep the outgoing panel through a reversal, but don't build an invisible
     // queue or fetch lyrics on every song change behind the artwork.
     @State private var contentPanel: Panel?
     @ScaledMetric(relativeTo: .title3) private var detailsHeight: CGFloat = 50
-    var flight = PlayerArtworkFlight()
+    var flight: PlayerArtworkFlight
     @Namespace private var artworkSpace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Room for the cover and the lyrics or queue side by side: a Mac window, an iPad in landscape.
     @State private var isWide = false
     /// The album's tall loop is ready to show.
     @State private var hasTallArt = false
+    #if os(iOS)
+    @State private var startMotionArt = false
+    #else
+    private let startMotionArt = true
+    #endif
     @State private var size: CGSize = .zero
+
+    /// `panel` is there from the first frame, not opened once the player is: its cover flies up from
+    /// the mini-player to wherever that panel has it.
+    init(flight: PlayerArtworkFlight = PlayerArtworkFlight(), panel: Panel = .artwork) {
+        self.flight = flight
+        _panel = State(initialValue: panel)
+        _contentPanel = State(initialValue: panel == .artwork ? nil : panel)
+    }
 
     /// With a tall loop the album's art moves in place of the square cover, as Music shows it:
     /// across the top of the one-column player while its cover page is open, and down the whole
@@ -38,13 +53,13 @@ struct NowPlayingView: View {
 
     var body: some View {
         ZStack {
-            MeshBackground(palette: app.nowPlayingPalette.palette, isAnimating: player.wantsToPlay && app.settings.animatesPlayerBackground)
-            if isWide, player.current != nil, !player.defersArtworkEffects {
+            MeshBackground(palette: app.nowPlayingPalette.palette, isAnimating: startMotionArt && player.wantsToPlay && app.settings.animatesPlayerBackground)
+            if startMotionArt, isWide, player.current != nil, !player.defersArtworkEffects {
                 SideMotionArt(song: player.current, isPlaying: player.wantsToPlay, beside: panel != .artwork) { hasTallArt = $0 }
                     .opacity(showsMotionArt ? 1 : 0)
                     .animation(.smooth(duration: 0.6), value: hasTallArt)
             }
-            if !isWide, player.current != nil, !player.defersArtworkEffects {
+            if startMotionArt, !isWide, player.current != nil, !player.defersArtworkEffects {
                 // Kept while lyrics or the queue are open, paused, so coming back doesn't load it again.
                 FullScreenMotionArt(song: player.current, isPlaying: player.wantsToPlay && panel == .artwork) { hasTallArt = $0 }
                     .opacity(showsMotionArt ? 1 : 0)
@@ -62,14 +77,28 @@ struct NowPlayingView: View {
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)
+        .accessibilityAction(.escape) { close() }
         #if os(iOS)
-        .onChange(of: showsMotionArt || player.mixing != nil ? nil : player.current?.artwork?.url, initial: true) {
+        // Keep video discovery and layer setup out of the opening zoom.
+        .task {
+            guard !startMotionArt else { return }
+            if !reduceMotion {
+                do { try await Task.sleep(for: .milliseconds(700)) } catch { return }
+            }
+            startMotionArt = true
+        }
+        // Motion art and AutoMix can change mid-gesture. The mini-player
+        // always uses the selected song's still image as its destination.
+        .onChange(of: player.current?.artwork?.url, initial: true) {
             _, url in flight.artwork = url
         }
+        .onChange(of: showsMotionArt ? (isWide ? .side : .tall) : .none, initial: true) { _, art in flight.fullArt = art }
+        .onChange(of: app.nowPlayingPalette.palette, initial: true) { _, palette in flight.palette = palette }
         #endif
         .onChange(of: player.current?.id) { _, _ in
             if panel == .artwork && !isPanelAnimating { contentPanel = nil }
         }
+        .onChange(of: panel) { _, panel in app.lastPanel = panel }
         .onChange(of: player.current == nil) { _, isEmpty in if isEmpty { close() } }
         .onChange(of: app.requestedPanel, initial: true) { _, requested in
             guard let requested else { return }
@@ -97,11 +126,13 @@ struct NowPlayingView: View {
                         .padding(.top, 12)
                 }
                 Scrubber()
+                    .keepsPlayerStill()
                     .padding(.top, 20)
                 TransportControls()
                     .padding(.vertical, 18)
                 VolumeSlider()
                     .frame(height: 34)
+                    .keepsPlayerStill()
                 bottomBar
                     .padding(.top, 14)
             }
@@ -126,6 +157,13 @@ struct NowPlayingView: View {
             let headerHeight = max(96, detailsHeight + 32)
             let coverSpace = max(0, height - detailsHeight - 24)
             let coverSide = min(width, coverSpace)
+            // From the title under the cover to the one beside the small cover.
+            let sweep = max(0, height - detailsHeight / 2 - headerHeight / 2)
+            // Measured frame by frame in Music (iOS 27, nine openings and closings of its queue), as
+            // are the fades below. What leaves and what arrives don't travel equally far, and
+            // each is out of sight as it changes from one distance to the other.
+            let drop = sweep * (isPanelAtRest ? 1 : 1.235)
+            let rise = sweep * (isPanelAtRest ? 1.31 : 0.905)
 
             ZStack(alignment: .topLeading) {
                 // A real container, not a Group: a Group hands its offset and fade to each panel
@@ -142,9 +180,13 @@ struct NowPlayingView: View {
                     }
                 }
                 .frame(width: width, height: max(0, height - headerHeight))
-                .offset(y: expanded ? height : headerHeight)
-                .opacity(expanded ? 0 : 1)
-                .allowsHitTesting(!isPanelAnimating && !expanded)
+                // As one sheet with the title above it, up from below the cover and back down.
+                .offset(y: headerHeight + (expanded ? drop : 0))
+                .animation(reduceMotion ? nil : expanded ? .easeInOut(duration: 0.18) : .easeInOut(duration: 0.24).delay(0.13)) {
+                    $0.opacity(expanded ? 0 : 1)
+                }
+                // It scrolls from the first moment, as in Music. Its buttons wait for it to arrive.
+                .allowsHitTesting(!expanded)
                 .accessibilityHidden(expanded || isPanelAnimating)
 
                 Color.clear
@@ -154,16 +196,19 @@ struct NowPlayingView: View {
                     .position(x: expanded ? width / 2 : 32,
                               y: expanded ? 12 + coverSpace / 2 : headerHeight / 2)
 
-                // One persistent header keeps the heart and text together on reversals.
-                // Its typography, position and fade follow the same panel transaction.
-                songLines(title: expanded ? .title3.bold() : .headline,
-                          byline: expanded ? .title3 : .subheadline)
-                    .modifier(PlayerDetailsFade(progress: expanded ? 0 : 1))
-                    .frame(width: max(0, width - (expanded ? 0 : 78)), height: detailsHeight)
-                    .position(x: (width + (expanded ? 0 : 78)) / 2,
-                              y: expanded ? height - detailsHeight / 2 : headerHeight / 2)
-                    .allowsHitTesting(!isPanelAnimating)
-                    .accessibilityHidden(isPanelAnimating)
+                // One title under the cover, which sets off with it and is gone before the queue shows,
+                // and one beside the small cover, the last thing to appear and the first to go. Not
+                // one that turns into the other: that was tried in build 169 and isn't what Music does.
+                songLines(title: .title3.bold(), byline: .title3, isShown: expanded,
+                          fade: expanded ? .easeInOut(duration: 0.18).delay(0.135) : .easeInOut(duration: 0.1).delay(0.065))
+                    .frame(width: width, height: detailsHeight)
+                    .position(x: width / 2, y: height - detailsHeight / 2 - (expanded ? 0 : rise))
+                // A new song's is simply there: over the queue, which moves up by one, a fade as well
+                // was one thing too many.
+                songLines(title: .headline, byline: .subheadline, isShown: !expanded,
+                          fade: expanded ? nil : .easeInOut(duration: 0.17).delay(0.215), fadesBetweenSongs: false)
+                    .frame(width: max(0, width - 78), height: detailsHeight)
+                    .position(x: (width + 78) / 2, y: headerHeight / 2 + (expanded ? drop : 0))
 
                 // Keep hit testing independent of the floating cover's matched transform.
                 Button { setPanel(.artwork) } label: {
@@ -199,11 +244,13 @@ struct NowPlayingView: View {
                             .padding(.top, 12)
                     }
                     Scrubber()
+                        .keepsPlayerStill()
                         .padding(.top, 16)
                     TransportControls()
                         .padding(.vertical, 12)
                     VolumeSlider()
                         .frame(height: 34)
+                        .keepsPlayerStill()
                     bottomBar
                         .padding(.top, 10)
                     Spacer(minLength: 16)
@@ -231,56 +278,58 @@ struct NowPlayingView: View {
 
     /// Presented, it dismisses; on the Mac, where it is a layer of the window, the window closes it.
     private func close() {
+        #if os(iOS)
+        if flight.card?.close() == true { return }
+        #endif
         if let closeNowPlaying { closeNowPlaying() } else { dismiss() }
     }
 
+    /// Only the grab handle, close under the status bar, as in Music. The sleep timer takes its place.
     private var topBar: some View {
-        HStack {
-            if Platform.isMac {
-                // A page on the Mac: the toolbar's back button and Esc close it.
-                Color.clear.frame(width: 44, height: 44)
-            } else {
-                // Bare symbols, as the transport's are: nothing behind them but a soft circle while held.
-                Button { close() } label: {
-                    Image(systemName: "chevron.down")
-                        .font(.scaled(.title3).weight(.semibold))
-                        .frame(width: 44, height: 44)
-                }
-                .buttonStyle(TransportButtonStyle(diameter: 44))
-                .accessibilityLabel("Close")
-            }
-            Spacer()
+        ZStack(alignment: .top) {
             if app.sleepTimer.isActive {
                 SleepTimerPill()
+                    .padding(.top, 7)
                     .transition(.scale(scale: 0.8).combined(with: .opacity))
-            } else {
-                // The phone's grab handle; on the Mac the player closes with its button or Esc.
-                if !Platform.isMac {
-                    Capsule().fill(.white.opacity(0.4)).frame(width: 36, height: 5)
-                }
-            }
-            Spacer()
-            if let song = player.current {
-                Menu {
-                    SongMenuItems(song: song)
-                    Section {
-                        SleepTimerMenu()
-                        if panel == .lyrics { LyricsTimingMenu(songId: song.id) }
-                    }
+            } else if !Platform.isMac {
+                // A tap closes the player as well as a pull, for VoiceOver and Switch Control above all.
+                // On the Mac the toolbar's back button and Esc do.
+                Button {
+                    #if os(iOS)
+                    // Not before the card has come to rest, as in Music.
+                    guard flight.hasSettled else { return }
+                    #endif
+                    close()
                 } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.scaled(.title3).weight(.semibold))
-                        .frame(width: 44, height: 44)
+                    Capsule().fill(.white.opacity(0.4)).frame(width: 60, height: 4)
+                        .padding(.top, 7)
+                        .frame(width: 140, height: 32, alignment: .top)
+                        .contentShape(.rect)
                 }
-                .buttonStyle(TransportButtonStyle(diameter: 44))
-                .menuIndicator(.hidden)
-                .accessibilityLabel("More")
-            } else {
-                Color.clear.frame(width: 44, height: 44)
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close")
             }
         }
-        .padding(.top, 8)
+        .frame(maxWidth: .infinity, alignment: .top)
+        .frame(height: Platform.isMac ? 52 : app.sleepTimer.isActive ? 44 : 24, alignment: .top)
         .animation(.spring(response: 0.4, dampingFraction: 0.8), value: app.sleepTimer.isActive)
+    }
+
+    private func moreMenu(for song: Song) -> some View {
+        Menu {
+            SongMenuItems(song: song)
+            Section {
+                SleepTimerMenu()
+                if panel == .lyrics { LyricsTimingMenu(songId: song.id) }
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.scaled(.title3).weight(.semibold))
+                .frame(width: 44, height: 44)
+        }
+        .buttonStyle(TransportButtonStyle(diameter: 44))
+        .menuIndicator(.hidden)
+        .accessibilityLabel("More")
     }
 
     /// Where the big cover goes. The cover itself is `floatingArtwork`, drawn once over
@@ -302,9 +351,11 @@ struct NowPlayingView: View {
         let big = isWide || panel == .artwork
         let radius: CGFloat = big ? 18 : 8
         // The animated cover plays only at full size, as in Music, not in the lyrics and queue header.
-        return MixingCovers(artwork: player.current?.artwork, mixing: player.mixing, cornerRadius: radius,
-                            animated: big && !showsMotionArt && !player.defersArtworkEffects ? player.current : nil,
-                            isPlaying: player.wantsToPlay, previewOnly: player.defersArtworkEffects)
+        // Rounded by the clip below, which goes from one radius to the other as the cover grows and
+        // shrinks. The picture's own corners don't: they jumped, and showed inside the clip's.
+        return MixingCovers(artwork: player.current?.artwork, mixing: player.mixing, cornerRadius: player.mixing == nil ? 0 : radius,
+                            animated: startMotionArt && big && !showsMotionArt && !player.defersArtworkEffects ? player.current : nil,
+                            isPlaying: player.wantsToPlay, previewOnly: player.defersArtworkEffects) { flight.showsSquareLoop = $0 }
             .clipShape(.rect(cornerRadius: radius, style: .continuous))
             .shadow(color: .black.opacity(big ? 0.35 : 0.25), radius: big ? 30 : 8, y: big ? 18 : 4)
             // Pause and resume own the scale. Buffer changes during Next shouldn't
@@ -317,41 +368,52 @@ struct NowPlayingView: View {
             .opacity(showsMotionArt && (isWide || panel == .artwork) ? 0 : 1)
             .animation(.smooth(duration: 0.6), value: hasTallArt)
             .opacity(flight.isMoving ? 0 : 1)
+            .animation(nil, value: flight.isMoving)
             // The visible compact placeholder owns the button's actual hit area.
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
 
     private var titleRow: some View {
-        songLines(title: .title3.bold(), byline: .title3)
+        songLines(title: .title3.bold(), byline: .title3, isShown: true)
     }
 
     /// The byline: one artist opens at a tap, several offer a choice.
-    private func artistButton(font: Font) -> some View {
+    private func artistButton(font: Font, isShown: Bool) -> some View {
         ArtistLinks(line: player.current?.artistLine ?? "", artists: player.current?.artists ?? [], open: { app.open(.artist($0)) }) {
-            MarqueeText(text: player.current?.artistLine ?? "", font: font)
+            MarqueeText(text: player.current?.artistLine ?? "", font: font, isStill: !isShown)
                 .foregroundStyle(.white.opacity(0.7))
         }
     }
 
     /// Title, byline and like button. A new song's lines fade in over the last one's, and
-    /// lines too long to fit scroll sideways, as in Music.
-    private func songLines(title: Font, byline: Font) -> some View {
-        ZStack {
-            HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    MarqueeText(text: player.current?.title ?? "", font: title)
-                    artistButton(font: byline)
+    /// lines too long to fit scroll sideways, as in Music. `fade` is how they come and go, heart and all.
+    private func songLines(title: Font, byline: Font, isShown: Bool, fade: Animation? = nil, fadesBetweenSongs: Bool = true) -> some View {
+        HStack(alignment: .center, spacing: 4) {
+            ZStack {
+                HStack(alignment: .center, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        MarqueeText(text: player.current?.title ?? "", font: title, isStill: !isShown)
+                        artistButton(font: byline, isShown: isShown)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    if let song = player.current {
+                        LikeButton(song: song)
+                    }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                if let song = player.current {
-                    LikeButton(song: song)
-                }
+                .id(player.current?.id)
+                .transition(.opacity)
             }
-            .id(player.current?.id)
-            .transition(.opacity)
+            .animation(reduceMotion || player.isSkippingRapidly || !fadesBetweenSongs ? nil : .smooth(duration: 0.35), value: player.current?.id)
+            // Beside what a new song replaces, not in it, so its menu can stay open through one. The
+            // dots end short of the margin, as in Music; the space to be pressed goes past it.
+            if let song = player.current { moreMenu(for: song).padding(.trailing, -6) }
         }
-        .animation(reduceMotion || player.isSkippingRapidly ? nil : .smooth(duration: 0.35), value: player.current?.id)
+        .animation(reduceMotion ? nil : fade) {
+            $0.opacity(isShown ? 1 : 0)
+        }
+        .allowsHitTesting(isShown && !isPanelAnimating)
+        .accessibilityHidden(!isShown || isPanelAnimating)
     }
 
     /// Lyrics, AirPlay and the queue, as plain symbols like the transport above them, each
@@ -377,6 +439,13 @@ struct NowPlayingView: View {
     private func panelButton(_ target: Panel, systemImage: String, activeImage: String, label: String) -> some View {
         let active = panel == target
         return Button {
+            #if os(iOS)
+            // The cover is still on its way up, and can't set off for the corner from there.
+            guard flight.hasSettled else { return }
+            // At rest, but the copy of the cover that came up with the card is there for a while
+            // yet. Left there, it stayed at full size while the player's own went to its corner.
+            flight.finishOpening()
+            #endif
             setPanel(panel == target ? .artwork : target)
         } label: {
             Image(systemName: active ? activeImage : systemImage)
@@ -413,31 +482,18 @@ struct NowPlayingView: View {
     }
 
     private func movePanel(to next: Panel, transition: Int) {
-        let animation: Animation? = reduceMotion ? nil : .smooth(duration: 0.22)
+        let animation: Animation? = reduceMotion ? nil : .smooth(duration: 0.314)
         isPanelAnimating = !reduceMotion
-        withAnimation(animation, completionCriteria: .removed) {
+        withAnimation(animation, completionCriteria: .logicallyComplete) {
             if next != .artwork { contentPanel = next }
             panel = next
+            isPanelAtRest = false
         } completion: {
             // An interrupted animation can complete after the replacement has started.
             guard transition == panelTransition else { return }
             isPanelAnimating = false
+            isPanelAtRest = true
         }
-    }
-}
-
-/// Fade the travelling header gently through the middle of its movement. Keeping one
-/// layer avoids overlapping copies of the title and heart when the direction reverses.
-private struct PlayerDetailsFade: AnimatableModifier {
-    var progress: Double
-
-    var animatableData: Double {
-        get { progress }
-        set { progress = newValue }
-    }
-
-    func body(content: Content) -> some View {
-        content.opacity(0.7 + 0.3 * cos(progress * 2 * .pi))
     }
 }
 
@@ -482,9 +538,7 @@ struct LikeButton: View {
                 .foregroundStyle(liked ? Color.pink : .white)
                 .contentTransition(.symbolEffect(.replace))
                 .symbolEffect(.bounce, value: liked)
-                // Drawn at the trailing edge of its tap area, so the heart lines up with the
-                // end of the progress bar rather than sitting inside it.
-                .frame(width: 44, height: 44, alignment: .trailing)
+                .frame(width: 44, height: 44)
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)

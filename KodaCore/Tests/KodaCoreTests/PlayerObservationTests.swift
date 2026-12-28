@@ -32,6 +32,23 @@ struct PlayerObservationTests {
         #expect(!upcoming.raised)
     }
 
+    /// The button beside Autoplay: off, Crossfade, AutoMix and round again, one setting on at a time.
+    @Test func transitionsGoRound() {
+        let player = Player(music: YouTubeMusic(defaultsSuite: "koda.observationtests"))
+        player.transitions = .off
+        let song = watch { _ = player.current }
+
+        player.cycleTransitions()
+        #expect(player.transitions == .crossfade)
+        #expect(player.crossfades && !player.autoMix)
+        player.cycleTransitions()
+        #expect(player.transitions == .autoMix)
+        player.cycleTransitions()
+        #expect(player.transitions == .off)
+        #expect(!player.crossfades && !player.autoMix)
+        #expect(!song.raised)
+    }
+
     @Test func shuffleChangesOnlyShuffle() {
         let player = Player(music: YouTubeMusic(defaultsSuite: "koda.observationtests"))
         let song = watch { _ = player.current }

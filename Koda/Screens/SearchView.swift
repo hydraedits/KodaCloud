@@ -754,7 +754,7 @@ private struct SearchCollectionCard: View {
             .environment(\.routeZoom, zoom)
             .environment(\.colorScheme, colorScheme)
             .environment(\.dynamicTypeSize, dynamicTypeSize)), width: cardWidth,
-                       item: item, app: app, preview: AnyView(CollectionPreview(item: item)
+                       item: item, app: app, preview: AnyView(CollectionPreview(item: item, opens: true)
                         .accessibilityElement(children: .contain)
                         .accessibilityIdentifier("search.collection.preview." + item.id)
                         .appEnvironment(app).environment(\.colorScheme, colorScheme)

@@ -61,6 +61,24 @@ final class CoverZoom {
         options.setValue(true, forKey: name)
     }
 
+    /// Keeps the page where it is as the Back button starts to close it.
+    ///
+    /// The page beneath waits a little smaller and grows back as this one closes. UIKit holds the
+    /// closing card to its cover there from the first frame, so all of the difference that made to
+    /// the cover's place showed at once: the page jumped up to 20 pt away from its cover, then
+    /// slid back. This takes the same amount off the card for as long as there is any. A swipe
+    /// back has no such jump: there the card follows the finger.
+    func holdSteady(during transition: UIViewControllerTransitionCoordinator, in window: UIWindow) {
+        let steady = SteadyCard()
+        window.insertSubview(steady, at: 0)
+        // Only here is the page beneath still small: UIKit is about to set it to its full size.
+        let follows = transition.animate(alongsideTransition: { [weak self, weak steady] _ in
+            guard let source = self?.source?.card else { return }
+            steady?.follow(source)
+        }, completion: { [weak steady] _ in steady?.finish() })
+        if !follows { steady.finish() }
+    }
+
     /// The page's cover, unless it has scrolled away or is another shape than `card` (a wide
     /// card opening a round portrait): then the whole page is fitted, as SwiftUI does.
     private func coverRect(in page: UIViewController, from card: UIView) -> CGRect? {
@@ -150,6 +168,77 @@ private struct CoverZoomTarget: UIViewRepresentable {
         return view
     }
     func updateUIView(_ view: UIView, context: Context) { page?.cover = view }
+}
+
+/// Takes the difference a smaller page beneath makes off the closing card (see `holdSteady`).
+/// If UIKit ever builds its zoom another way, the card isn't found and is left alone.
+private final class SteadyCard: UIView {
+    private weak var source: UIView?
+    private weak var card: UIView?
+    /// Where the cover is drawn as the page starts to close.
+    private var start = CGRect.zero
+    /// The point the page beneath grows from.
+    private var origin = CGPoint.zero
+    private var link: UIUpdateLink?
+
+    init() {
+        super.init(frame: .zero)
+        isHidden = true
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func follow(_ source: UIView) {
+        guard let window else { return }
+        self.source = source
+        start = source.convert(source.bounds, to: window)
+        setNeedsLayout()
+    }
+
+    /// UIKit makes the card once every page has been told, and draws it before anything put off
+    /// until later could run. Layout comes between the two.
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard card == nil, let source, let window else { return }
+        let place = source.convert(source.bounds, to: window)
+        guard place.width > 0, start.width < place.width * 0.999,
+              let held = window.subviews.lazy.compactMap(\.subviews.first).last(where: {
+                  $0.layer.animation(forKey: "match-position") != nil
+                      && abs($0.center.x - place.midX) < 1 && abs($0.center.y - place.midY) < 1
+              }),
+              let card = held.subviews.first, card.transform.isIdentity else { return }
+        self.card = card
+        let scale = start.width / place.width
+        origin = CGPoint(x: (start.midX - scale * place.midX) / (1 - scale), y: (start.midY - scale * place.midY) / (1 - scale))
+        hold(scale: scale, place: place)
+        let link = UIUpdateLink(view: window)
+        link.addAction(to: .beforeCATransactionCommit) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.update() }
+        }
+        link.requiresContinuousUpdates = true
+        link.isEnabled = true
+        self.link = link
+    }
+
+    private func update() {
+        guard let source, let window, let shown = source.layer.presentation(),
+              let base = window.layer.presentation() else { return }
+        let place = source.convert(source.bounds, to: window)
+        guard place.width > 0 else { return }
+        hold(scale: shown.convert(shown.bounds, to: base).width / place.width, place: place)
+    }
+
+    /// Worked out from the size of the page beneath, not from where its cover was last drawn:
+    /// scrolling that page moves the cover too, and the card already follows that by itself.
+    private func hold(scale: CGFloat, place: CGRect) {
+        card?.transform = CGAffineTransform(translationX: (1 - scale) * (place.midX - origin.x),
+                                            y: (1 - scale) * (place.midY - origin.y))
+    }
+
+    func finish() {
+        link?.isEnabled = false
+        card?.transform = .identity
+        removeFromSuperview()
+    }
 }
 
 /// Notes where each touch lands. It never recognizes anything, so it takes no touch from others.

@@ -186,20 +186,21 @@ extension EnvironmentValues {
 /// (`matchedTransitionSource` "player" in the namespace the window provides).
 struct NowPlayingPage: View {
     @Environment(\.nowPlayingZoom) private var zoom
+    @Environment(AppModel.self) private var app
 
     var body: some View {
         #if os(iOS)
         if let zoom {
-            NowPlayingView()
+            NowPlayingView(panel: app.lastPanel)
                 .navigationTitle("Now Playing")
                 .navigationTransition(.zoom(sourceID: "player", in: zoom))
         } else {
-            NowPlayingView()
+            NowPlayingView(panel: app.lastPanel)
                 .navigationTitle("Now Playing")
         }
         #else
         // AppKit's SwiftUI has no zoom transition; the page pushes as any other does.
-        NowPlayingView()
+        NowPlayingView(panel: app.lastPanel)
             .navigationTitle("Now Playing")
         #endif
     }

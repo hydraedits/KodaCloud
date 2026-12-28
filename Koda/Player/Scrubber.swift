@@ -153,7 +153,16 @@ struct VolumeSlider: View {
     @State private var quietFeedback = 0
     @State private var loudFeedback = 0
     #if os(iOS)
-    @State private var volume = SystemVolume()
+    // SwiftUI can recreate the slider value several times in one presentation.
+    // Defer the audio session read and KVO setup until its state is installed.
+    @MainActor private final class VolumeState {
+        lazy var system = SystemVolume()
+    }
+    @State private var volumeState = VolumeState()
+    private var volume: SystemVolume { volumeState.system }
+    /// The player has finished growing out of the mini-player. Making the system's volume view
+    /// waits on another process for about 20 ms, which held up every opening (#77).
+    @State private var hasOpened = false
     #endif
     @State private var dragging = false
     /// The level when the finger came down.
@@ -262,7 +271,11 @@ struct VolumeSlider: View {
         }
         #if os(iOS)
         .background {
-            if !Platform.isMac { HiddenSystemVolumeView(volume: volume).frame(width: 1, height: 1).clipped() }
+            if !Platform.isMac, hasOpened || dragging { HiddenSystemVolumeView(volume: volume).frame(width: 1, height: 1).clipped() }
+        }
+        .task {
+            do { try await Task.sleep(for: .milliseconds(900)) } catch { return }
+            hasOpened = true
         }
         #endif
         .accessibilityElement()
@@ -552,8 +565,16 @@ struct AirPlayButton: NSViewRepresentable {
 }
 #else
 struct AirPlayButton: UIViewRepresentable {
+    // Build one unused route picker while idle. Never reuse a mounted view.
+    private static var prepared: AVRoutePickerView?
+
+    static func prepare() {
+        if prepared == nil { prepared = AVRoutePickerView() }
+    }
+
     func makeUIView(context: Context) -> AVRoutePickerView {
-        let view = AVRoutePickerView()
+        let view = Self.prepared ?? AVRoutePickerView()
+        Self.prepared = nil
         view.tintColor = .white
         view.activeTintColor = UIColor(Color.accentColor)
         view.prioritizesVideoDevices = false
@@ -561,5 +582,13 @@ struct AirPlayButton: UIViewRepresentable {
     }
 
     func updateUIView(_ view: AVRoutePickerView, context: Context) {}
+
+    static func dismantleUIView(_ view: AVRoutePickerView, coordinator: ()) {
+        // Wait until the return has settled before preparing the next opening.
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(600))
+            prepare()
+        }
+    }
 }
 #endif

@@ -73,8 +73,11 @@ final class NavigationZoomUITests: XCTestCase {
             XCTAssertEqual(row.frame.midY, y, accuracy: 2)
         }
         let drag = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
-        drag.press(forDuration: 0.02, thenDragTo: drag.withOffset(CGVector(dx: 0, dy: -65)),
-                   withVelocity: XCUIGestureVelocity(rawValue: 300), thenHoldForDuration: 0.2)
+        // A list only follows the finger once it has taken the touch for a scroll. GitHub's Mac sees
+        // few of a short drag's steps, and 65 points at 300 moved it by 12. A touch the page before
+        // held on to would still move it by none.
+        drag.press(forDuration: 0.02, thenDragTo: drag.withOffset(CGVector(dx: 0, dy: -120)),
+                   withVelocity: XCUIGestureVelocity(rawValue: 200), thenHoldForDuration: 0.3)
         XCTAssertLessThan(row.frame.midY, y - 25)
         capture("search-playlist-first-scroll")
     }

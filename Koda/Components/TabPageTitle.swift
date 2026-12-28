@@ -77,6 +77,7 @@ private struct InteractiveTabRootHeader<Header: View>: ViewModifier {
     @State private var scrollOffset: CGFloat = 0
     @State private var restingOffset: CGFloat?
     @State private var hasInteracted = false
+    @State private var topInset: CGFloat = 0
     @State private var rowHeight: CGFloat = 44
     @State private var pageWidth: CGFloat = 390
 
@@ -108,10 +109,16 @@ private struct InteractiveTabRootHeader<Header: View>: ViewModifier {
                         .accessibilityHidden(scrollOffset >= rowHeight)
                 }
             }
-            .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, value in
+            .onScrollGeometryChange(for: Place.self) { Place(offset: $0.contentOffset.y, inset: $0.contentInsets.top) } action: { _, place in
+                let value = place.offset + place.inset
                 // The first resting offset includes this container's native bar insets.
                 // Only movement away from that resting position should move the header.
-                if restingOffset == nil || !hasInteracted { restingOffset = value }
+                // With the app busy, the first scroll can arrive ahead of the news that a finger
+                // began it. A page that lay at its top and moves without its insets changing is
+                // scrolling; taken for a new resting place, it left the title over the page.
+                let isScroll = restingOffset == 0 && place.inset == topInset
+                if restingOffset == nil || !(hasInteracted || isScroll) { restingOffset = value }
+                topInset = place.inset
                 scrollOffset = max(0, value - (restingOffset ?? value))
             }
             .onScrollPhaseChange { _, phase in
@@ -120,6 +127,11 @@ private struct InteractiveTabRootHeader<Header: View>: ViewModifier {
             .onChange(of: pageWidth, initial: true) { _, _ in diagnoseHeader() }
             .onChange(of: scrollOffset >= rowHeight) { _, _ in diagnoseHeader() }
             .scrollEdgeEffectHidden(true, for: .top)
+    }
+
+    private struct Place: Equatable {
+        var offset: CGFloat
+        var inset: CGFloat
     }
 
     private func diagnoseHeader() {

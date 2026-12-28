@@ -1,55 +1,47 @@
 import KodaCore
 import SwiftUI
 
+#if os(iOS)
 /// The bar above the tabs: what is playing, play/pause and skip. A tap opens Now Playing.
 ///
 /// When the tab bar shrinks on scroll the system moves the accessory inline
-/// beside it, where there is room for less, so the subtitle and skip go.
+/// beside it, where there is room for less, so skip goes. Nothing else changes: the pill is as tall
+/// there, and an artist's line that came and went moved the title up and down each time (#77).
 struct MiniPlayer: View {
-    /// Opens Now Playing. Set by the view that presents it: the zoom from here only runs
-    /// when that view's own state changes (see `RootView.showsNowPlaying`).
     /// Where Now Playing's zoom source is, on the thumbnail.
     let zoom: Namespace.ID
     let flight: PlayerArtworkFlight
     let open: () -> Void
     @Environment(Player.self) private var player
+    @Environment(AppModel.self) private var model
     @Environment(\.tabViewBottomAccessoryPlacement) private var placement
+    @Environment(\.displayScale) private var scale
 
     private var isInline: Bool { placement == .inline }
 
-    /// How far the song has been dragged sideways; past `skipDistance` it skips.
-    @State private var dragX: CGFloat = 0
-    @State private var skips = 0
-    private static let skipDistance: CGFloat = 64
+    static let coverSize: CGFloat = 30
+
+    @State private var slide = MiniPlayerSlide()
+
+    private var songs: MiniPlayerTitles.Songs {
+        .init(before: player.itemBefore?.song, current: player.current, after: player.itemAfter?.song)
+    }
 
     var body: some View {
         HStack(spacing: 12) {
             HStack(spacing: 8) {
-                ArtworkView(artwork: player.current?.artwork, size: isInline ? 26 : 30, cornerRadius: isInline ? 6 : 7)
-                    // Keep the source in the layout, but let the traveling cover be the only
-                    // visible copy while UIKit brings the whole accessory back into view.
-                    .opacity(flight.isMoving ? 0 : 1)
-                    .animation(nil, value: flight.isMoving)
+                // The place of the cover, for the zoom.
+                Color.clear
+                    .frame(width: Self.coverSize, height: Self.coverSize)
                     .playerZoomThumbnail(in: zoom)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(player.current?.title ?? "Not Playing")
-                        .font(.scaled(.subheadline).weight(.semibold))
-                        .lineLimit(1)
-                    if !isInline, let artist = player.current?.artistLine {
-                        Text(artist)
-                            .font(.scaled(.caption))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentTransition(.opacity)
+                    .overlay { cover }
+                MiniPlayerTitles(songs: songs, slide: slide, isCovered: model.isNowPlayingPresented)
+                    .padding(.horizontal, -MiniPlayerTitles.fade)
+                    // VoiceOver finds nothing in the views UIKit hosts there.
+                    .accessibilityRepresentation { MiniPlayerTitle(song: player.current) }
             }
-            .offset(x: dragX)
-            .opacity(1 - min(abs(dragX) / 160, 0.6))
-            .contentShape(.rect)
-            .gesture(swipe)
-            .clipped()
+            // Touches go to the layer behind, which the menu belongs to.
+            .allowsHitTesting(false)
 
             PlayPauseButton(size: 20)
             if !isInline {
@@ -68,51 +60,175 @@ struct MiniPlayer: View {
         }
         // Music's inset: the artwork sits as far in from the pill's rounded end as the controls
         // at the other, never against the curve.
-        .padding(.leading, isInline ? 10 : 14)
+        .padding(.leading, 14)
         .padding(.trailing, 8)
+        // Now Playing's card brings its own copy down with it as it closes (#77).
+        .opacity(flight.isLanding ? 0 : 1)
+        .animation(nil, value: flight.isLanding)
         // The tab bar draws its glass a little outside the player's own content, so the snow
         // settles on that, the container it sits in.
         .snowLedge(capsule: true, fillsContainer: true, lights: true)
-        .contentShape(.rect)
+        .background { MiniPlayerHold(song: player.current, isInline: isInline, slide: slide, open: open) }
         .onTapGesture {
             guard player.current != nil else { return }
             open()
         }
-        .sensoryFeedback(.impact(weight: .light), trigger: skips)
+        .gesture(MiniPlayerSwipe(slide: slide, open: open) { isBack, hadNeighbour in
+            if isBack { player.previous(orRestart: !hadNeighbour) } else { player.next() }
+        })
         .accessibilityElement(children: .contain)
         .accessibilityAction(named: "Open Now Playing") { open() }
         .accessibilityAction(named: "Previous Song") { player.previous() }
         .accessibilityAction(named: "Next Song") { player.next() }
     }
 
-    /// Swipe the song left for the next one, right for the one before, as Music's mini player does.
-    private var swipe: some Gesture {
-        DragGesture(minimumDistance: 12)
-            .onChanged { value in
-                guard player.current != nil, abs(value.translation.width) > abs(value.translation.height) else { return }
-                // Resistance past the skip point, so the song never flies off under the finger.
-                let x = value.translation.width
-                let limit = Self.skipDistance * 1.6
-                dragX = abs(x) < limit ? x : (x > 0 ? 1 : -1) * (limit + (abs(x) - limit) * 0.25)
+    /// Stays put while the titles slide, and fades over to the next song's.
+    private var cover: some View {
+        ZStack {
+            ArtworkView(artwork: player.current?.artwork, size: Self.coverSize, cornerRadius: 7)
+                .id(player.current?.id)
+                .transition(.opacity)
+        }
+        .animation(.easeInOut(duration: 0.25), value: player.current?.id)
+        // Keep the source in the layout, but let the traveling cover be the only
+        // visible copy while UIKit brings the whole accessory back into view.
+        .opacity(flight.isMoving ? 0 : 1)
+        .animation(nil, value: flight.isMoving)
+        // In memory before they are swiped to, or the fade would be to a grey square.
+        .task(id: [songs.after?.artwork, songs.before?.artwork]) {
+            for artwork in [songs.after?.artwork, songs.before?.artwork] {
+                guard !Task.isCancelled, let url = artwork?.url(pixels: 120) else { continue }
+                _ = await ImagePipeline.shared.image(url, pixels: Int((Self.coverSize * scale).rounded(.up)))
             }
-            .onEnded { value in
-                let projected = value.predictedEndTranslation.width
-                let forward = dragX < -Self.skipDistance || (dragX < -20 && projected < -Self.skipDistance * 2)
-                let back = dragX > Self.skipDistance || (dragX > 20 && projected > Self.skipDistance * 2)
-                guard forward || back, player.current != nil else {
-                    withAnimation(.spring(response: 0.35, dampingFraction: 0.75)) { dragX = 0 }
-                    return
-                }
-                skips += 1
-                // Out the way it was pushed, then the new song comes in from the other side.
-                withAnimation(.easeIn(duration: 0.14)) { dragX = forward ? -220 : 220 } completion: {
-                    if forward { player.next() } else { player.previous() }
-                    dragX = forward ? 120 : -120
-                    withAnimation(.spring(response: 0.4, dampingFraction: 0.82)) { dragX = 0 }
-                }
-            }
+        }
     }
 }
+
+struct MiniPlayerTitle: View {
+    let song: Song?
+    /// In the mini-player itself, whose long lines scroll, and in the menu's copy of it.
+    var pace: TitlePace?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            FadingLine(part: .title, pace: pace) { Text(song?.title ?? "Not Playing") }
+                .font(.scaled(.subheadline).weight(.semibold))
+            if let artist = song?.artistLine {
+                FadingLine(part: .artist, pace: pace) { Text(artist) }
+                    .font(.scaled(.caption))
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+/// One line that fades out at the end of its space.
+///
+/// The mini-player's width changes with the tab bar's. Text cut short with dots is set anew for
+/// each width, so the end of every long title jumped as the bar shrank and grew. This is drawn
+/// once, whole, and only covered (#77). One too long for its space scrolls to show the rest (`Ticker`).
+private struct FadingLine<Line: View>: View {
+    let part: TitlePace.Part
+    let pace: TitlePace?
+    let line: Line
+    @State private var width: CGFloat = 0
+    @State private var overflows = false
+    /// Stays once it has been needed: the pill grows back while the line may be on its way.
+    @State private var hasTicker: Bool
+
+    init(part: TitlePace.Part, pace: TitlePace?, @ViewBuilder line: () -> Line) {
+        self.part = part
+        self.pace = pace
+        self.line = line()
+        // A copy of a line on its way is there from its first frame, not from its second.
+        _hasTicker = State(initialValue: pace?.followsTicker(part) == true)
+    }
+
+    fileprivate static var fade: CGFloat { 12 }
+
+    var body: some View {
+        Row {
+            line
+                .lineLimit(1)
+                .fixedSize()
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+                .opacity(hasTicker ? 0 : 1)
+                .overlay {
+                    if let pace, hasTicker {
+                        Ticker(line: line.lineLimit(1).fixedSize(), part: part, pace: pace, overflows: overflows)
+                    }
+                }
+                // Nothing to fade while it fits.
+                .padding(.trailing, Self.fade)
+                .frame(minWidth: 0, alignment: .leading)
+                .onGeometryChange(for: Bool.self) { [width] in width > 0 && $0.size.width < width + Self.fade - 1 } action: {
+                    overflows = $0
+                    if $0 { hasTicker = pace != nil }
+                }
+                .mask {
+                    HStack(spacing: 0) {
+                        // Letters reach out past their line, and those that scroll away fade out
+                        // under the soft edge of the titles.
+                        Color.black.padding(.vertical, -4).padding(.leading, -MiniPlayerTitles.fade)
+                        LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                            .frame(width: Self.fade)
+                            .padding(.vertical, -4)
+                    }
+                }
+        }
+    }
+
+    /// Lets the padding run out past the end, as nothing is drawn there.
+    private struct Row: Layout {
+        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+            let whole = subviews[0].sizeThatFits(.unspecified)
+            return CGSize(width: min(whole.width, proposal.width ?? .infinity), height: whole.height)
+        }
+
+        func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+            let whole = subviews[0].sizeThatFits(.unspecified).width
+            let width = whole - FadingLine.fade <= bounds.width ? whole : bounds.width
+            subviews[0].place(at: bounds.origin, proposal: .init(width: width, height: nil))
+        }
+    }
+}
+
+/// The mini-player's title and buttons without its glass, and without its cover unless asked for, laid out as they are there:
+/// Now Playing's card brings them down with it as it closes (#77). iOS hides the bar itself for
+/// as long as the player is open, so it can't be pictured then.
+struct MiniPlayerLine: View {
+    let isInline: Bool
+    /// The menu's copy of the pill has the cover in it. The closing card brings its own.
+    var showsCover = false
+    var pace: TitlePace?
+    @Environment(Player.self) private var player
+
+    var body: some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 8) {
+                Color.clear.frame(width: MiniPlayer.coverSize, height: MiniPlayer.coverSize)
+                    .overlay {
+                        if showsCover { ArtworkView(artwork: player.current?.artwork, size: MiniPlayer.coverSize, cornerRadius: 7) }
+                    }
+                MiniPlayerTitle(song: player.current, pace: pace)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Image(systemName: player.wantsToPlay ? "pause.fill" : "play.fill")
+                .font(.scaledSystem(size: 20))
+                .frame(width: 36, height: 36)
+            if !isInline {
+                Image(systemName: "forward.fill")
+                    .font(.scaledSystem(size: 18))
+                    .frame(width: 36, height: 36)
+            }
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, 8)
+        .frame(maxHeight: .infinity)
+    }
+}
+
+#endif
 
 /// Play/pause; while the song loads a ring circles it and the glyph dims, so the
 /// button still says what a tap will do.
