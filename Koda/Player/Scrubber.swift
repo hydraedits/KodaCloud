@@ -21,8 +21,9 @@ struct Scrubber: View {
 
     var body: some View {
         // Four times a second is enough for a song's progress; through an AutoMix transition the
-        // outgoing song's bar fades smoothly, so the timeline runs at frame rate then.
-        TimelineView(.animation(minimumInterval: player.mixing == nil ? 0.25 : 1.0 / 30)) { context in
+        // outgoing song's bar fades smoothly, and with a skip button held the song is run through,
+        // so the timeline runs at frame rate then.
+        TimelineView(.animation(minimumInterval: player.mixing == nil && !player.isScanning ? 0.25 : 1.0 / 60)) { context in
             let duration = max(player.duration, 1)
             let fraction = dragFraction ?? min(1, player.position(at: context.date) / duration)
             let mixing = player.mixing

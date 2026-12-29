@@ -45,17 +45,7 @@ struct MiniPlayer: View {
 
             PlayPauseButton(size: 20)
             if !isInline {
-                Button {
-                    player.next()
-                } label: {
-                    Image(systemName: "forward.fill")
-                        .font(.scaledSystem(size: 18))
-                        .frame(width: 36, height: 36)
-                        .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .disabled(player.current == nil)
-                .accessibilityLabel("Next")
+                SkipButton(isBack: false, size: 18, width: 36, height: 36)
             }
         }
         // Music's inset: the artwork sits as far in from the pill's rounded end as the controls
@@ -109,17 +99,25 @@ struct MiniPlayerTitle: View {
     /// In the mini-player itself, whose long lines scroll, and in the menu's copy of it.
     var pace: TitlePace?
 
+    /// As plain texts, for the mini-player's own lines too (`TitleView`).
+    static func title(of song: Song?) -> some View {
+        Text(song?.title ?? "Not Playing").font(.scaled(.subheadline).weight(.semibold))
+    }
+
+    static func artist(of song: Song) -> some View {
+        Text(song.artistLine).font(.scaled(.caption)).foregroundStyle(.secondary)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            FadingLine(part: .title, pace: pace) { Text(song?.title ?? "Not Playing") }
-                .font(.scaled(.subheadline).weight(.semibold))
-            if let artist = song?.artistLine {
-                FadingLine(part: .artist, pace: pace) { Text(artist) }
-                    .font(.scaled(.caption))
-                    .foregroundStyle(.secondary)
-            }
+            FadingLine(part: .title, pace: pace) { Self.title(of: song) }
+            if let song { FadingLine(part: .artist, pace: pace) { Self.artist(of: song) } }
         }
     }
+}
+
+nonisolated enum FadingLineMetrics {
+    static let fade: CGFloat = 12
 }
 
 /// One line that fades out at the end of its space.
@@ -144,7 +142,7 @@ private struct FadingLine<Line: View>: View {
         _hasTicker = State(initialValue: pace?.followsTicker(part) == true)
     }
 
-    fileprivate static var fade: CGFloat { 12 }
+    fileprivate static var fade: CGFloat { FadingLineMetrics.fade }
 
     var body: some View {
         Row {
@@ -244,10 +242,10 @@ struct PlayPauseButton: View {
             player.togglePlayPause(from: "the play button")
         } label: {
             ZStack {
-                Image(systemName: player.wantsToPlay ? "pause.fill" : "play.fill")
-                    .font(.scaledSystem(size: showRing ? size * 0.72 : size))
+                // While it runs through the song it isn't playing it, as in Music.
+                PlayPauseSymbol(isPlaying: player.wantsToPlay && !player.isScanning, size: size)
+                    .scaleEffect(showRing ? 0.72 : 1)
                     .opacity(showRing ? 0.75 : 1)
-                    .contentTransition(.symbolEffect(.replace.downUp))
                 if showRing {
                     BufferingRing(lineWidth: size > 30 ? 3 : 2)
                         .padding(size > 30 ? 4 : 3)
@@ -258,7 +256,7 @@ struct PlayPauseButton: View {
             .animation(.spring(response: 0.35, dampingFraction: 0.75), value: showRing)
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TransportButtonStyle(diameter: size > 30 ? 60 : size * 1.9))
         .disabled(player.current == nil)
         .sensoryFeedback(.impact(weight: .medium), trigger: taps)
         // A prepared handoff may buffer for just a few frames. Avoid resizing

@@ -47,6 +47,13 @@ public final class Player {
     public private(set) var current: Song?
     /// What plays after the current song, in order.
     public private(set) var upcoming: [QueueItem] = []
+    /// What was the current song since the app started, oldest first, skipped ones too: the queue's
+    /// History shows it above the current song. The library's own holds only plays that count.
+    public private(set) var played: [PlayedSong] = []
+    /// When `played` begins.
+    public let began = Date()
+    @ObservationIgnored private var lastCurrent: QueueItem?
+    @ObservationIgnored private var isGoingBack = false
     public private(set) var isShuffled = false
     public private(set) var repeatMode: RepeatMode = .off
     public private(set) var phase: Phase = .idle
@@ -215,6 +222,9 @@ public final class Player {
     /// A seek AVFoundation hasn't finished; the newest one's number.
     @ObservationIgnored private var isSeeking = false
     @ObservationIgnored private var seekGeneration = 0
+    /// The song is being run through with a skip button held down.
+    public private(set) var isScanning = false
+    @ObservationIgnored private var scan: Task<Void, Never>?
 
     public struct TimeAnchor: Equatable, Sendable {
         public var position: TimeInterval
@@ -374,9 +384,32 @@ public final class Player {
 
     // MARK: - Reading
 
+    private func notePlayed() {
+        let item = queue.current
+        guard item?.id != lastCurrent?.id else { return }
+        defer { lastCurrent = item }
+        guard let left = lastCurrent else { return }
+        // Previous takes the song out of History again, with whatever came after it.
+        if isGoingBack, let item {
+            if let index = played.lastIndex(where: { $0.item == item.id }) { played.removeSubrange(index...) }
+            return
+        }
+        played.append(PlayedSong(song: left.song, item: left.id))
+        if played.count > Self.playedLimit { played.removeFirst(played.count - Self.playedLimit) }
+    }
+
+    private static let playedLimit = 200
+
+    /// Empty the queue's History. The library's, which Recap and Taste are made from, stays.
+    public func clearPlayed() { played = [] }
+
+    /// Take one song out of the queue's History.
+    public func removePlayed(_ id: PlayedSong.ID) { played.removeAll { $0.id == id } }
+
     /// Copy into the observed parts what changed in the queue, and nothing else, so a
     /// view is told only when the part it shows is different.
     private func publishQueue() {
+        notePlayed()
         let song = queue.current?.song
         if current != song { current = song }
         if isShuffled != queue.isShuffled { isShuffled = queue.isShuffled }
@@ -406,9 +439,8 @@ public final class Player {
 
     /// The playhead at `date`, run forward from the last sample at the playing rate.
     public func position(at date: Date = Date()) -> TimeInterval {
-        let elapsed = timeAnchor.rate > 0 ? date.timeIntervalSince(timeAnchor.date) * timeAnchor.rate : 0
-        let value = timeAnchor.position + max(0, elapsed)
-        return duration > 0 ? min(value, duration) : value
+        let value = timeAnchor.position + max(0, date.timeIntervalSince(timeAnchor.date)) * timeAnchor.rate
+        return max(0, duration > 0 ? min(value, duration) : value)
     }
 
     // MARK: - Starting playback
@@ -589,7 +621,9 @@ public final class Player {
             return
         }
         let before = queue.current?.id
+        isGoingBack = true
         queue.retreat()
+        isGoingBack = false
         if queue.current?.id == before {
             seek(to: 0)
         } else {
@@ -642,6 +676,62 @@ public final class Player {
     public func skip(by seconds: TimeInterval) {
         guard queue.current != nil, phase == .ready else { return }
         seek(to: position() + seconds)
+    }
+
+    // MARK: - Running through a song
+
+    /// Run through the song, on or back, for as long as a skip button is held: the longer it is,
+    /// the faster. The sound follows in snatches, as far as the network lets it. `endScan` plays on
+    /// from where it got to.
+    public func beginScan(forward: Bool) {
+        guard canSeek, duration > 0, !isScanning, let song = queue.current?.id else { return }
+        if mixing != nil {
+            // As a seek does: the old song goes, the new one is run through.
+            endTransition()
+            finishTail()
+        }
+        seekGeneration += 1
+        // The bar runs on by itself: samples of where the sound has got to would pull it back.
+        isSeeking = true
+        isScanning = true
+        scan = Task { [weak self] in
+            let started = ContinuousClock.now
+            var heard = started
+            while !Task.isCancelled {
+                guard let self else { return }
+                // It ran out, or something else was put on meanwhile.
+                guard self.queue.current?.id == song else { self.abandonScan(); return }
+                let held = started.duration(to: .now)
+                let speed = held < .seconds(2) ? 6.0 : held < .seconds(5) ? 12 : 24
+                let rate = forward ? speed : -speed
+                if self.timeAnchor.rate != rate { self.timeAnchor = TimeAnchor(position: self.position(), date: Date(), rate: rate) }
+                if self.phase == .ready, self.wantsToPlay, heard.duration(to: .now) > .milliseconds(350) {
+                    // Short of the end, or the song would be over while it is still held.
+                    let target = min(self.position(), max(0, self.duration - 3))
+                    let near = CMTime(seconds: 0.5, preferredTimescale: 600)
+                    _ = await self.avPlayer.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: near, toleranceAfter: near)
+                    heard = .now
+                }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        }
+    }
+
+    public func endScan() {
+        guard isScanning else { return }
+        let target = position()
+        abandonScan()
+        seek(to: target)
+    }
+
+    /// Leaves the song where its sound is.
+    private func abandonScan() {
+        guard isScanning else { return }
+        scan?.cancel()
+        scan = nil
+        isScanning = false
+        isSeeking = false
+        sampleTime()
     }
 
     // MARK: - Queue editing

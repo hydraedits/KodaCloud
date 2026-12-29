@@ -37,27 +37,13 @@ struct Ticker<Line: View>: UIViewRepresentable {
 
     func makeUIView(context: Context) -> TickerLine {
         let view = TickerLine()
-        view.pace = pace
-        view.leader = pace.leader?.lines[part]
-        view.leader?.followers.add(view)
-        pace.lines[part] = view
+        view.keep(part, of: pace)
         return view
     }
 
     func updateUIView(_ view: TickerLine, context: Context) {
-        let environment = context.environment
-        view.content = { second in
-            AnyView(ZStack(alignment: .leading) {
-                line
-                if let second { line.offset(x: second) }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .environment(\.self, environment))
-        }
-        view.isAllowed = !environment.accessibilityReduceMotion
-        view.overflows = overflows
-        view.draw()
-        view.update()
+        view.show(AnyView(line.environment(\.self, context.environment)))
+        view.fit(overflows: overflows)
     }
 
     static func dismantleUIView(_ view: TickerLine, coordinator: ()) { view.stop() }
@@ -65,9 +51,8 @@ struct Ticker<Line: View>: UIViewRepresentable {
 
 final class TickerLine: UIView {
     fileprivate weak var pace: TitlePace?
-    fileprivate var content: (_ second: CGFloat?) -> AnyView = { _ in AnyView(EmptyView()) }
-    fileprivate var overflows = false
-    fileprivate var isAllowed = true
+    private var line = AnyView(EmptyView())
+    private var overflows = false
     /// The line this one is a copy of, and the copies of this one.
     fileprivate weak var leader: TickerLine?
     fileprivate let followers = NSHashTable<TickerLine>.weakObjects()
@@ -87,8 +72,33 @@ final class TickerLine: UIView {
         return (isScrolling ? host.layer.presentation() : nil)?.affineTransform().tx ?? host.transform.tx
     }
 
-    fileprivate func draw() {
-        let configuration = UIHostingConfiguration { content(width > 0 && isScrolling ? distance : nil) }.margins(.all, 0)
+    func keep(_ part: TitlePace.Part, of pace: TitlePace) {
+        self.pace = pace
+        leader = pace.leader?.lines[part]
+        leader?.followers.add(self)
+        pace.lines[part] = self
+    }
+
+    func show(_ line: AnyView) {
+        self.line = line
+        draw()
+    }
+
+    /// Whether the line is longer than its space, and so has to scroll.
+    func fit(overflows: Bool) {
+        self.overflows = overflows
+        update()
+    }
+
+    private func draw() {
+        let second = width > 0 && isScrolling ? distance : nil
+        let configuration = UIHostingConfiguration {
+            ZStack(alignment: .leading) {
+                line
+                if let second { line.offset(x: second) }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        }.margins(.all, 0)
         if let host {
             host.configuration = configuration
         } else {
@@ -123,7 +133,7 @@ final class TickerLine: UIView {
     fileprivate func update() {
         if pace?.leader != nil { return follow() }
         guard width > 0, window != nil, let pace else { return }
-        guard pace.runs, isAllowed else { return stop() }
+        guard pace.runs, !UIAccessibility.isReduceMotionEnabled else { return stop() }
         if overflows, !isScrolling {
             scroll(repeats: true)
         } else if !overflows, isScrolling {

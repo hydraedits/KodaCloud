@@ -13,6 +13,28 @@ public struct QueueItem: Identifiable, Hashable, Codable, Sendable {
     }
 }
 
+/// A song that was the current one. The same entry of the queue can be there more than once, as when
+/// the queue repeats, so it has an id of its own.
+public struct PlayedSong: Identifiable, Hashable, Sendable {
+    public let id: UUID
+    public let song: Song
+    /// The entry it was in the queue.
+    let item: UUID?
+
+    init(song: Song, item: UUID) {
+        id = UUID()
+        self.song = song
+        self.item = item
+    }
+
+    /// A play the library remembers from before.
+    public init(_ play: PlayEvent) {
+        id = play.id
+        song = play.song
+        item = nil
+    }
+}
+
 public enum RepeatMode: String, Codable, Sendable, CaseIterable {
     case off, all, one
 
