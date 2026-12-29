@@ -35,6 +35,20 @@ struct AccountTicket: Sendable {
     let selection: YouTubeAccountSelection?
 }
 
+/// Whose pages are being read: what cached ones are kept and found under.
+struct PageScope: Sendable, Hashable {
+    /// In memory: a sign-in, so not even the same profile signed in afresh sees the last one's.
+    let key: String
+    /// On disk, where a sign-in outlives the run: the profile and the channel it uses.
+    let folder: String
+    /// Goes up whenever requests start going out as someone else, so a page asked for before a
+    /// switch and answered after it is not kept as either's.
+    let epoch: Int
+
+    /// Signed-out pages, the same for every profile without an account.
+    static let publicFolder = "public"
+}
+
 /// The session `YouTubeMusic` signs requests with, and the bookkeeping that follows them.
 ///
 /// One sign-in is a *generation*: signing in again starts a new one, while Google
@@ -57,6 +71,7 @@ public actor AccountSessions {
     private var entries: [UUID: Entry] = [:]
     private var activeID: UUID?
     private var generations = 0
+    private var epoch = 0
     private let store: (any AccountCookieStore)?
     private let continuation: AsyncStream<AccountVerdict>.Continuation
 
@@ -74,8 +89,9 @@ public actor AccountSessions {
     public func activate(_ session: AccountSession) {
         if entries[session.profileID] == nil || entries[session.profileID]?.selection != session.selection {
             entries[session.profileID] = Entry(generation: nextGeneration(), cookies: session.cookies, selection: session.selection)
+            epoch += 1
         }
-        activeID = session.profileID
+        setActive(session.profileID)
     }
 
     /// A fresh sign-in for the profile: replaces whatever it had, writes it to the store,
@@ -83,18 +99,20 @@ public actor AccountSessions {
     public func signIn(_ session: AccountSession) {
         entries[session.profileID] = Entry(generation: nextGeneration(), cookies: session.cookies, selection: session.selection)
         store?.save(session.cookies, for: session.profileID)
-        activeID = session.profileID
+        epoch += 1
+        setActive(session.profileID)
     }
 
     /// Send requests signed out, for a profile on this device only.
     public func deactivate() {
-        activeID = nil
+        setActive(nil)
     }
 
     /// The profile signed out or was removed: nothing more is written for it, not even
     /// by requests still in flight. Deleting its stored cookies is the caller's.
     public func forget(_ profileID: UUID) {
         entries[profileID] = nil
+        epoch += 1
         if activeID == profileID { activeID = nil }
     }
 
@@ -126,6 +144,20 @@ public actor AccountSessions {
     var cacheScope: String {
         guard let activeID, let entry = entries[activeID] else { return "" }
         return "\(activeID.uuidString)#\(entry.generation)"
+    }
+
+    var pageScope: PageScope {
+        guard let activeID, let entry = entries[activeID] else {
+            return PageScope(key: "", folder: PageScope.publicFolder, epoch: epoch)
+        }
+        // One profile can be moved to another of the login's channels, whose pages are its own.
+        let channel = SHA1.hex(entry.selection?.datasyncId ?? "").prefix(12)
+        return PageScope(key: cacheScope, folder: "\(activeID.uuidString)-\(channel)", epoch: epoch)
+    }
+
+    private func setActive(_ id: UUID?) {
+        if activeID != id { epoch += 1 }
+        activeID = id
     }
 
     /// Fold a response's `Set-Cookie` headers into the cookies of the sign-in `ticket`
