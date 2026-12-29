@@ -4,38 +4,82 @@ import SwiftUI
 /// What can be done with a song, shared by its long-press menu and its ellipsis button.
 struct SongMenuItems: View {
     let song: Song
+    /// Under the player's ellipsis there is only so much room above it or below it, and a longer menu
+    /// scrolls: there what is used most is side by side at the top. Like is the heart beside it.
+    var isInPlayer = false
     @Environment(AppModel.self) private var model
     @Environment(Player.self) private var player
     @Environment(Library.self) private var library
 
+    @ViewBuilder private var queueItems: some View {
+        Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { player.playNext([song]) }
+        Button(isShort ? "Play Last" : "Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") { player.addToQueue([song]) }
+        if !song.isSoundCloud {
+            Button("Start Radio", systemImage: "dot.radiowaves.left.and.right") { player.startRadio(from: song) }
+        }
+    }
+
+    private var isShort: Bool { isInPlayer && !Platform.isMac }
+
+    @ViewBuilder private var shareItem: some View {
+        if song.isSoundCloud {
+            if let link = song.shareURL {
+                ShareLink(item: link) {
+                    Label("Share", systemImage: "square.and.arrow.up")
+                }
+            }
+        } else {
+            Button(isShort ? "Share" : "Share Song…", systemImage: "square.and.arrow.up") { model.share(song) }
+        }
+    }
+
     var body: some View {
+        Section { firstItems }
+        if isShort {
+            shortRest
+        } else {
+            rest
+        }
+    }
+
+    @ViewBuilder private var firstItems: some View {
+        if isShort { ControlGroup { queueItems } } else { queueItems }
+    }
+
+    @ViewBuilder private var shortRest: some View {
+        ControlGroup {
+            Button("Playlist", systemImage: "text.badge.plus") { model.addToPlaylist([song]) }
+                .accessibilityLabel("Add to Playlist")
+            if !song.isSoundCloud { DownloadMenuItem(song: song) }
+            shareItem
+        }
         Section {
-            Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { player.playNext([song]) }
-            Button("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") { player.addToQueue([song]) }
-            if !song.isSoundCloud {
-                Button("Start Radio", systemImage: "dot.radiowaves.left.and.right") { player.startRadio(from: song) }
+            PinMenuItem(pin: .song(song))
+            goToItems
+            if !song.isSoundCloud { SendToDeviceMenu(item: CloudSendItem(song: song)) }
+            NotInterestedMenu(song: song)
+        }
+    }
+
+    @ViewBuilder private var goToItems: some View {
+        if let album = song.album {
+            Button("Go to Album", systemImage: "square.stack") {
+                model.open(.album(AlbumSummary(id: album.id, title: album.title, artistLine: song.artistLine, artists: song.artists, artwork: song.artwork)))
             }
         }
+        GoToArtistItems(song: song) { model.open(.artist($0)) }
+    }
+
+    @ViewBuilder private var rest: some View {
         Section {
             let liked = library.isLiked(song)
             Button(liked ? "Remove from Liked" : "Like", systemImage: liked ? "heart.slash" : "heart") { library.toggleLike(song) }
             AddToPlaylistMenu(songs: [song])
             if !song.isSoundCloud { DownloadMenuItem(song: song) }
             PinMenuItem(pin: .song(song))
-            if let album = song.album {
-                Button("Go to Album", systemImage: "square.stack") {
-                    model.open(.album(AlbumSummary(id: album.id, title: album.title, artistLine: song.artistLine, artists: song.artists, artwork: song.artwork)))
-                }
-            }
-            GoToArtistItems(song: song) { model.open(.artist($0)) }
-            if song.isSoundCloud {
-                if let link = song.shareURL {
-                    ShareLink(item: link) {
-                        Label("Share", systemImage: "square.and.arrow.up")
-                    }
-                }
-            } else {
-                Button("Share Song…", systemImage: "square.and.arrow.up") { model.share(song) }
+            goToItems
+            shareItem
+            if !song.isSoundCloud {
                 SendToDeviceMenu(item: CloudSendItem(song: song))
             }
         }

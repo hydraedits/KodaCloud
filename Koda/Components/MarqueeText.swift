@@ -17,8 +17,11 @@ nonisolated enum Marquee {
     /// One pass over `distance`, a line's width and the gap, always longer than the start and the stop.
     struct Glide: CustomAnimation {
         let distance: CGFloat
+        /// How long the pass has been going on already.
+        var elapsed: Double = 0
 
         func animate<V: VectorArithmetic>(value: V, time: TimeInterval, context: inout AnimationContext<V>) -> V? {
+            let time = time + elapsed
             let whole = Marquee.duration(distance), speed = Double(Marquee.speed)
             guard time < whole else { return nil }
             let left = whole - time
@@ -34,6 +37,18 @@ nonisolated enum Marquee {
     }
 }
 
+/// The pass a line is on, shared by two titles that are one to the eye: whichever takes over from the
+/// other goes on from where that one was.
+@MainActor
+final class MarqueePass {
+    fileprivate var text = ""
+    fileprivate var distance: CGFloat = 0
+    fileprivate var began: Date?
+
+    /// Neither is in sight any more. The next pass begins at the start.
+    func end() { began = nil }
+}
+
 /// One line of text that, when too long for its space, scrolls sideways to show the rest and
 /// comes back round to its start, resting there between passes, as Music's player does with
 /// long titles. With Reduce Motion on it is truncated instead.
@@ -42,6 +57,7 @@ struct MarqueeText: View {
     var font: Font
     /// On its way out of sight. It scrolls on until it is, and is at its start when it comes back.
     var isStill = false
+    var pass: MarqueePass?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var textWidth: CGFloat = 0
@@ -52,6 +68,8 @@ struct MarqueeText: View {
     /// A line sent back to its start is a new one. One that was still on its way kept what was
     /// left of its motion on top of the new place, and stood far out to the right (#77).
     @State private var line = 0
+    /// When the pass this line is on began.
+    @State private var joined: Date?
     @Environment(\.displayScale) private var scale
 
     private var overflows: Bool { !reduceMotion && textWidth > boxWidth + 1 }
@@ -94,6 +112,8 @@ struct MarqueeText: View {
             .contentShape(.rect)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(text)
+            // At once: from the task it stood at its start for a moment before it went on.
+            .onChange(of: isStill) { _, still in if !still { _ = join() } }
             .task(id: ScrollKey(text: text, overflows: overflows, distance: distance, isStill: isStill)) {
                 await scroll()
             }
@@ -138,10 +158,12 @@ struct MarqueeText: View {
             // Until it has faded out.
             try? await Task.sleep(for: .seconds(0.3))
             guard !Task.isCancelled else { return }
+            joined = nil
         }
+        let left = join()
         // At its start already, it is left alone: a new line made while the player's titles are on
         // their way stood where they were going, ahead of the heart beside it.
-        if travel != 0 {
+        if left == nil, travel != 0 {
             var still = Transaction()
             still.disablesAnimations = true
             withTransaction(still) {
@@ -151,12 +173,29 @@ struct MarqueeText: View {
         }
         guard overflows, !isStill else { return }
         let distance = distance
+        if let left { try? await Task.sleep(for: .seconds(left)) }
         while !Task.isCancelled {
             try? await Task.sleep(for: .seconds(Marquee.rest))
             guard !Task.isCancelled else { return }
+            let now = Date()
+            joined = now
+            if let pass { (pass.text, pass.distance, pass.began) = (text, distance, now) }
             withAnimation(Animation(Marquee.Glide(distance: distance))) { travel += distance }
             try? await Task.sleep(for: .seconds(Marquee.duration(distance)))
         }
+    }
+}
+
+extension MarqueeText {
+    /// Goes on with the pass its other half is on, if it is on one. How much of it is left, in seconds.
+    private func join() -> Double? {
+        guard let pass, overflows, !isStill, pass.text == text, abs(pass.distance - distance) < 1, let began = pass.began else { return nil }
+        let elapsed = Date().timeIntervalSince(began), left = Marquee.duration(distance) - elapsed
+        guard elapsed >= 0, left > 0 else { return nil }
+        guard joined != began else { return left }
+        joined = began
+        withAnimation(Animation(Marquee.Glide(distance: distance, elapsed: elapsed))) { travel += distance }
+        return left
     }
 }
 
