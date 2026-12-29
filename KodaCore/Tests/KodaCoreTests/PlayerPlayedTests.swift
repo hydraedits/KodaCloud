@@ -30,6 +30,8 @@ struct PlayerPlayedTests {
         #expect(player.played.map(\.song.title) == ["1", "2"])
         player.jump(to: try #require(player.upcoming.last).id)
         #expect(player.played.map(\.song.title) == ["1", "2", "3"])
+        player.removePlayed(player.played[1].id)
+        #expect(player.played.map(\.song.title) == ["1", "3"])
         player.clearPlayed()
         #expect(player.played.isEmpty)
     }
