@@ -182,6 +182,8 @@ enum PlayerCoverZoom {
 
     fileprivate static weak var thumbnail: PlayerZoomMarker?
     fileprivate static weak var cover: PlayerZoomMarker?
+    /// The one that scrolls with the queue, in place of `cover` while it is shown.
+    fileprivate static weak var queueCover: PlayerZoomMarker?
     /// The progress and volume bars, whose touches the card leaves alone.
     static let bars = NSHashTable<UIView>.weakObjects()
 
@@ -214,6 +216,22 @@ enum PlayerCoverZoom {
         let rect = cover.convert(cover.bounds, to: view)
         let inset = (1 - cover.scale) / 2
         return rect.insetBy(dx: rect.width * inset, dy: rect.height * inset)
+    }
+
+    /// The song in the queue shows its cover, a still one, wherever the page is scrolled to.
+    fileprivate static var showsQueueCover: Bool { queueCover?.isShown == true && queueCover?.window != nil }
+
+    /// Where the closing card takes the cover from. History pulled down over the song leaves it
+    /// further down than its place at rest, and further on in the queue it is out of sight. Then it
+    /// has nowhere to come from, and appears on the way from as near as the page goes.
+    fileprivate static func closingRect(in player: UIViewController) -> (rect: CGRect, isInSight: Bool)? {
+        guard let rest = coverRect(in: player) else { return nil }
+        guard showsQueueCover, let queueCover, let view = player.viewIfLoaded, queueCover.isDescendant(of: view),
+              let list = QueueGrip.list(of: queueCover) else { return (rest, true) }
+        let rect = queueCover.convert(queueCover.bounds, to: view)
+        let page = list.convert(CGRect(x: 0, y: list.contentOffset.y, width: list.bounds.width, height: list.bounds.height - queueCover.foot), to: view)
+        if rect.minY >= page.minY, rect.maxY <= page.maxY { return (rect, true) }
+        return (CGRect(x: rect.minX, y: min(max(rect.minY, rest.minY), page.maxY - rect.height), width: rect.width, height: rect.height), false)
     }
 }
 
@@ -249,7 +267,7 @@ final class PlayerArtworkFlight {
     /// which laid a second, still cover over the moving one as soon as the card was pulled.
     @ObservationIgnored var showsSquareLoop = false
     /// The player's cover is a moving one, which a still would visibly stop.
-    private var showsMotion: Bool { fullArt != .none || showsSquareLoop }
+    private var showsMotion: Bool { fullArt != .none || showsSquareLoop && !PlayerCoverZoom.showsQueueCover }
     /// The player's background, for the closing card.
     @ObservationIgnored var palette = Palette.fallback
     @ObservationIgnored var artwork: URL? {
@@ -367,7 +385,8 @@ final class PlayerArtworkFlight {
     /// already apart from the page when the card closes up.
     func carryCover(in stage: UIView, of player: UIViewController) {
         guard !showsMotion, !UIAccessibility.isReduceMotionEnabled, let view = player.viewIfLoaded,
-              let place = PlayerCoverZoom.coverRect(in: player), let cover = makeCover(size: place.size) else { return }
+              let (place, isInSight) = PlayerCoverZoom.closingRect(in: player), isInSight,
+              let cover = makeCover(size: place.size) else { return }
         stop()
         cover.view.center = view.convert(CGPoint(x: place.midX, y: place.midY), to: stage)
         stage.addSubview(cover.view)
@@ -399,7 +418,7 @@ final class PlayerArtworkFlight {
             let width = view.bounds.width
             let top = min(view.safeAreaInsets.top + 44, width / MotionArtwork.Shape.tall.aspect - width)
             return CGRect(x: 0, y: top, width: width, height: width)
-        case .none: return showsSquareLoop ? PlayerCoverZoom.coverRect(in: player) : nil
+        case .none: return showsMotion ? PlayerCoverZoom.coverRect(in: player) : nil
         }
     }
 
@@ -409,7 +428,7 @@ final class PlayerArtworkFlight {
     func launchCover(from player: UIViewController, in carrier: UIView, leaving stage: UIView) -> Cover? {
         let loop = loopRect(in: player)
         guard let view = player.viewIfLoaded,
-              let place = loop ?? PlayerCoverZoom.coverRect(in: player) else { return nil }
+              let (place, isInSight) = loop.map({ ($0, true) }) ?? PlayerCoverZoom.closingRect(in: player) else { return nil }
         let isNew = cover == nil || !isMoving
         guard let cover = isNew ? makeCover(size: place.size) : cover else { return nil }
         if isNew { stop() }
@@ -423,7 +442,7 @@ final class PlayerArtworkFlight {
             if fullArt == .tall { cover.picture.layer.cornerRadius = 0 }
             frame = shown
         }
-        if loop == nil, let left = makeCover(size: cover.size) {
+        if loop == nil, isInSight, let left = makeCover(size: cover.size) {
             left.view.center = view.convert(CGPoint(x: place.midX, y: place.midY), to: player.presentationController?.containerView)
             stage.addSubview(left.view)
         }
@@ -438,7 +457,7 @@ final class PlayerArtworkFlight {
             UIView.animate(withDuration: 0.16, delay: 0.02, options: [.curveLinear]) { frame.alpha = 0 }
         } else if isNew {
             cover.view.alpha = 0
-            UIView.animate(withDuration: 0.08) { cover.view.alpha = 1 }
+            UIView.animate(withDuration: isInSight ? 0.08 : 0.2) { cover.view.alpha = 1 }
         }
         return cover
     }
@@ -765,9 +784,12 @@ final class PlayerArtworkFlight {
 
 /// Behind the mini-player's thumbnail, Now Playing's cover or one of its bars, to be found by.
 fileprivate final class PlayerZoomMarker: UIView {
-    enum Role { case thumbnail, cover, bar }
+    enum Role { case thumbnail, cover, queueCover, bar }
     let role: Role
     var scale: CGFloat = 1
+    /// For the queue's: whether it is the one on show, and how much of its list is under the controls.
+    var isShown = false
+    var foot: CGFloat = 0
     weak var flight: PlayerArtworkFlight?
 
     init(role: Role) {
@@ -785,6 +807,7 @@ fileprivate final class PlayerZoomMarker: UIView {
         switch role {
         case .thumbnail: PlayerCoverZoom.thumbnail = self
         case .cover: PlayerCoverZoom.cover = self
+        case .queueCover: PlayerCoverZoom.queueCover = self
         case .bar: PlayerCoverZoom.bars.add(self)
         }
     }
@@ -805,12 +828,16 @@ private struct PlayerZoomMarkerView: UIViewRepresentable {
     let role: PlayerZoomMarker.Role
     var scale: CGFloat = 1
     var flight: PlayerArtworkFlight?
+    var isShown = false
+    var foot: CGFloat = 0
 
     func makeUIView(context: Context) -> PlayerZoomMarker { PlayerZoomMarker(role: role) }
     func updateUIView(_ marker: PlayerZoomMarker, context: Context) {
         let resized = marker.scale != scale && marker.window != nil
         marker.scale = scale
         marker.flight = flight
+        marker.isShown = isShown
+        marker.foot = foot
         if resized, role == .cover { flight?.coverResized(to: scale) }
     }
 }
@@ -847,6 +874,16 @@ extension View {
     func playerZoomCover(scale: CGFloat, flight: PlayerArtworkFlight) -> some View {
         #if os(iOS)
         background { PlayerZoomMarkerView(role: .cover, scale: scale, flight: flight).allowsHitTesting(false).accessibilityHidden(true) }
+        #else
+        self
+        #endif
+    }
+
+    /// The same in the queue, where it scrolls with the song. `foot` is how much of the queue's page
+    /// the controls are over.
+    func playerZoomQueueCover(isShown: Bool, foot: CGFloat) -> some View {
+        #if os(iOS)
+        background { PlayerZoomMarkerView(role: .queueCover, isShown: isShown, foot: foot).allowsHitTesting(false).accessibilityHidden(true) }
         #else
         self
         #endif

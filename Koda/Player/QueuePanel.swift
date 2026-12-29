@@ -220,8 +220,19 @@ struct QueuePanel: View {
         GeometryReader { geometry in
             let height = geometry.size.height + page.foot
             let rows = page.headerHeight + barHeight + CGFloat(player.upcoming.count) * rowHeight
+            let rest = max(page.foot + 12, height - rows)
+            // What of the page nothing is over.
+            let shown = height - (page.isMovingRow.wrappedValue ? 0 : page.foot)
             ZStack(alignment: .top) {
                 List {
+                    if !past.isEmpty {
+                        // The heading's place. Without one it lay over the oldest song, which was
+                        // all there was to see of a short History.
+                        Color.clear
+                            .frame(height: historyHeight)
+                            .modifier(PlainRow())
+                            .accessibilityHidden(true)
+                    }
                     ForEach(past) { song in pastRow(song) }
                     page.header
                         // A new song is simply there: only the rows move up.
@@ -230,14 +241,14 @@ struct QueuePanel: View {
                         .background { QueueListFinder(scroll: scroll, isSong: true) }
                         .modifier(PlainRow())
                     bar.modifier(PlainRow())
-                    queueRows(above: past.count + 2) { isMoving in
+                    queueRows(above: Self.rows(for: past) + 2) { isMoving in
                         if isMoving { scroll.letGo() } else { scroll.cameToRest() }
                         page.isMovingRow.wrappedValue = isMoving
                     }
                     // The last song can be scrolled up clear of the controls, and under a short
                     // queue there is enough for the song playing to be at the top all the same.
                     Color.clear
-                        .frame(height: max(page.foot + 12, height - rows))
+                        .frame(height: rest)
                         .modifier(PlainRow())
                         .accessibilityHidden(true)
                 }
@@ -261,17 +272,19 @@ struct QueuePanel: View {
                     }
                 }
                 .onScrollGeometryChange(for: QueueScroll.Place.self) { [scroll, historyHeight] geometry in
-                    scroll.place(at: geometry.contentOffset.y, heading: historyHeight)
+                    scroll.place(at: geometry.contentOffset.y, heading: historyHeight,
+                                 below: geometry.contentSize.height - rest - geometry.contentOffset.y - shown)
                 } action: { _, place in
                     self.place = place
                 }
                 .mask(alignment: .top) {
-                    // Nothing shows behind the headings, and the last row fades out over the
-                    // controls, or, while they are away, over the bottom of the screen.
+                    // Nothing shows behind the headings, and the last row in sight fades out over the
+                    // controls, or, while they are away, over the bottom of the screen. The last of
+                    // the queue doesn't: nothing comes after it.
                     VStack(spacing: 0) {
                         Color.clear.frame(height: place.isPastSong ? barHeight : place.history)
                         Color.black
-                        LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 36)
+                        LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: place.below)
                         Color.clear.frame(height: page.isMovingRow.wrappedValue ? 0 : page.foot)
                     }
                 }
@@ -334,28 +347,78 @@ struct QueuePanel: View {
                 player.playNext([past.song])
                 player.next()
             }
+            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                Button("Remove", systemImage: "minus.circle", role: .destructive) { remove(past) }
+            }
+            .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { playNext(past) }
+                    .tint(.indigo)
+            }
             .contextMenu {
+                // "Play Next" is the first of a song's own.
                 SongMenuItems(song: past.song)
+                Section {
+                    Button("Remove from History", systemImage: "minus.circle", role: .destructive) { remove(past) }
+                }
             } preview: {
                 SongPreview(song: past.song)
             }
+            .accessibilityAction(named: "Play Next") { playNext(past) }
+            .accessibilityAction(named: "Remove from History") { remove(past) }
             .background { QueueListFinder(scroll: scroll) }
             .modifier(PlainRow(vertical: 6))
+    }
 
+    /// How many rows the list has for these.
+    private static func rows(for past: [PlayedSong]) -> Int { past.isEmpty ? 0 : past.count + 1 }
+
+    private func playNext(_ past: PlayedSong) {
+        guard canInteract() else { return }
+        player.playNext([past.song])
+        removals += 1
+    }
+
+    /// Out of this list only, as Clear.
+    private func remove(_ past: PlayedSong) {
+        guard canInteract() else { return }
+        var removed = removedPlays
+        if player.played.contains(where: { $0.id == past.id }) {
+            player.removePlayed(past.id)
+            // The library's play of it would be back here once the app has been started again.
+            if let play = library.history.first(where: { $0.song.id == past.song.id && $0.date >= player.began && !removed.contains($0.id) }) {
+                removed.insert(play.id)
+            }
+        } else {
+            removed.insert(past.id)
+        }
+        removedPlays = removed
+        removals += 1
+        showPast(animated: true)
+    }
+
+    /// The library's plays that were taken out of this list.
+    private var removedPlays: Set<UUID> {
+        get { Set((UserDefaults.standard.stringArray(forKey: "queueHistoryRemoved") ?? []).compactMap(UUID.init(uuidString:))) }
+        nonmutating set {
+            // Those that have dropped out of the library's own list since are no use here.
+            let known = newValue.count > 200 ? newValue.intersection(library.history.map(\.id)) : newValue
+            UserDefaults.standard.set(known.map(\.uuidString), forKey: "queueHistoryRemoved")
+        }
     }
 
     /// The last hundred songs: this session's, skipped ones too, and before those the library's plays.
-    private func showPast() {
+    private func showPast(animated: Bool = false) {
         let session = player.played.suffix(100)
         let cleared = Date(timeIntervalSince1970: clearedAt)
+        let removed = removedPlays
         let before = library.history.lazy.drop { $0.date >= player.began }
-            .prefix(while: { $0.date > cleared }).prefix(100 - session.count)
+            .prefix(while: { $0.date > cleared }).filter { !removed.contains($0.id) }.prefix(100 - session.count)
         let songs = before.reversed().map { PlayedSong($0) } + Array(session)
         guard songs.map(\.id) != past.map(\.id) else { return }
-        scroll.willChange(songsAbove: songs.count)
-        var still = Transaction()
-        still.disablesAnimations = true
-        withTransaction(still) { past = songs }
+        scroll.willChange(rowsAbove: Self.rows(for: songs))
+        var change = Transaction(animation: animated && !reduceMotion ? .smooth(duration: 0.3) : nil)
+        change.disablesAnimations = !animated
+        withTransaction(change) { past = songs }
     }
 
     private struct PlainRow: ViewModifier {

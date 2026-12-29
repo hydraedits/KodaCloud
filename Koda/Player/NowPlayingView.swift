@@ -189,6 +189,7 @@ struct NowPlayingView: View {
                     .frame(width: 64, height: 64)
                     .clipShape(.rect(cornerRadius: 8, style: .continuous))
                     .shadow(color: .black.opacity(0.25), radius: 8, y: 4)
+                    .playerZoomQueueCover(isShown: showsQueueSong, foot: foot)
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)

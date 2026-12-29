@@ -15,11 +15,23 @@ final class QueueScroll {
         var history: CGFloat = 0
         /// The song has gone off the top, and the toggles stay there.
         var isPastSong = false
+        /// How much of the queue is still to come below what is in sight, up to `fade`.
+        var below = fade
+
+        /// How far the last rows in sight fade out.
+        static let fade: CGFloat = 36
     }
 
     private weak var list: UICollectionView?
     private var sizes: NSKeyValueObservation?
-    private var songsAbove = 0
+    /// The rows before the song's: History's, with room for its heading.
+    private var rowsAbove = 0
+    /// What that is about to be, and how many rows the list has once it is. Until then the list is
+    /// still the one it was: counted ahead of it, the song was taken to be a row further down, and
+    /// History's heading flashed over it with every skip.
+    private var coming: (rowsAbove: Int, rows: Int)?
+    private var changes = 0
+    private var last = Place()
     /// How high the song's row is.
     var header: CGFloat = 0
     /// How far below the top the song is to be, until a finger scrolls the page.
@@ -30,8 +42,8 @@ final class QueueScroll {
     /// The top of the song's row in the list. The rows above it that haven't been on screen are only
     /// as high as the list supposes, so it isn't theirs added up.
     private var song: CGFloat? {
-        guard let list, list.numberOfSections > 0, songsAbove < list.numberOfItems(inSection: 0) else { return nil }
-        return list.layoutAttributesForItem(at: IndexPath(item: songsAbove, section: 0))?.frame.minY
+        guard let list, list.numberOfSections > 0, rowsAbove < list.numberOfItems(inSection: 0) else { return nil }
+        return list.layoutAttributesForItem(at: IndexPath(item: rowsAbove, section: 0))?.frame.minY
     }
 
     func attach(_ list: UICollectionView) {
@@ -47,11 +59,26 @@ final class QueueScroll {
     }
 
     /// The song stays where it is on the screen.
-    func willChange(songsAbove count: Int) {
+    func willChange(rowsAbove count: Int) {
         if wanted == nil, let list, let song { wanted = song - list.contentOffset.y }
         // With History cleared from under it there is nothing left to hold it down there.
         if count == 0 { wanted = 0 }
-        songsAbove = count
+        guard let list, list.numberOfSections > 0, isReady else { return rowsAbove = count }
+        coming = (count, list.numberOfItems(inSection: 0) + count - rowsAbove)
+        changes += 1
+        let change = changes
+        // The queue can change along with it, and then there is another number of rows.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+            guard let self, self.changes == change, self.coming != nil else { return }
+            self.arrive()
+            self.settle()
+        }
+    }
+
+    private func arrive() {
+        guard let coming else { return }
+        rowsAbove = coming.rowsAbove
+        self.coming = nil
     }
 
     /// Scrolled, by a finger or by a song that is held at the edge.
@@ -63,8 +90,13 @@ final class QueueScroll {
     }
 
     private func settle() {
-        guard let wanted, let list, list.numberOfSections > 0,
-              list.numberOfItems(inSection: 0) >= songsAbove + 2, let song else { return }
+        guard let list, list.numberOfSections > 0 else { return }
+        let rows = list.numberOfItems(inSection: 0)
+        if let coming {
+            guard rows == coming.rows else { return }
+            arrive()
+        }
+        guard let wanted, rows >= rowsAbove + 2, let song else { return }
         // Nor further down than there are songs above it: that is an empty screen.
         let offset = max(song - wanted, -list.adjustedContentInset.top)
         // Rows the list hasn't sized yet can leave it too short for that at first. It sizes them as
@@ -73,18 +105,25 @@ final class QueueScroll {
         if list.contentOffset.y != offset { list.contentOffset.y = offset }
     }
 
-    func place(at offset: CGFloat, heading: CGFloat) -> Place {
+    /// `below` is how far the end of the queue is under the last of it that can be in sight.
+    func place(at offset: CGFloat, heading: CGFloat, below: CGFloat) -> Place {
+        guard coming == nil else { return last }
         guard isReady, let song else { return Place() }
         let down = song - offset
-        return Place(history: songsAbove > 0 ? min(max(down, 0), heading) : 0, isPastSong: down <= -header)
+        last = Place(history: rowsAbove > 0 ? min(max(down, 0), heading) : 0, isPastSong: down <= -header,
+                     below: min(max(below, 0), Place.fade))
+        return last
     }
 
     /// A flick stops at the song, whichever way it comes, and it isn't left half off the screen.
     fileprivate func landing(of proposed: CGFloat) -> CGFloat {
-        guard isReady, songsAbove > 0, let list, let song else { return proposed }
-        let now = list.contentOffset.y
+        guard isReady, rowsAbove > 0, let list, let song else { return proposed }
+        let now = list.contentOffset.y, top = -list.adjustedContentInset.top
         if (now > song + 1 && proposed < song) || (now < song - 1 && proposed > song) { return song }
-        if abs(proposed - song) < header / 2 { return song }
+        // A History of a song or two is all there or not at all.
+        let isShort = song - top < header * 1.5
+        if abs(proposed - song) < (isShort ? min(header, song - top) / 2 : header / 2) { return song }
+        if isShort, proposed < song { return top }
         if proposed > song, proposed < song + header { return song + header }
         return proposed
     }
