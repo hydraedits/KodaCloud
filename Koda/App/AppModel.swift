@@ -207,6 +207,7 @@ final class AppModel {
                     }
                 }
                 queue.replace(with: songs)
+                player.isMadeUp = { $0.id.hasPrefix("ui-") }
                 player.take(queue, at: 32, playing: false)
             }
             #endif
