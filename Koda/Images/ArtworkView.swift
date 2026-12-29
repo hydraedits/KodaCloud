@@ -16,6 +16,8 @@ struct ArtworkView: View {
     var showsPlaceholder = true
     var playbackPreview = false
     var previewOnly = false
+    /// It is also drawn far smaller than the picture loaded for it, as the player's cover is over the queue.
+    var shrinks = false
 
     @Environment(\.displayScale) private var scale
     @Environment(\.colorScheme) private var colorScheme
@@ -53,9 +55,7 @@ struct ArtworkView: View {
             }
             .overlay {
                 if let shown {
-                    Image(platformImage: shown)
-                        .resizable()
-                        .scaledToFill()
+                    picture(shown)
                         // A video's thumbnail is 4:3 with the 16:9 picture letterboxed inside: enlarged
                         // to the picture's height, the bars fall outside the square instead of edging it.
                         .scaleEffect(Self.isLetterboxed(shown, url: url) ? 4.0 / 3.0 : 1)
@@ -93,8 +93,9 @@ struct ArtworkView: View {
                 image = preview
             }
             guard !previewOnly, !Task.isCancelled else { return }
-            // Between two sizes of the same picture a fade only lets the grey behind them through.
-            let fades = image != nil || ImagePipeline.shared.cachedAtAnySize(url) == nil
+            // Between two sizes of the same picture a fade only lets the grey behind them through:
+            // with each new song the cover went a quarter darker and back as its sharp one arrived.
+            let fades = !(loadedURL == url && image != nil) && ImagePipeline.shared.cachedAtAnySize(url) == nil
             let loaded = await ImagePipeline.shared.image(url, pixels: pixels)
             guard !Task.isCancelled else { return }
             withAnimation(fades ? .easeOut(duration: 0.2) : nil) {
@@ -103,6 +104,18 @@ struct ArtworkView: View {
             }
         }
         .accessibilityHidden(true)
+    }
+
+    @ViewBuilder private func picture(_ image: PlatformImage) -> some View {
+        if shrinks {
+            #if os(iOS)
+            ShrinkingImage(image: image)
+            #else
+            Image(platformImage: image).resizable().interpolation(.high).scaledToFill()
+            #endif
+        } else {
+            Image(platformImage: image).resizable().scaledToFill()
+        }
     }
 
     /// YouTube's video thumbnails (i.ytimg.com) come 4:3, with black bars above and below the picture.
@@ -115,6 +128,35 @@ struct ArtworkView: View {
         circle ? AnyInsettableShape(Circle()) : AnyInsettableShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
     }
 }
+
+#if os(iOS)
+/// A picture that stays clean at a fraction of its size.
+///
+/// Core Animation looks at four of a picture's pixels for each one on screen. At a sixth of its size
+/// that passes over most of them, and which ones changes with every frame: fine detail turned into
+/// stripes that shimmered as the cover shrank. `trilinear` has it make smaller copies and draw from
+/// the nearest. SwiftUI's own `interpolation(.high)` left about half of the stripes.
+private struct ShrinkingImage: UIViewRepresentable {
+    let image: UIImage
+
+    func makeUIView(context: Context) -> UIImageView {
+        let view = UIImageView(image: image)
+        view.contentMode = .scaleAspectFill
+        view.clipsToBounds = true
+        view.layer.minificationFilter = .trilinear
+        return view
+    }
+
+    func updateUIView(_ view: UIImageView, context: Context) {
+        if view.image !== image { view.image = image }
+    }
+
+    /// The frame it is given, never the picture's own size.
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIImageView, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions(by: .zero)
+    }
+}
+#endif
 
 /// A type-erased insettable shape, so one view can be clipped by a circle or a rounded square.
 nonisolated struct AnyInsettableShape: InsettableShape {
