@@ -707,14 +707,17 @@ private struct QueueRow: View {
         }
         .foregroundStyle(Color.primary)
         // Out of the list at the touch, before it has gone anywhere: Music lays the song on a band
-        // right across the screen, through which the songs under it are a blur.
+        // right across the screen, through which the songs under it are a blur. Only then is it made:
+        // one out of sight in every row was most of what a row cost as the page went past.
         .background {
-            Rectangle()
-                .fill(.ultraThinMaterial)
-                .overlay { Color.white.opacity(0.05) }
-                .shadow(color: .black.opacity(0.18), radius: 6)
-                .padding(EdgeInsets(top: -6, leading: -QueuePanel.margin, bottom: -6, trailing: -QueuePanel.margin))
-                .opacity(isLifted ? 1 : 0)
+            if isLifted {
+                Rectangle()
+                    .fill(.ultraThinMaterial)
+                    .overlay { Color.white.opacity(0.05) }
+                    .shadow(color: .black.opacity(0.18), radius: 6)
+                    .padding(EdgeInsets(top: -6, leading: -QueuePanel.margin, bottom: -6, trailing: -QueuePanel.margin))
+                    .transition(.opacity)
+            }
         }
         .animation(.smooth(duration: isLifted ? 0.12 : 0.2), value: isLifted)
         .sensoryFeedback(.impact(weight: .medium), trigger: isLifted) { _, lifted in lifted }

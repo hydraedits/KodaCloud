@@ -166,8 +166,12 @@ private struct FadingLine<Line: View>: View {
                 .mask {
                     HStack(spacing: 0) {
                         // Letters reach out past their line, and those that scroll away fade out
-                        // under the soft edge of the titles.
-                        Color.black.padding(.vertical, -4).padding(.leading, -MiniPlayerTitles.fade)
+                        // there, as under the soft edge of the titles in the pill itself.
+                        LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
+                            .frame(width: MiniPlayerTitles.fade)
+                            .padding(.vertical, -4)
+                            .padding(.leading, -MiniPlayerTitles.fade)
+                        Color.black.padding(.vertical, -4)
                         LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
                             .frame(width: Self.fade)
                             .padding(.vertical, -4)

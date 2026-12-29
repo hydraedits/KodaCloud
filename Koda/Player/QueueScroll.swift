@@ -166,8 +166,7 @@ final class QueueScroll {
     /// A song of the page was picked, and is about to play: the page goes to it. Left alone, the list
     /// keeps the rows in sight where they are as those before them go, and the song came to be
     /// halfway down with History over it. Music cuts to it. Here, from further on in the queue, it
-    /// comes down over its songs from just off the top, and from History the page goes up to it: only
-    /// the last of the way, as all of it went past every row there was, and each had to be made.
+    /// comes down over its songs from just off the top, and from History the page goes up to it.
     func comeToSong(glides: Bool) {
         endSlide()
         guard let list, let down, abs(down) >= 1 else { return wanted = 0 }
@@ -180,7 +179,11 @@ final class QueueScroll {
             room = header
             list.contentInset.bottom += room
         }
-        slide(from: glides ? min(max(down, -header), 2 * header) : 0, over: glides ? 0.55 : 0.1, speed: 14, waits: true) {}
+        // From History past all of its songs, as in Music, and the further the longer. A hundred of them
+        // would be a blur: no more than two pages of them go by.
+        let from = min(max(down, -header), 2 * list.bounds.height)
+        let over = 0.55 + 0.35 * min(1, max(0, from) / (2 * list.bounds.height))
+        slide(from: glides ? from : 0, over: glides ? over : 0.1, speed: 7.7 / over, waits: true) {}
         // Along with the new song, in one go.
         if !comesDown { settle() }
     }
