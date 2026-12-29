@@ -17,9 +17,13 @@ final class QueueScroll {
         var isPastSong = false
         /// How much of the queue is still to come below what is in sight, up to `fade`.
         var below = fade
+        /// How far the songs have gone up under the heading over them, up to `topFade`.
+        var above: CGFloat = 0
 
         /// How far the last rows in sight fade out.
         static let fade: CGFloat = 36
+        /// The first ones, under a heading, over less, as in Music.
+        static let topFade: CGFloat = 12
     }
 
     private weak var list: UICollectionView?
@@ -34,8 +38,17 @@ final class QueueScroll {
     private var last = Place()
     /// How high the song's row is.
     var header: CGFloat = 0
+    /// And the toggles with "Up Next".
+    var bar: CGFloat = 0
     /// How far below the top the song is to be, until a finger scrolls the page.
     private var wanted: CGFloat? = 0
+    /// The rows are closing up over one that was taken out.
+    private(set) var closesUp = false
+    private var slide: CADisplayLink?
+    /// Told where the page is when that changes without it being scrolled.
+    var moved: (Place) -> Void = { _ in }
+    private var lastBelow: CGFloat = 0
+    private var lastHeading: CGFloat = 0
     /// It has been put there: before that nothing is where it belongs.
     private var isReady = false
 
@@ -58,11 +71,27 @@ final class QueueScroll {
         settle()
     }
 
-    /// The song stays where it is on the screen.
-    func willChange(rowsAbove count: Int) {
-        if wanted == nil, let list, let song { wanted = song - list.contentOffset.y }
-        // With History cleared from under it there is nothing left to hold it down there.
-        if count == 0 { wanted = 0 }
+    /// How far below the top of the page the song is; less than nothing once it has gone off it.
+    var down: CGFloat? {
+        guard isReady, let list, let song else { return nil }
+        return song - list.contentOffset.y
+    }
+
+    /// The song stays where it is on the screen. Unless `holdsSong`: when a song is taken out by hand,
+    /// what is under it closes up, the one playing with it, as in any list.
+    func willChange(rowsAbove count: Int, holdsSong: Bool = true) {
+        if holdsSong {
+            if wanted == nil, let list, let song { wanted = song - list.contentOffset.y }
+            // With History cleared from under it there is nothing left to hold it down there.
+            if count == 0 { wanted = 0 }
+        } else {
+            closesUp = true
+            if count == 0 { (last.history, last.above) = (0, 0) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                self?.closesUp = false
+                self?.cameToRest()
+            }
+        }
         guard let list, list.numberOfSections > 0, isReady else { return rowsAbove = count }
         coming = (count, list.numberOfItems(inSection: 0) + count - rowsAbove)
         changes += 1
@@ -79,6 +108,11 @@ final class QueueScroll {
         guard let coming else { return }
         rowsAbove = coming.rowsAbove
         self.coming = nil
+        // Without this the heading of a History that has gone lay over the song.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let list = self.list else { return }
+            self.moved(self.place(at: list.contentOffset.y, heading: self.lastHeading, below: self.lastBelow))
+        }
     }
 
     /// Scrolled, by a finger or by a song that is held at the edge.
@@ -87,6 +121,54 @@ final class QueueScroll {
     /// At the song again, it stays there whatever becomes of the rows.
     func cameToRest() {
         if let list, let song, abs(song - list.contentOffset.y) < 1 { wanted = 0 }
+    }
+
+    /// Whether this place in the window is where a heading lies over the rows.
+    func isUnderHeading(_ point: CGPoint) -> Bool {
+        guard let list else { return false }
+        return list.convert(point, from: nil).y - list.contentOffset.y < (last.isPastSong ? bar : last.history)
+    }
+
+    /// As far down as the song can be and still be in sight whole, with `foot` of the page behind the controls.
+    func lowestSong(over foot: CGFloat) -> CGFloat { (list?.bounds.height ?? 0) - foot - header }
+
+    /// Back to where the page rests, at once: for when it is out of sight.
+    func returnToSong() {
+        guard let list else { return }
+        list.setContentOffset(list.contentOffset, animated: false)
+        wanted = 0
+        settle()
+    }
+
+    /// The page slides up until the song is at the top, and then `done`. As Music's does, measured
+    /// frame by frame; the list's own way there goes by the clock, and left out its first half when
+    /// the app was still busy with the alert before it.
+    func slideToSong(done: @escaping () -> Void) {
+        guard slide == nil, let list, let down, abs(down) >= 1 else { return done() }
+        wanted = nil
+        list.setContentOffset(list.contentOffset, animated: false)
+        list.isUserInteractionEnabled = false
+        var time = 0.0
+        let link = CADisplayLink(target: Ticker { [weak self] link in
+            guard let self, let list = self.list, let song = self.song else { return link.invalidate() }
+            time += min(link.targetTimestamp - link.timestamp, 1.0 / 60)
+            let left = time < 0.4 ? (1 + 24 * time) * exp(-24 * time) : 0
+            list.contentOffset.y = song - down * left
+            guard left == 0 else { return }
+            link.invalidate()
+            self.slide = nil
+            list.isUserInteractionEnabled = true
+            done()
+        }, selector: #selector(Ticker.tick))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        link.add(to: .main, forMode: .common)
+        slide = link
+    }
+
+    private final class Ticker: NSObject {
+        let action: (CADisplayLink) -> Void
+        init(_ action: @escaping (CADisplayLink) -> Void) { self.action = action }
+        @objc func tick(_ link: CADisplayLink) { action(link) }
     }
 
     private func settle() {
@@ -107,11 +189,17 @@ final class QueueScroll {
 
     /// `below` is how far the end of the queue is under the last of it that can be in sight.
     func place(at offset: CGFloat, heading: CGFloat, below: CGFloat) -> Place {
+        lastBelow = below
+        lastHeading = heading
         guard coming == nil else { return last }
         guard isReady, let song else { return Place() }
         let down = song - offset
-        last = Place(history: rowsAbove > 0 ? min(max(down, 0), heading) : 0, isPastSong: down <= -header,
-                     below: min(max(below, 0), Place.fade))
+        let history = rowsAbove > 0 ? min(max(down, 0), heading) : 0
+        let isPastSong = down <= -header
+        // Nothing fades that is where it rests, nor the song itself as History comes down over it.
+        let under = isPastSong ? -down - header : min(offset + (list?.adjustedContentInset.top ?? 0), down - heading)
+        last = Place(history: history, isPastSong: isPastSong, below: min(max(below, 0), Place.fade),
+                     above: isPastSong || history > 0 ? min(max(under, 0), Place.topFade) : 0)
         return last
     }
 
@@ -166,7 +254,7 @@ private final class QueueLanding: NSObject, UICollectionViewDelegate {
 
 /// In a row, for the list around it.
 struct QueueListFinder: UIViewRepresentable {
-    let scroll: QueueScroll
+    let scroll: QueueScroll?
     /// In the row of the song playing.
     var isSong = false
 

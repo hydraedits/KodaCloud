@@ -23,6 +23,15 @@ struct NowPlayingView: View {
     /// The queue is up and the song in its own page has taken over from the one that came up with it.
     @State private var isQueueSettled: Bool
     @State private var isMovingRow = false
+    #if os(iOS)
+    @State private var queueScroll = QueueScroll()
+    #endif
+    /// How far down its page the song was when the queue was left, with History pulled down over it.
+    @State private var songDrop: CGFloat = 0
+    /// The song was scrolled out of sight, so the cover has nowhere to come from: it fades in where
+    /// it is going.
+    @State private var coverEntrance = CoverEntrance.none
+    private enum CoverEntrance { case none, small, big }
     /// The controls and what is under them, down to the bottom of the screen.
     @State private var foot: CGFloat = 0
     @ScaledMetric(relativeTo: .title3) private var detailsHeight: CGFloat = 50
@@ -204,6 +213,15 @@ struct NowPlayingView: View {
         .accessibilityHidden(!showsQueueSong)
     }
 
+    private func queuePage(headerHeight: CGFloat) -> QueuePanel.Page {
+        #if os(iOS)
+        .init(header: AnyView(queueSong), headerHeight: headerHeight, foot: foot, isMovingRow: $isMovingRow,
+              scroll: queueScroll) { isQueueSettled = true }
+        #else
+        .init(header: AnyView(queueSong), headerHeight: headerHeight, foot: foot, isMovingRow: $isMovingRow) { isQueueSettled = true }
+        #endif
+    }
+
     private var showsQueueSong: Bool { !isWide && panel == .queue && isQueueSettled }
 
     private var panelSwap: AnyTransition {
@@ -217,6 +235,7 @@ struct NowPlayingView: View {
             let width = geometry.size.width
             let height = geometry.size.height
             let expanded = panel == .artwork
+            let isCoverBig = expanded || coverEntrance == .big
             let headerHeight = max(96, detailsHeight + 32)
             let coverSpace = max(0, height - detailsHeight - 24)
             let coverSide = min(width, coverSpace)
@@ -239,9 +258,7 @@ struct NowPlayingView: View {
                             .padding(.top, headerHeight)
                             .transition(panelSwap)
                     } else if contentPanel == .queue {
-                        QueuePanel(canInteract: { !isPanelAnimating && panel == .queue },
-                                   page: .init(header: AnyView(queueSong), headerHeight: headerHeight, foot: foot,
-                                               isMovingRow: $isMovingRow) { isQueueSettled = true })
+                        QueuePanel(canInteract: { !isPanelAnimating && panel == .queue }, page: queuePage(headerHeight: headerHeight))
                             .transition(panelSwap)
                     }
                 }
@@ -256,11 +273,11 @@ struct NowPlayingView: View {
                 .accessibilityHidden(expanded || isPanelAnimating)
 
                 Color.clear
-                    .frame(width: expanded ? coverSide : 64, height: expanded ? coverSide : 64)
+                    .frame(width: isCoverBig ? coverSide : 64, height: isCoverBig ? coverSide : 64)
                     .playerZoomCover(scale: expanded && !player.wantsToPlay ? 0.84 : 1, flight: flight)
                     .matchedGeometryEffect(id: "artwork", in: artworkSpace)
-                    .position(x: expanded ? width / 2 : 32,
-                              y: expanded ? 12 + coverSpace / 2 : headerHeight / 2)
+                    .position(x: isCoverBig ? width / 2 : 32,
+                              y: isCoverBig ? 12 + coverSpace / 2 : headerHeight / 2 + songDrop)
 
                 // One title under the cover, which sets off with it and is gone before the queue shows,
                 // and one beside the small cover, the last thing to appear and the first to go. Not
@@ -271,10 +288,10 @@ struct NowPlayingView: View {
                     .position(x: width / 2, y: height - detailsHeight / 2 - (expanded ? 0 : rise))
                 // A new song's is simply there: over the queue, which moves up by one, a fade as well
                 // was one thing too many.
-                songLines(title: .headline, byline: .subheadline, isShown: !expanded && !showsQueueSong,
+                songLines(title: .headline, byline: .subheadline, isShown: !expanded && !showsQueueSong && coverEntrance == .none,
                           fade: expanded || showsQueueSong ? nil : .easeInOut(duration: 0.17).delay(0.215), fadesBetweenSongs: false)
                     .frame(width: max(0, width - 78), height: detailsHeight)
-                    .position(x: (width + 78) / 2, y: headerHeight / 2 + (expanded ? drop : 0))
+                    .position(x: (width + 78) / 2, y: headerHeight / 2 + songDrop + (expanded ? drop : 0))
 
                 // Keep hit testing independent of the floating cover's matched transform.
                 Button { setPanel(.artwork) } label: {
@@ -414,7 +431,7 @@ struct NowPlayingView: View {
     }
 
     private var floatingArtwork: some View {
-        let big = isWide || panel == .artwork
+        let big = isWide || panel == .artwork || coverEntrance == .big
         let radius: CGFloat = big ? 18 : 8
         // The animated cover plays only at full size, as in Music, not in the lyrics and queue header.
         // Rounded by the clip below, which goes from one radius to the other as the cover grows and
@@ -435,6 +452,7 @@ struct NowPlayingView: View {
             .animation(.smooth(duration: 0.6), value: hasTallArt)
             .opacity(flight.isMoving || showsQueueSong ? 0 : 1)
             .animation(nil, value: flight.isMoving || showsQueueSong)
+            .opacity(coverEntrance == .none ? 1 : 0)
             // The visible compact placeholder owns the button's actual hit area.
             .allowsHitTesting(false)
             .accessibilityHidden(true)
@@ -544,6 +562,27 @@ struct NowPlayingView: View {
             }
             return
         }
+        #if os(iOS)
+        // The page rests at its song each time it is opened, wherever it was left, as in Music.
+        if next == .queue { queueScroll.returnToSong() }
+        // The cover that flies is put over the one in the page before it sets off.
+        if showsQueueSong, let down = queueScroll.down, abs(down) >= 1 {
+            let isInSight = down > 0 && down < queueScroll.lowestSong(over: foot)
+            var swap = Transaction()
+            swap.disablesAnimations = true
+            withTransaction(swap) {
+                isQueueSettled = false
+                songDrop = isInSight ? down : 0
+                coverEntrance = isInSight ? .none : next == .artwork ? .big : .small
+            }
+            isPanelAnimating = !reduceMotion
+            DispatchQueue.main.async {
+                guard transition == panelTransition else { return }
+                movePanel(to: next, transition: transition)
+            }
+            return
+        }
+        #endif
         movePanel(to: next, transition: transition)
     }
 
@@ -555,11 +594,18 @@ struct NowPlayingView: View {
             if next != .artwork { contentPanel = next }
             panel = next
             isPanelAtRest = false
+            coverEntrance = .none
+            // The title goes down with the page it was in.
+            if next != .artwork { songDrop = 0 }
         } completion: {
             // An interrupted animation can complete after the replacement has started.
             guard transition == panelTransition else { return }
             isPanelAnimating = false
             isPanelAtRest = true
+            songDrop = 0
+            #if os(iOS)
+            if next != .queue { queueScroll.returnToSong() }
+            #endif
             guard next == .queue else { return }
             // Not before the title has faded in.
             Task {

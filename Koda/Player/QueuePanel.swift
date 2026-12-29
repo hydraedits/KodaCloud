@@ -15,6 +15,9 @@ struct QueuePanel: View {
         /// room for the queue while one of its rows is moved.
         let foot: CGFloat
         let isMovingRow: Binding<Bool>
+        #if os(iOS)
+        let scroll: QueueScroll
+        #endif
         let scrolls: () -> Void
     }
 
@@ -32,7 +35,7 @@ struct QueuePanel: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     #if os(iOS)
-    @State private var scroll = QueueScroll()
+    private var scroll: QueueScroll? { page?.scroll }
     /// The songs above, as they were when the page last came to rest: one more is put there once
     /// the queue has gone on, not while its rows move.
     @State private var past: [PlayedSong] = []
@@ -168,8 +171,8 @@ struct QueuePanel: View {
             QueueRow(song: item.song, unavailable: player.unavailableUpcoming.contains(item.id), canMove: canInteract, rows: above..<(above + player.upcoming.count), moving: moving)
                 .frame(height: page == nil ? nil : rowHeight - 12)
                 .contentShape(.rect)
-                .onTapGesture {
-                    guard canInteract() else { return }
+                .onTapGesture(coordinateSpace: .global) { point in
+                    guard canInteract(), !isUnderHeading(point) else { return }
                     player.jump(to: item.id)
                 }
                 // The cover lines up with the toggles and the heading above.
@@ -198,6 +201,15 @@ struct QueuePanel: View {
             guard canInteract() else { return }
             player.moveUpcoming(fromOffsets: source, toOffset: destination)
         }
+    }
+
+    /// The headings at the top are drawn over the rows, which are still there for a finger.
+    private func isUnderHeading(_ point: CGPoint) -> Bool {
+        #if os(iOS)
+        scroll?.isUnderHeading(point) == true
+        #else
+        false
+        #endif
     }
 
     private var rowHeight: CGFloat { max(44, textHeight) + 12 }
@@ -238,11 +250,11 @@ struct QueuePanel: View {
                         // A new song is simply there: only the rows move up.
                         .transaction(value: player.current?.id) { $0.animation = nil }
                         .frame(height: page.headerHeight)
-                        .background { QueueListFinder(scroll: scroll, isSong: true) }
+                        .background { QueueListFinder(scroll: page.scroll, isSong: true) }
                         .modifier(PlainRow())
                     bar.modifier(PlainRow())
                     queueRows(above: Self.rows(for: past) + 2) { isMoving in
-                        if isMoving { scroll.letGo() } else { scroll.cameToRest() }
+                        if isMoving { page.scroll.letGo() } else { page.scroll.cameToRest() }
                         page.isMovingRow.wrappedValue = isMoving
                     }
                     // The last song can be scrolled up clear of the controls, and under a short
@@ -265,24 +277,25 @@ struct QueuePanel: View {
                 .transaction(value: player.isShuffled) { $0.disablesAnimations = true }
                 .onScrollPhaseChange { _, phase in
                     isScrolling = phase.isScrolling
-                    if phase == .idle { scroll.cameToRest() }
+                    if phase == .idle { page.scroll.cameToRest() }
                     if phase == .tracking || phase == .interacting {
-                        scroll.letGo()
+                        page.scroll.letGo()
                         page.scrolls()
                     }
                 }
-                .onScrollGeometryChange(for: QueueScroll.Place.self) { [scroll, historyHeight] geometry in
+                .onScrollGeometryChange(for: QueueScroll.Place.self) { [scroll = page.scroll, historyHeight] geometry in
                     scroll.place(at: geometry.contentOffset.y, heading: historyHeight,
                                  below: geometry.contentSize.height - rest - geometry.contentOffset.y - shown)
                 } action: { _, place in
                     self.place = place
                 }
                 .mask(alignment: .top) {
-                    // Nothing shows behind the headings, and the last row in sight fades out over the
-                    // controls, or, while they are away, over the bottom of the screen. The last of
+                    // Nothing shows behind the headings, under which the songs fade out as they reach
+                    // them, and the last row in sight fades out over the controls, or, while they are away, over the bottom of the screen. The last of
                     // the queue doesn't: nothing comes after it.
                     VStack(spacing: 0) {
                         Color.clear.frame(height: place.isPastSong ? barHeight : place.history)
+                        LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: place.above)
                         Color.black
                         LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: place.below)
                         Color.clear.frame(height: page.isMovingRow.wrappedValue ? 0 : page.foot)
@@ -296,11 +309,18 @@ struct QueuePanel: View {
                     pastHeading
                         .frame(height: historyHeight)
                         .offset(y: place.history - historyHeight)
+                        .transition(.offset(y: -historyHeight).combined(with: .opacity))
                 }
             }
         }
-        .onChange(of: page.headerHeight, initial: true) { _, height in scroll.header = height }
-        .onAppear { showPast() }
+        .onChange(of: page.headerHeight, initial: true) { _, height in page.scroll.header = height }
+        .onChange(of: barHeight, initial: true) { _, height in page.scroll.bar = height }
+        .onAppear {
+            page.scroll.moved = { [scroll = page.scroll] place in
+                withAnimation(scroll.closesUp && !reduceMotion ? .smooth(duration: 0.3) : nil) { self.place = place }
+            }
+            showPast()
+        }
         // Once the queue has gone on, and not under a finger.
         .task(id: PastCheck(played: player.played.last?.id, count: player.played.count, isScrolling: isScrolling)) {
             guard !isScrolling else { return }
@@ -310,11 +330,7 @@ struct QueuePanel: View {
         }
         .alert("Are you sure you want to clear your history?", isPresented: $asksToClear) {
             Button("Cancel", role: .cancel) {}
-            Button("Clear", role: .destructive) {
-                clearedAt = Date().timeIntervalSince1970
-                player.clearPlayed()
-                showPast()
-            }
+            Button("Clear", role: .destructive) { clearPast() }
         }
     }
 
@@ -342,8 +358,8 @@ struct QueuePanel: View {
             .frame(height: rowHeight - 12)
             .contentShape(.rect)
             // Now, with the rest of the queue after it.
-            .onTapGesture {
-                guard canInteract() else { return }
+            .onTapGesture(coordinateSpace: .global) { point in
+                guard canInteract(), !isUnderHeading(point) else { return }
                 player.playNext([past.song])
                 player.next()
             }
@@ -372,28 +388,43 @@ struct QueuePanel: View {
     /// How many rows the list has for these.
     private static func rows(for past: [PlayedSong]) -> Int { past.isEmpty ? 0 : past.count + 1 }
 
+    /// As in Music the queue comes up to the top in the songs' place. They are taken out of the list
+    /// only then, when they are out of sight: taken out from over the song playing, the
+    /// list drew that one afresh, and it was cut to where it belongs.
+    private func clearPast() {
+        clearedAt = Date().timeIntervalSince1970
+        player.clearPlayed()
+        guard let scroll, !reduceMotion else { return showPast() }
+        scroll.slideToSong { showPast() }
+    }
+
     private func playNext(_ past: PlayedSong) {
         guard canInteract() else { return }
-        player.playNext([past.song])
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.3)) { player.playNext([past.song]) }
         removals += 1
     }
 
     /// Out of this list only, as Clear.
     private func remove(_ past: PlayedSong) {
         guard canInteract() else { return }
-        var removed = removedPlays
-        if player.played.contains(where: { $0.id == past.id }) {
-            player.removePlayed(past.id)
-            // The library's play of it would be back here once the app has been started again.
-            if let play = library.history.first(where: { $0.song.id == past.song.id && $0.date >= player.began && !removed.contains($0.id) }) {
-                removed.insert(play.id)
+        // Its row has to go with the first change there is, and with an animation: the red button takes
+        // the row out by itself, and a list told of it otherwise took out the next one as well, up to
+        // the song playing.
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.3)) {
+            var removed = removedPlays
+            if player.played.contains(where: { $0.id == past.id }) {
+                player.removePlayed(past.id)
+                // The library's play of it would be back here once the app has been started again.
+                if let play = library.history.first(where: { $0.song.id == past.song.id && $0.date >= player.began && !removed.contains($0.id) }) {
+                    removed.insert(play.id)
+                }
+            } else {
+                removed.insert(past.id)
             }
-        } else {
-            removed.insert(past.id)
+            removedPlays = removed
+            showPast(animated: true)
         }
-        removedPlays = removed
         removals += 1
-        showPast(animated: true)
     }
 
     /// The library's plays that were taken out of this list.
@@ -415,10 +446,14 @@ struct QueuePanel: View {
             .prefix(while: { $0.date > cleared }).filter { !removed.contains($0.id) }.prefix(100 - session.count)
         let songs = before.reversed().map { PlayedSong($0) } + Array(session)
         guard songs.map(\.id) != past.map(\.id) else { return }
-        scroll.willChange(rowsAbove: Self.rows(for: songs))
+        scroll?.willChange(rowsAbove: Self.rows(for: songs), holdsSong: !animated)
         var change = Transaction(animation: animated && !reduceMotion ? .smooth(duration: 0.3) : nil)
         change.disablesAnimations = !animated
-        withTransaction(change) { past = songs }
+        withTransaction(change) {
+            past = songs
+            // The heading goes with the last of them.
+            if songs.isEmpty, animated { (place.history, place.above) = (0, 0) }
+        }
     }
 
     private struct PlainRow: ViewModifier {
