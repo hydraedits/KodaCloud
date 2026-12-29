@@ -13,6 +13,9 @@ struct SongMenuItems: View {
     @Environment(Player.self) private var player
     @Environment(Library.self) private var library
 
+    /// Says so when another version of the playing song is heard, as YouTube holds the song back.
+    private var standInNote: String? { player.current?.id == song.id ? player.currentStandIn?.note : nil }
+
     private var isPlaying: Bool { isNowPlaying || isInPlayer }
 
     @ViewBuilder private var queueItems: some View {
@@ -44,7 +47,11 @@ struct SongMenuItems: View {
     }
 
     var body: some View {
-        Section { firstItems }
+        if let standInNote {
+            Section(standInNote) { firstItems }
+        } else {
+            Section { firstItems }
+        }
         if isShort {
             shortRest
         } else {
@@ -111,6 +118,22 @@ struct PinMenuItem: View {
         let pinned = library.isPinned(pin)
         Button(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin") {
             withAnimation(.smooth) { library.togglePin(pin) }
+        }
+    }
+}
+
+/// Keeps a playlist out of Library's lists, or brings it back. Nothing is removed, here or on the
+/// account, so it is offered for the account's own playlists too. Shows only for one in the library.
+struct HidePlaylistMenuItem: View {
+    let playlist: Pin
+    @Environment(Library.self) private var library
+
+    var body: some View {
+        if library.canHide(playlist) {
+            let hidden = library.isHidden(playlist)
+            Button(hidden ? "Show in Library" : "Hide from Library", systemImage: hidden ? "eye" : "eye.slash") {
+                withAnimation(.smooth) { library.setHidden(playlist, !hidden) }
+            }
         }
     }
 }

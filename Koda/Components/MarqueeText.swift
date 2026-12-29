@@ -51,17 +51,20 @@ final class MarqueePass {
 
 /// One line of text that, when too long for its space, scrolls sideways to show the rest and
 /// comes back round to its start, resting there between passes, as Music's player does with
-/// long titles. With Reduce Motion on it is truncated instead.
+/// long titles. With Reduce Motion on it is truncated instead. An explicit song's badge stays
+/// put after the text while it scrolls.
 struct MarqueeText: View {
     let text: String
     var font: Font
+    var isExplicit = false
     /// On its way out of sight. It scrolls on until it is, and is at its start when it comes back.
     var isStill = false
     var pass: MarqueePass?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var textWidth: CGFloat = 0
-    @State private var boxWidth: CGFloat = 0
+    @State private var fullWidth: CGFloat = 0
+    @State private var badgeWidth: CGFloat = 0
     /// How far the line has gone in all, pass after pass. It is never set back at the end of one:
     /// the copy that has arrived is the line from there on.
     @State private var travel: CGFloat = 0
@@ -72,20 +75,47 @@ struct MarqueeText: View {
     @State private var joined: Date?
     @Environment(\.displayScale) private var scale
 
+    private static let badgeGap: CGFloat = 5
+
+    /// What the text may take. Worked out from the whole line, not read off the text, whose own
+    /// width depends on the answer.
+    private var boxWidth: CGFloat { max(0, fullWidth - (isExplicit ? badgeWidth + Self.badgeGap : 0)) }
+
     private var overflows: Bool { !reduceMotion && textWidth > boxWidth + 1 }
 
     /// From the line to its next copy, in whole pixels: the copy is drawn just as the line was.
     private var distance: CGFloat { ((textWidth + Marquee.gap) * scale).rounded(.up) / scale }
 
     var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Self.badgeGap) {
+            words
+            if isExplicit {
+                ExplicitBadge()
+                    .font(font)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { badgeWidth = $0 }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(.rect)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { fullWidth = $0 }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(isExplicit ? "\(text), Explicit" : text)
+        // At once: from the task it stood at its start for a moment before it went on.
+        .onChange(of: isStill) { _, still in if !still { _ = join() } }
+        .task(id: ScrollKey(text: text, overflows: overflows, distance: distance, isStill: isStill)) {
+            await scroll()
+        }
+    }
+
+    private var words: some View {
         // The truncated line sets the height and takes the width offered; it is what shows
         // when the text fits.
         Text(text)
             .font(font)
             .lineLimit(1)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            // Only as wide as its words when they fit, so the badge comes right after them.
+            .frame(maxWidth: isExplicit && !overflows ? nil : .infinity, alignment: .leading)
             .opacity(overflows ? 0 : 1)
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { boxWidth = $0 }
             .background {
                 Text(text)
                     .font(font)
@@ -108,14 +138,6 @@ struct MarqueeText: View {
                     // the queue's small cover, which then took no taps.
                     .allowsHitTesting(false)
                 }
-            }
-            .contentShape(.rect)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(text)
-            // At once: from the task it stood at its start for a moment before it went on.
-            .onChange(of: isStill) { _, still in if !still { _ = join() } }
-            .task(id: ScrollKey(text: text, overflows: overflows, distance: distance, isStill: isStill)) {
-                await scroll()
             }
     }
 

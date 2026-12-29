@@ -24,7 +24,7 @@ struct SongRow: View {
             HStack(spacing: 12) {
                 leading
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(song.title)
+                    ExplicitTitle(song)
                         .font(.scaled(.body))
                         .foregroundStyle(isCurrent ? Color.accentColor : .primary)
                         .lineLimit(1)
@@ -106,11 +106,19 @@ struct RowButtonStyle: ButtonStyle {
 
 extension View {
     /// The song's menu at a long press, with its card over it.
-    func songMenu(_ song: Song) -> some View {
-        contextMenu {
+    func songMenu(_ song: Song) -> some View { modifier(SongMenu(song: song)) }
+}
+
+private struct SongMenu: ViewModifier {
+    let song: Song
+    @Environment(ExplicitMarks.self) private var marks: ExplicitMarks?
+
+    func body(content: Content) -> some View {
+        content.contextMenu {
             SongMenuItems(song: song)
         } preview: {
-            SongPreview(song: song)
+            // Drawn apart from the page, it doesn't have what the page's views share.
+            SongPreview(song: song).environment(marks)
         }
     }
 }
@@ -121,7 +129,7 @@ struct SongPreview: View {
     var opens = false
 
     var body: some View {
-        MenuCard(title: song.title, subtitle: song.artistLine, artwork: song.artwork, opens: opens)
+        MenuCard(title: ExplicitTitle(song), subtitle: song.artistLine, artwork: song.artwork, opens: opens)
     }
 }
 
@@ -129,7 +137,7 @@ struct SongPreview: View {
 /// With the cover large instead, the menu under it had no room and had to be scrolled. A long name
 /// goes on over more lines: this is where to read what the row or the mini-player cut short.
 struct MenuCard: View {
-    let title: String
+    let title: ExplicitTitle
     let subtitle: String?
     let artwork: Artwork?
     var isArtist = false
@@ -140,7 +148,7 @@ struct MenuCard: View {
         HStack(spacing: 12) {
             ArtworkView(artwork: artwork, size: 72, cornerRadius: 10, circle: isArtist)
             VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.scaled(.subheadline).weight(.semibold))
+                title.wrapped(badge: .scaled(.caption)).font(.scaled(.subheadline).weight(.semibold))
                 if let subtitle, !subtitle.isEmpty {
                     Text(subtitle).font(.scaled(.footnote)).foregroundStyle(.secondary)
                 }
