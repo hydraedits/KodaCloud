@@ -837,11 +837,12 @@ private struct MacStoragePane: View {
                 .disabled((cacheBytes ?? 0) == 0)
             }
         }
-        MacSettingsGroup(title: "Artwork") {
+        MacSettingsGroup(title: "Artwork and pages") {
             MacSettingsRow(title: "Used", detail: byteText(artworkBytes)) {
                 Button("Clear") {
                     Task {
                         await ImagePipeline.shared.clear()
+                        await app.music.clearSavedPages()
                         await measure()
                     }
                 }
@@ -857,7 +858,7 @@ private struct MacStoragePane: View {
     }
 
     private func measure() async {
-        let artwork = await ImagePipeline.shared.diskUsage()
+        let artwork = await ImagePipeline.shared.diskUsage() + app.music.savedPagesSize()
         let store = downloads.store
         let audio = await Task.detached { store.cacheBytes }.value
         artworkBytes = Int64(artwork)

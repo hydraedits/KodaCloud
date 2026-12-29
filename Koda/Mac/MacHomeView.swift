@@ -95,7 +95,7 @@ struct MacHomeView: View {
                     ForEach(Array(songs.enumerated()), id: \.element.id) { index, song in
                         Button { player.play(songs, startAt: index) } label: {
                             MacCoverCard(artwork: song.artwork, title: song.title, subtitle: song.artistLine,
-                                         onPlay: { player.play(songs, startAt: index) })
+                                         onPlay: { player.play(songs, startAt: index) }, song: song)
                         }
                         .buttonStyle(.plain)
                         .contextMenu { SongMenuItems(song: song) }
@@ -109,25 +109,13 @@ struct MacHomeView: View {
             }
         }
 
-        let jump = JumpBackIn.items(in: library)
-        if jump.count >= 2 {
-            MacShelf(title: "Jump back in") {
-                ForEach(jump) { item in
-                    NavigationLink(value: JumpBackIn.route(item)) {
-                        MacCoverCard(title: JumpBackIn.title(item), subtitle: JumpBackIn.subtitle(item)) {
-                            JumpBackIn.cover(item, size: MacMetrics.card)
-                        }
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
+        SongsForYouShelf(songs: model.songsForYou.songs)
         if !library.recent.isEmpty {
             MacShelf(title: "Recently played", seeAll: .songs(title: "Recently Played", source: .recent)) {
                 ForEach(Array(library.recent.prefix(16).enumerated()), id: \.element.id) { index, song in
                     Button { player.play(Array(library.recent.prefix(50)), startAt: index) } label: {
                         MacCoverCard(artwork: song.artwork, title: song.title, subtitle: song.artistLine,
-                                     onPlay: { player.play(Array(library.recent.prefix(50)), startAt: index) })
+                                     onPlay: { player.play(Array(library.recent.prefix(50)), startAt: index) }, song: song)
                     }
                     .buttonStyle(.plain)
                     .contextMenu { SongMenuItems(song: song) }
@@ -155,7 +143,7 @@ struct MacHomeView: View {
                 ForEach(Array(model.forgotten.enumerated()), id: \.element.id) { index, song in
                     Button { player.play(model.forgotten, startAt: index) } label: {
                         MacCoverCard(artwork: song.artwork, title: song.title, subtitle: song.artistLine,
-                                     onPlay: { player.play(model.forgotten, startAt: index) })
+                                     onPlay: { player.play(model.forgotten, startAt: index) }, song: song)
                     }
                     .buttonStyle(.plain)
                     .contextMenu { SongMenuItems(song: song) }

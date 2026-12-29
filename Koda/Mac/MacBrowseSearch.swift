@@ -276,7 +276,7 @@ private struct MacTopResult: View {
                 ArtworkView(artwork: item.artwork, size: CGFloat(112).scaled, cornerRadius: 10)
             }
             VStack(alignment: .leading, spacing: 4) {
-                Text(item.title).font(.scaled(.title).bold()).lineLimit(2)
+                ExplicitTitle(item).font(.scaled(.title).bold()).lineLimit(2)
                 Text(kind).font(.scaled(.callout)).foregroundStyle(.secondary).lineLimit(1)
             }
         }
@@ -318,6 +318,9 @@ struct MacLibraryGrid: View {
     var body: some View {
         MacPage(spacing: 24) {
             MacPageTitle(title: title, subtitle: "Library") {
+                if kind == .playlists, !library.hiddenAdditions.isEmpty {
+                    NavigationLink("Hidden Playlists", value: Route.hiddenPlaylists)
+                }
                 Picker("Sort By", selection: $sort) {
                     ForEach(LibrarySort.allCases) { Text($0.title).tag($0) }
                 }
@@ -331,13 +334,13 @@ struct MacLibraryGrid: View {
                     MacGrid(items: sortedAlbums) { album, side in MacItemCard(item: .album(album), width: side) }
                 }
             case .playlists:
-                if library.playlists.isEmpty && library.userPlaylists.isEmpty {
+                if library.visiblePlaylists.isEmpty && library.visibleUserPlaylists.isEmpty {
                     empty("No Playlists", "music.note.list", "Make one with New Playlist in the sidebar, or add playlists with the + button on their pages.")
                 } else {
-                    if !library.userPlaylists.isEmpty || !library.accountPlaylists.isEmpty {
+                    if !library.visibleUserPlaylists.isEmpty || !library.accountPlaylists.isEmpty {
                         MacSectionTitle(title: "Your Playlists")
                             .padding(.horizontal, MacMetrics.gutter)
-                        if !library.userPlaylists.isEmpty {
+                        if !library.visibleUserPlaylists.isEmpty {
                             MacGrid(items: sortedUserPlaylists) { playlist, side in
                                 NavigationLink(value: Route.userPlaylist(playlist.id)) {
                                     MacCoverCard(title: playlist.name,
@@ -348,6 +351,10 @@ struct MacLibraryGrid: View {
                                     }
                                 }
                                 .buttonStyle(.plain)
+                                .contextMenu {
+                                    PinMenuItem(pin: .userPlaylist(playlist.id))
+                                    HidePlaylistMenuItem(playlist: .userPlaylist(playlist.id))
+                                }
                             }
                         }
                         // The account's own playlists on YouTube Music are the listener's too.
@@ -360,7 +367,7 @@ struct MacLibraryGrid: View {
                     if !library.savedPlaylists.isEmpty {
                         MacSectionTitle(title: "Saved Playlists")
                             .padding(.horizontal, MacMetrics.gutter)
-                            .padding(.top, library.userPlaylists.isEmpty && library.accountPlaylists.isEmpty ? 0 : 12)
+                            .padding(.top, library.visibleUserPlaylists.isEmpty && library.accountPlaylists.isEmpty ? 0 : 12)
                         MacGrid(items: sorted(library.savedPlaylists)) { playlist, side in MacItemCard(item: .playlist(playlist), width: side) }
                     }
                 }
@@ -400,8 +407,8 @@ struct MacLibraryGrid: View {
 
     private var sortedUserPlaylists: [UserPlaylist] {
         switch sort {
-        case .recent: library.userPlaylists.sorted { $0.modified > $1.modified }
-        case .title, .artist: library.userPlaylists.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        case .recent: library.visibleUserPlaylists.sorted { $0.modified > $1.modified }
+        case .title, .artist: library.visibleUserPlaylists.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         }
     }
 

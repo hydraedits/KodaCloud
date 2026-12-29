@@ -90,6 +90,10 @@ struct MacCoverCard<Cover: View>: View {
     var width: CGFloat = MacMetrics.card
     var circle = false
     var onPlay: (() -> Void)?
+    /// An explicit song or album has the badge after its title.
+    var isExplicit: Bool?
+    /// The song the card is for, whose badge may be found after the card is drawn.
+    var song: Song?
     @ViewBuilder var cover: () -> Cover
     @State private var hovering = false
     @Environment(\.snowSettles) private var snowSettles
@@ -118,7 +122,7 @@ struct MacCoverCard<Cover: View>: View {
                 .snowLedge(cornerRadius: 10, when: snowSettles && !circle && !hovering)
                 .scaleEffect(hovering ? 1.02 : 1)
             VStack(alignment: circle ? .center : .leading, spacing: 1) {
-                Text(title)
+                ExplicitTitle(title, isExplicit: isExplicit, song: song)
                     .font(.scaled(.callout).weight(.medium))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
@@ -140,8 +144,9 @@ struct MacCoverCard<Cover: View>: View {
 }
 
 extension MacCoverCard where Cover == ArtworkView {
-    init(artwork: Artwork?, title: String, subtitle: String?, width: CGFloat = MacMetrics.card, circle: Bool = false, onPlay: (() -> Void)? = nil) {
-        self.init(title: title, subtitle: subtitle, width: width, circle: circle, onPlay: onPlay) {
+    init(artwork: Artwork?, title: String, subtitle: String?, width: CGFloat = MacMetrics.card, circle: Bool = false, onPlay: (() -> Void)? = nil,
+         isExplicit: Bool? = nil, song: Song? = nil) {
+        self.init(title: title, subtitle: subtitle, width: width, circle: circle, onPlay: onPlay, isExplicit: isExplicit, song: song) {
             ArtworkView(artwork: artwork, size: width, cornerRadius: circle ? 0 : 10, circle: circle)
         }
     }
@@ -160,14 +165,14 @@ struct MacItemCard: View {
         case .song(let song):
             Button { player.startRadio(from: song) } label: {
                 MacCoverCard(artwork: song.artwork, title: song.title, subtitle: song.artistLine, width: width,
-                             onPlay: { player.startRadio(from: song) })
+                             onPlay: { player.startRadio(from: song) }, song: song)
             }
             .buttonStyle(.plain)
             .contextMenu { SongMenuItems(song: song) }
         case .album(let album):
             NavigationLink(value: Route.album(album)) {
                 MacCoverCard(artwork: album.artwork, title: album.title, subtitle: album.cardSubtitle, width: width,
-                             onPlay: { app.playCollection(.album(album)) })
+                             onPlay: { app.playCollection(.album(album)) }, isExplicit: album.isExplicit)
             }
             .buttonStyle(.plain)
             .contextMenu { PinMenuItem(pin: .album(album)) }
@@ -177,7 +182,10 @@ struct MacItemCard: View {
                              onPlay: { app.playCollection(.playlist(playlist)) })
             }
             .buttonStyle(.plain)
-            .contextMenu { PinMenuItem(pin: .playlist(playlist)) }
+            .contextMenu {
+                PinMenuItem(pin: .playlist(playlist))
+                HidePlaylistMenuItem(playlist: .playlist(playlist))
+            }
         case .artist(let artist):
             MacArtistCard(artist: artist, width: width * 0.88)
         }
@@ -347,6 +355,7 @@ struct MacGrid<Item: Identifiable, Cell: View>: View {
 struct MacCollectionHeader<Cover: View, Actions: View>: View {
     var kind: String?
     let title: String
+    var isExplicit: Bool?
     var byline: String?
     var bylineArtists: [ArtistRef] = []
     var openArtist: (ArtistSummary) -> Void = { _ in }
@@ -386,7 +395,7 @@ struct MacCollectionHeader<Cover: View, Actions: View>: View {
                         .textCase(.uppercase)
                         .padding(.bottom, 4)
                 }
-                Text(title)
+                Text.pageTitle(title, isExplicit: isExplicit, badge: .scaled(.title3))
                     .font(.scaledSystem(size: width < 620 ? 24 : 32, weight: .bold))
                     .lineLimit(2)
                     .minimumScaleFactor(0.7)
@@ -585,7 +594,7 @@ private struct MacTrackRow: View {
         HStack(spacing: 14) {
             leading
             HStack(spacing: 6) {
-                Text(song.title)
+                ExplicitTitle(song)
                     .foregroundStyle(isCurrent ? Color.accentColor : .primary)
                     .fontWeight(isCurrent ? .semibold : .regular)
                     .lineLimit(1)
@@ -742,7 +751,7 @@ struct MacSongTile: View {
                         }
                     }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(song.title)
+                    ExplicitTitle(song)
                         .font(.scaled(.callout).weight(.medium))
                         .foregroundStyle(isCurrent ? Color.accentColor : .primary)
                     Text(song.artistLine)
