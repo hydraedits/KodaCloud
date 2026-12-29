@@ -149,8 +149,9 @@ Block the main thread for 0.35 s every 0.45 s from a temporary timer, relaunch, 
 - Watch a long title in Now Playing for two whole passes. It comes to rest without a jump, and its left edge is faded only while text is passing it.
 - In Video, search, open a result, come back and let the bar shrink and grow: Search stays blue and every tab keeps its icon.
 - Scroll down the queue and pick a song, then again from the very end, and from History: the page goes smoothly to the song at the top each time, with "Up Next" where it always is and no History over it. Press Next a few times with the queue scrolled down: the app stays open.
-- Pull far up into a long History and pick a song: it changes, the page goes the last of the way down to it without stuttering, and "History" goes off the top with the songs.
+- Pull far up into a long History and pick a song: it changes, the page scrolls all the way down to it, past the songs, without stuttering, and "History" goes off the top with the songs.
 - Hold the second song of the queue by its lines and move it slowly over the first and on over "Up Next": it stops at the first place and doesn't flicker or buzz.
 - Open the ellipsis over the big cover, over the queue and over the lyrics: all of the menu shows at once, without scrolling. It has no Play Next, Play Last or Pin, and neither has the menu under the mini-player when it is held.
 - At the end of a long queue, of one of eight songs and of one of five, pull up slowly and hold, then flick: the songs stretch with the finger, stay there, and spring back once, without jumping.
+- Hold the mini-player while a long title scrolls: its left edge stays soft beside the cover as the menu comes and goes.
 - With a long title scrolling beside the small cover, go to the big cover, and to the lyrics: the small title goes on as it was until it is gone, and the big one begins at its start.
