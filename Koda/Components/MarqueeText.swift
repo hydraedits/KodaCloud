@@ -86,8 +86,12 @@ struct MarqueeText: View {
                     .modifier(Travel(travel: travel, distance: distance, width: boxWidth))
                     .id(line)
                     .accessibilityHidden(true)
+                    // Clipped to its space, the line can still be touched where it has gone: over
+                    // the queue's small cover, which then took no taps.
+                    .allowsHitTesting(false)
                 }
             }
+            .contentShape(.rect)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(text)
             .task(id: ScrollKey(text: text, overflows: overflows, distance: distance, isStill: isStill)) {
