@@ -282,11 +282,13 @@ final class PlayerZoomUITests: XCTestCase {
                   withVelocity: 1500, thenHoldForDuration: 0.3)
         Thread.sleep(forTimeInterval: 1)
         XCTAssertFalse(second.exists && second.isHittable, "The queue did not scroll")
-        let picked = app.staticTexts["Queued 10"].firstMatch
+        // How far the queue coasts differs, so one that is well in sight now is picked.
+        let top = try XCTUnwrap((5...16).first { app.staticTexts["Queued \($0)"].firstMatch.isHittable })
+        let picked = app.staticTexts["Queued \(top + 2)"].firstMatch
         XCTAssertTrue(picked.isHittable)
         picked.tap()
         // It is the song at the top now, and the next one is where the first one was.
-        let next = app.staticTexts["Queued 11"].firstMatch
+        let next = app.staticTexts["Queued \(top + 3)"].firstMatch
         Thread.sleep(forTimeInterval: 0.8)
         XCTAssertTrue(next.exists)
         XCTAssertEqual(next.frame.midY, rest, accuracy: 1)
