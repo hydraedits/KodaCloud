@@ -21,6 +21,8 @@ public struct ResolvedStream: Sendable, Equatable {
     /// The same recording served as a single MP4 containing both picture and audio.
     /// AVPlayer can play it directly, but the AAC-only segment index does not apply.
     var containsVideo = false
+    /// What its uploader called it. Search can show the song's name in place of it.
+    var title: String? = nil
     /// Per-playback, in-memory playlist. Never stored in the resolver cache.
     var indexedPlaylist: String? = nil
 
@@ -60,6 +62,8 @@ actor StreamResolver {
     private var inFlight: [String: Task<Choices, Error>] = [:]
     private var videoCache: [String: VideoStream] = [:]
     private var downloadCache: [String: VideoDownloadOptions] = [:]
+    /// Lengths YouTube gave along with a refusal to play, to find the recording elsewhere.
+    private var refusedLengths: [String: TimeInterval] = [:]
 
     init(api: InnerTube, identity: VisitorIdentity) {
         self.api = api
@@ -209,7 +213,7 @@ actor StreamResolver {
         let status = root["playabilityStatus"]["status"].string ?? ""
         if status == "LOGIN_REQUIRED" { return nil }
         if !status.isEmpty, status != "OK" {
-            throw MusicError.unplayable(root["playabilityStatus"]["reason"].nonEmpty)
+            throw Self.refusal(root["playabilityStatus"]["reason"].nonEmpty)
         }
         guard let url = root["streamingData"]["hlsManifestUrl"].string.flatMap(URL.init(string:)) else { return nil }
         let expires = root["streamingData"]["expiresInSeconds"].double.map { Date().addingTimeInterval($0) }
@@ -244,7 +248,7 @@ actor StreamResolver {
         let status = root["playabilityStatus"]["status"].string ?? ""
         if status == "LOGIN_REQUIRED" { return nil }
         if !status.isEmpty, status != "OK" {
-            throw MusicError.unplayable(root["playabilityStatus"]["reason"].nonEmpty)
+            throw Self.refusal(root["playabilityStatus"]["reason"].nonEmpty)
         }
         guard root["streamingData"].exists else { return nil }
         if root["videoDetails"]["isLive"].bool == true { throw MusicError.unplayable("A live stream can't be downloaded.") }
@@ -262,6 +266,8 @@ actor StreamResolver {
             _ = await identity.replace(token)
         }
     }
+
+    func refusedLength(_ videoId: String) -> TimeInterval? { refusedLengths[videoId] }
 
     private func fetch(_ videoId: String) async throws -> Choices {
         guard let token = await identity.current() else { throw MusicError.network }
@@ -288,7 +294,8 @@ actor StreamResolver {
         let status = root["playabilityStatus"]["status"].string ?? ""
         if status == "LOGIN_REQUIRED" { return .refused }
         if !status.isEmpty, status != "OK" {
-            throw MusicError.unplayable(root["playabilityStatus"]["reason"].nonEmpty)
+            refusedLengths[videoId] = root["videoDetails"]["lengthSeconds"].double
+            throw Self.refusal(root["playabilityStatus"]["reason"].nonEmpty)
         }
         // OK without streamingData is the bot check's other signature.
         guard root["streamingData"].exists else { return .refused }
@@ -303,6 +310,12 @@ actor StreamResolver {
         case .none: break
         }
         return .stream(choices)
+    }
+
+    /// YouTube also answers this way, for every video alike, when a device has asked too much:
+    /// "This content isn't available, try again later." That is no verdict on the video.
+    static func refusal(_ reason: String?) -> MusicError {
+        reason?.localizedCaseInsensitiveContains("try again later") == true ? .rateLimited : .unplayable(reason)
     }
 
     /// Checked before LOGIN_REQUIRED is read as the bot check, which shares that status.
@@ -404,7 +417,8 @@ actor StreamResolver {
             duration: durationMs.map { $0 / 1000 } ?? root["videoDetails"]["lengthSeconds"].double,
             loudnessDb: best["loudnessDb"].double,
             expiresAt: expire,
-            isDataSaver: quality == .dataSaver)
+            isDataSaver: quality == .dataSaver,
+            title: root["videoDetails"]["title"].nonEmpty)
     }
 
     private static func nonce(_ length: Int) -> String {

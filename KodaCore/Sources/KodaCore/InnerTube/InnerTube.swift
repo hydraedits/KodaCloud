@@ -44,8 +44,10 @@ struct InnerTube: Sendable {
         static let web = Site(origin: "https://www.youtube.com", clientName: "WEB", clientId: "1", version: Clients.webVersion)
     }
 
-    func music(_ endpoint: String, _ payload: [String: Any], signing: Signing = .ifSignedIn) async throws -> JSON {
-        try await call(.music, endpoint, payload, signing: signing)
+    /// `quiet` is for work nobody is waiting on: it gives way to everything else, and isn't sent
+    /// at all in Low Data Mode.
+    func music(_ endpoint: String, _ payload: [String: Any], signing: Signing = .ifSignedIn, quiet: Bool = false) async throws -> JSON {
+        try await call(.music, endpoint, payload, signing: signing, quiet: quiet)
     }
 
     /// A WEB call on www.youtube.com: video feeds, search, watch pages and channels. Signed in, it
@@ -63,7 +65,7 @@ struct InnerTube: Sendable {
         return try await call(.music, "player", payload, signing: .required)
     }
 
-    private func call(_ site: Site, _ endpoint: String, _ payload: [String: Any], signing: Signing) async throws -> JSON {
+    private func call(_ site: Site, _ endpoint: String, _ payload: [String: Any], signing: Signing, quiet: Bool = false) async throws -> JSON {
         let ticket: AccountTicket?
         if signing == .anonymous { ticket = nil } else { ticket = await accounts.ticket() }
         if signing == .required, ticket?.cookies.sapisid == nil { throw MusicError.signedOut }
@@ -79,6 +81,10 @@ struct InnerTube: Sendable {
         var request = URLRequest(url: URL(string: "\(site.origin)/youtubei/v1/\(endpoint)?prettyPrint=false")!)
         request.httpMethod = "POST"
         request.timeoutInterval = 20
+        if quiet {
+            request.networkServiceType = .background
+            request.allowsConstrainedNetworkAccess = false
+        }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(Clients.browserUserAgent, forHTTPHeaderField: "User-Agent")
@@ -150,12 +156,17 @@ public final class YouTubeMusic: Sendable {
     let api: InnerTube
     let streams: StreamResolver
     let pages = PageCache()
+    /// Pages as last seen, on disk; nil keeps none (tests, trial sign-ins).
+    let savedPages: PageStore?
+    /// What plays for songs YouTube holds back.
+    let standIns: StandIns
     /// The session requests are signed with; the app activates and clears it.
     public let accounts: AccountSessions
     /// What history `/player` calls carry; see PlaybackHistory.swift.
     let signatures: PlayerSignatureTimestamp
 
-    public convenience init(defaultsSuite: String? = nil, accounts: AccountSessions = AccountSessions()) {
+    /// `pagesDirectory`: where albums, artists, playlists and categories are kept between launches.
+    public convenience init(defaultsSuite: String? = nil, accounts: AccountSessions = AccountSessions(), pagesDirectory: URL? = nil) {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 20
         config.httpMaximumConnectionsPerHost = 6
@@ -166,22 +177,94 @@ public final class YouTubeMusic: Sendable {
         config.httpCookieStorage = nil
         config.httpShouldSetCookies = false
         config.httpCookieAcceptPolicy = .never
-        self.init(session: URLSession(configuration: config), defaultsSuite: defaultsSuite, accounts: accounts)
+        self.init(session: URLSession(configuration: config), defaultsSuite: defaultsSuite, accounts: accounts, pagesDirectory: pagesDirectory)
     }
 
-    init(session: URLSession, defaultsSuite: String? = nil, accounts: AccountSessions = AccountSessions()) {
+    init(session: URLSession, defaultsSuite: String? = nil, accounts: AccountSessions = AccountSessions(), pagesDirectory: URL? = nil) {
         let identity = VisitorIdentity(session: session, suite: defaultsSuite)
         self.accounts = accounts
+        savedPages = pagesDirectory.map { PageStore(directory: $0) }
         api = InnerTube(session: session, identity: identity, accounts: accounts)
         streams = StreamResolver(api: api, identity: identity)
+        standIns = StandIns(suite: defaultsSuite)
         signatures = PlayerSignatureTimestamp(session: session, suite: defaultsSuite)
     }
 
     /// A cached page, kept per profile: signed in, pages carry the account's state
     /// (saved, subscribed), so one profile's are never shown to another.
-    func page<T: Sendable>(_ key: String, load: @Sendable () async throws -> T) async throws -> T {
-        let scope = await accounts.cacheScope
-        return try await pages.value(scope + "|" + key, load: load)
+    func page<T: Sendable>(_ key: String, load: @escaping @Sendable () async throws -> T) async throws -> T {
+        let scope = await accounts.pageScope
+        return try await pages.value(scope.key + "|" + key, epoch: scope.epoch, load: load) { [accounts] _ in
+            await accounts.pageScope == scope
+        }
+    }
+
+    /// The same for a page also kept on disk, for `known` to show the next time it is opened.
+    /// `saves` off keeps it in memory only.
+    private func page<T>(_ key: PageKey<T>, saves: Bool = true, load: @escaping @Sendable () async throws -> T) async throws -> T {
+        if let known = await known(key), known.isFresh { return known.page }
+        let scope = await accounts.pageScope
+        let removals = await savedPages?.removals ?? 0
+        return try await pages.value(scope.key + "|" + key.name, epoch: scope.epoch, load: load) { [accounts, savedPages] page in
+            guard await accounts.pageScope == scope else { return false }
+            if saves, let savedPages {
+                // Written behind the page, which doesn't wait for it.
+                Task.detached(priority: .utility) {
+                    await savedPages.save(page, key.name, in: scope.folder, unlessRemovedSince: removals)
+                }
+            }
+            return true
+        }
+    }
+
+    /// A page as it was last seen here, however long ago, without asking YouTube: shown at once
+    /// while `album(_:)` and the others ask again behind it. Only ever the active account's own.
+    public func known<T>(_ key: PageKey<T>) async -> KnownPage<T>? {
+        let scope = await accounts.pageScope
+        let name = scope.key + "|" + key.name
+        if let held: KnownPage<T> = await pages.known(name) { return held }
+        guard let savedPages, let saved = savedPages.load(T.self, key.name, in: scope.folder),
+              await accounts.pageScope == scope else { return nil }
+        await pages.keep(saved.page, name, date: saved.date)
+        return await pages.known(name)
+    }
+
+    /// The profile signed out, or signed in as someone else: none of its pages stay.
+    public func forgetPages(of profile: UUID) async {
+        await pages.remove(startingWith: profile.uuidString)
+        await savedPages?.remove(foldersStartingWith: profile.uuidString)
+    }
+
+    /// Bytes of pages kept on disk.
+    public func savedPagesSize() async -> Int { await savedPages?.size() ?? 0 }
+
+    /// Forget every page, in memory and on disk, for the storage settings.
+    public func clearSavedPages() async {
+        await pages.removeAll()
+        await savedPages?.removeAll()
+    }
+
+    /// Forget every search's results, in memory and on disk, when the search history is cleared.
+    public func forgetSearches() async {
+        await pages.remove(containing: "|" + PageStore.searches)
+        await savedPages?.removeSearches()
+    }
+
+    /// Forget one search's results, whatever it was narrowed to.
+    public func forgetSearch(_ query: String) async {
+        for filter in SearchFilter.allCases {
+            let name = PageKey.search(query, filter: filter).name
+            await pages.remove(endingWith: "|" + name)
+            await savedPages?.remove(name)
+        }
+    }
+
+    /// A playlist changed or went: its page as it was would show the edit undone.
+    func forgetPlaylist(_ id: String) async {
+        for name in [PageKey.playlist(id).name, PageKey.playlist("VL" + id).name] {
+            await pages.remove(endingWith: "|" + name)
+            await savedPages?.remove(name)
+        }
     }
 
     // MARK: Browse
@@ -250,7 +333,7 @@ public final class YouTubeMusic: Sendable {
     }
 
     public func mood(_ mood: Mood) async throws -> ShelfPage {
-        try await page("mood|\(mood.browseId)|\(mood.params ?? "")") { [api] in
+        try await page(.mood(mood)) { [api] in
             var payload: [String: Any] = ["browseId": mood.browseId]
             if let params = mood.params { payload["params"] = params }
             return Pages.shelves(try await api.music("browse", payload))
@@ -264,9 +347,10 @@ public final class YouTubeMusic: Sendable {
         _ = await api.identity.replace(api.identity.cached)
     }
 
-    /// Forget fetched pages, for a pull to refresh that should really fetch again.
+    /// Fetch every page again when it is next asked for, for a pull to refresh. What is known of
+    /// them can still be shown meanwhile.
     public func clearPageCache() async {
-        await pages.removeAll()
+        await pages.expireAll()
     }
 
     // MARK: Search
@@ -275,9 +359,21 @@ public final class YouTubeMusic: Sendable {
         try await search(query, filter: filter, signing: .ifSignedIn)
     }
 
+    /// A search the listener made. Its results are kept as pages are: the same one again within ten
+    /// minutes isn't sent, and `known(.search(…))` has the last ones at once, after a relaunch too.
+    /// `saves` off, as with search history turned off, leaves nothing on disk.
+    public func results(for query: String, filter: SearchFilter = .all, saves: Bool) async throws -> SearchResults {
+        try await page(.search(query, filter: filter), saves: saves) { try await self.search(query, filter: filter) }
+    }
+
     /// Playback discovery uses the public catalogue, independent of the active channel's results.
     func searchForFallback(_ query: String, filter: SearchFilter) async throws -> SearchResults {
         try await search(query, filter: filter, signing: .anonymous)
+    }
+
+    /// The Videos results, which hold far more uploads than the few All shows.
+    func videosForFallback(_ query: String) async throws -> SearchResults {
+        try await searchPage(query, params: "EgWKAQIQAWoSEAUQCRADEAoQBBAQEBUQDhAR", signing: .anonymous)
     }
 
     private func search(_ query: String, filter: SearchFilter, signing: InnerTube.Signing) async throws -> SearchResults {
@@ -305,27 +401,39 @@ public final class YouTubeMusic: Sendable {
         return Pages.search(try await api.music("search", payload, signing: signing))
     }
 
-    /// Shared category art is public catalogue data, independent of account/channel routing.
+    /// Shared category art is public catalogue data, independent of account/channel routing. Asked
+    /// of the suggestions, which name the artist first in a tenth of a second; a search takes
+    /// several times that, and YouTube refuses a run of them.
     public func categoryPortrait(for name: String) async throws -> Artwork? {
-        let result = try await search(name, filter: .artists, signing: .anonymous)
         func key(_ value: String) -> String {
             value.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
                 .filter { $0.isLetter || $0.isNumber }
         }
-        var artists = result.artists
-        if case .artist(let artist) = result.top { artists.insert(artist, at: 0) }
-        return artists.first { key($0.name) == key(name) && $0.artwork != nil }?.artwork
+        func portrait(in artists: [ArtistSummary]) -> Artwork? {
+            artists.first { key($0.name) == key(name) && $0.artwork != nil }?.artwork
+        }
+        let suggested = try await searchSuggestions(name, signing: .anonymous).items.compactMap { item in
+            if case .artist(let artist) = item { artist } else { nil }
+        }
+        if let found = portrait(in: suggested) { return found }
+        let result = try await search(name, filter: .artists, signing: .anonymous)
+        if case .artist(let artist) = result.top, let found = portrait(in: [artist]) { return found }
+        return portrait(in: result.artists)
     }
 
-    public func suggestions(_ query: String) async throws -> [String] {
-        let root = try await api.music("music/get_search_suggestions", ["input": query])
-        return root.objects("searchSuggestionRenderer").map { $0["suggestion"].text }.filter { !$0.isEmpty }
+    /// What `query` might become, and the few songs, artists and albums it most likely means.
+    public func searchSuggestions(_ query: String) async throws -> SearchSuggestions {
+        try await searchSuggestions(query, signing: .ifSignedIn)
+    }
+
+    private func searchSuggestions(_ query: String, signing: InnerTube.Signing) async throws -> SearchSuggestions {
+        Pages.suggestions(try await api.music("music/get_search_suggestions", ["input": query], signing: signing))
     }
 
     // MARK: Pages
 
     public func album(_ id: String) async throws -> AlbumPage {
-        try await page("album|\(id)") { try await self.fetchAlbum(id) }
+        try await page(.album(id)) { try await self.fetchAlbum(id) }
     }
 
     private func fetchAlbum(_ id: String) async throws -> AlbumPage {
@@ -340,7 +448,7 @@ public final class YouTubeMusic: Sendable {
     }
 
     public func artist(_ id: String) async throws -> ArtistPage {
-        try await page("artist|\(id)") { [api] in
+        try await page(.artist(id)) { [api] in
             let root = try await api.music("browse", ["browseId": id])
             guard let page = Pages.artist(root, id: id) else { throw MusicError.badResponse(200) }
             return page
@@ -348,7 +456,7 @@ public final class YouTubeMusic: Sendable {
     }
 
     public func playlist(_ id: String) async throws -> PlaylistPage {
-        try await page("playlist|\(id)") { try await self.fetchPlaylist(id) }
+        try await page(.playlist(id)) { try await self.fetchPlaylist(id) }
     }
 
     private func fetchPlaylist(_ id: String) async throws -> PlaylistPage {
@@ -412,6 +520,20 @@ public final class YouTubeMusic: Sendable {
     public func songs(_ videoIds: [String]) async throws -> [Song] {
         guard !videoIds.isEmpty else { return [] }
         return Pages.queueDatas(try await api.music("music/get_queue", ["videoIds": videoIds]), asked: videoIds)
+    }
+
+    /// Each song by id with its other version where YouTube gives one (a video's song), for its
+    /// explicit badge: one small answer for many songs. Public facts, so asked without the account.
+    func versions(of videoIds: [String]) async throws -> [[Song]] {
+        guard !videoIds.isEmpty else { return [] }
+        return Pages.queueVersions(try await api.music("music/get_queue", ["videoIds": videoIds], signing: .anonymous, quiet: true))
+    }
+
+    /// The songs a search finds, for the badge of a video's or an upload's song.
+    func songsFound(for text: String) async throws -> [Song] {
+        let found = Pages.search(try await api.music("search", ["query": text, "params": SearchFilter.songs.params ?? ""],
+                                                     signing: .anonymous, quiet: true))
+        return found.topSongs + found.songs
     }
 
     /// A playlist's own play queue (`RDCLAK…` mixes, artist mixes).
