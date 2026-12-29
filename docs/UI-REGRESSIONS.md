@@ -148,3 +148,7 @@ Block the main thread for 0.35 s every 0.45 s from a temporary timer, relaunch, 
 - Hold Next, then Previous, for a few seconds, in Now Playing and in the mini-player: the song runs forward or back and stays there when let go, without skipping. A tap still skips.
 - Watch a long title in Now Playing for two whole passes. It comes to rest without a jump, and its left edge is faded only while text is passing it.
 - In Video, search, open a result, come back and let the bar shrink and grow: Search stays blue and every tab keeps its icon.
+- Scroll down the queue and pick a song, then again from the very end, and from History: the page goes smoothly to the song at the top each time, with "Up Next" where it always is and no History over it. Press Next a few times with the queue scrolled down: the app stays open.
+- Hold the second song of the queue by its lines and move it slowly over the first and on over "Up Next": it stops at the first place and doesn't flicker or buzz.
+- Open the ellipsis over the big cover, over the queue and over the lyrics: all of the menu shows at once, without scrolling.
+- With a long title scrolling beside the small cover, go to the big cover, and to the lyrics: the small title goes on as it was until it is gone, and the big one begins at its start.
