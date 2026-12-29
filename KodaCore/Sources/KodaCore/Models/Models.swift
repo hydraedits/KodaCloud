@@ -24,11 +24,80 @@ public struct Artwork: Hashable, Codable, Sendable {
         let string = url.absoluteString
         guard string.contains("googleusercontent.com") || string.contains("ggpht.com"),
               let separator = string.lastIndex(of: "=") else { return url }
-        let head = string[..<separator]
-        var directives = String(string[separator...])
-        directives = directives.replacingOccurrences(of: #"w\d+-h\d+"#, with: "w\(pixels)-h\(pixels)", options: .regularExpression)
-        directives = directives.replacingOccurrences(of: #"(?<![a-z])s\d+"#, with: "s\(pixels)", options: .regularExpression)
-        return URL(string: head + directives) ?? url
+        return URL(string: string[..<separator] + Self.resized(string[separator...], to: pixels)) ?? url
+    }
+
+    /// `w<n>-h<n>` and `s<n>` in a size directive, with `pixels` for each number. Read by hand:
+    /// every cover drawn asks for its address, and lists ask for thousands at once, which as
+    /// regular expressions held the main thread up.
+    private static func resized(_ directives: Substring, to pixels: Int) -> String {
+        let text = Array(directives.utf8)
+        /// Where the digits starting at `start` end, or nil without any.
+        func digits(_ start: Int) -> Int? {
+            var end = start
+            while end < text.count, (48...57).contains(text[end]) { end += 1 }
+            return end > start ? end : nil
+        }
+        var out: [UInt8] = []
+        var index = 0
+        while index < text.count {
+            if text[index] == UInt8(ascii: "w"), let width = digits(index + 1), width + 1 < text.count,
+               text[width] == UInt8(ascii: "-"), text[width + 1] == UInt8(ascii: "h"), let height = digits(width + 2) {
+                out += Array("w\(pixels)-h\(pixels)".utf8)
+                index = height
+            } else if text[index] == UInt8(ascii: "s"), index == 0 || !(97...122).contains(text[index - 1]), let end = digits(index + 1) {
+                out += Array("s\(pixels)".utf8)
+                index = end
+            } else {
+                out.append(text[index])
+                index += 1
+            }
+        }
+        return String(decoding: out, as: UTF8.self)
+    }
+
+    /// The first `limit` different covers among `songs`, for a mosaic. Stops once it has them: the
+    /// songs can be every one the listener ever liked, and this is asked for each time one is drawn.
+    public static func distinct(in songs: some Sequence<Song>, limit: Int) -> [Artwork] {
+        var seen = Set<URL>()
+        var found: [Artwork] = []
+        guard limit > 0 else { return found }
+        for song in songs {
+            guard let artwork = song.artwork, seen.insert(artwork.url(pixels: 120)).inserted else { continue }
+            found.append(artwork)
+            if found.count == limit { break }
+        }
+        return found
+    }
+
+    /// The sizes covers are downloaded at. Asked for at the exact size of every view, one cover was
+    /// a different download in a row (144), a card (468), a page's header (744) and behind the
+    /// colours (200), and each of them waited for the network although another was on hand.
+    public static let steps = [200, 320, 480, 800, 1200]
+
+    /// The step a picture drawn at `pixels` is downloaded at: the next one up, or the size itself
+    /// past the largest.
+    public static func step(for pixels: Int) -> Int { steps.first { $0 >= pixels } ?? pixels }
+
+    /// The size this address asks Google's image hosts for; nil when it names none.
+    public var askedPixels: Int? {
+        let string = url.absoluteString
+        guard string.contains("googleusercontent.com") || string.contains("ggpht.com"),
+              let separator = string.lastIndex(of: "=") else { return nil }
+        // By hand, as in `resized`: `w<n>-h<n>` anywhere, or `s<n>` first.
+        let text = Array(string[separator...].utf8)
+        func number(_ start: Int) -> (value: Int, end: Int)? {
+            var end = start
+            while end < text.count, (48...57).contains(text[end]) { end += 1 }
+            return Int(String(decoding: text[start..<end], as: UTF8.self)).map { ($0, end) }
+        }
+        if text.count > 2, text[1] == UInt8(ascii: "s"), let size = number(2) { return size.value }
+        for index in text.indices where text[index] == UInt8(ascii: "w") {
+            guard let width = number(index + 1), width.end + 2 < text.count, text[width.end] == UInt8(ascii: "-"),
+                  text[width.end + 1] == UInt8(ascii: "h"), number(width.end + 2) != nil else { continue }
+            return width.value
+        }
+        return nil
     }
 }
 
@@ -72,10 +141,14 @@ public struct Song: Identifiable, Hashable, Codable, Sendable {
     /// Kept with the original upload even when another service supplies its audio.
     public var soundCloud: SoundCloudIdentity?
 
+    /// True when the service marks it explicit, otherwise nil: a missing mark says nothing, and
+    /// songs saved before Koda read marks have none.
+    public var isExplicit: Bool?
+
     public init(
         id: String, title: String, artistLine: String, artists: [ArtistRef] = [], album: AlbumRef? = nil,
         duration: TimeInterval? = nil, artwork: Artwork? = nil, isVideo: Bool = false, year: Int? = nil,
-        soundCloud: SoundCloudIdentity? = nil
+        soundCloud: SoundCloudIdentity? = nil, isExplicit: Bool? = nil
     ) {
         self.id = id
         self.title = title
@@ -87,6 +160,7 @@ public struct Song: Identifiable, Hashable, Codable, Sendable {
         self.isVideo = isVideo
         self.year = year
         self.soundCloud = soundCloud
+        self.isExplicit = isExplicit
     }
 }
 
@@ -102,8 +176,11 @@ public struct AlbumSummary: Identifiable, Hashable, Codable, Sendable {
     public var year: Int?
     public var kind: ReleaseKind?
     public var artwork: Artwork?
+    /// True when YouTube marks it explicit, otherwise nil, as `Song.isExplicit`.
+    public var isExplicit: Bool?
 
-    public init(id: String, title: String, artistLine: String, artists: [ArtistRef] = [], year: Int? = nil, kind: ReleaseKind? = nil, artwork: Artwork? = nil) {
+    public init(id: String, title: String, artistLine: String, artists: [ArtistRef] = [], year: Int? = nil, kind: ReleaseKind? = nil,
+                artwork: Artwork? = nil, isExplicit: Bool? = nil) {
         self.id = id
         self.title = title
         self.artistLine = artistLine
@@ -111,8 +188,36 @@ public struct AlbumSummary: Identifiable, Hashable, Codable, Sendable {
         self.year = year
         self.kind = kind
         self.artwork = artwork
+        self.isExplicit = isExplicit
     }
 }
+
+/// What can carry an explicit mark. The mark is something each device reads for itself, not
+/// part of what the listener saved, so it stays out of what Koda Cloud writes: songs saved
+/// before it would otherwise all differ from what was last synced and be written again.
+protocol ExplicitMarked {
+    var isExplicit: Bool? { get set }
+}
+
+extension ExplicitMarked {
+    /// Without the mark, as Koda Cloud writes it.
+    var unmarked: Self {
+        var copy = self
+        copy.isExplicit = nil
+        return copy
+    }
+
+    /// With the mark `known`, this device's own copy, already had: a copy from another device,
+    /// or one kept from before marks, never takes it away.
+    func keepingMark(of known: Self?) -> Self {
+        var copy = self
+        copy.isExplicit = isExplicit ?? known?.isExplicit
+        return copy
+    }
+}
+
+extension Song: ExplicitMarked {}
+extension AlbumSummary: ExplicitMarked {}
 
 public struct ArtistSummary: Identifiable, Hashable, Codable, Sendable {
     public var id: String
@@ -176,6 +281,15 @@ public enum MusicItem: Identifiable, Hashable, Codable, Sendable {
         case .playlist(let p): p.artwork
         }
     }
+
+    /// Only songs and albums are marked.
+    public var isExplicit: Bool? {
+        switch self {
+        case .song(let s): s.isExplicit
+        case .album(let a): a.isExplicit
+        case .artist, .playlist: nil
+        }
+    }
 }
 
 public struct Shelf: Identifiable, Hashable, Codable, Sendable {
@@ -206,7 +320,7 @@ public struct Mood: Identifiable, Hashable, Codable, Sendable {
     }
 }
 
-public struct ShelfPage: Sendable {
+public struct ShelfPage: Hashable, Codable, Sendable {
     public var shelves: [Shelf]
     public var moods: [Mood]
     /// The songs of the page's first shelf of song rows: signed in, the account's Quick picks on
@@ -224,6 +338,16 @@ public struct ShelfPage: Sendable {
         shelves += next.shelves
         if moods.isEmpty { moods = next.moods }
         if quickPicks.isEmpty { quickPicks = next.quickPicks }
+    }
+
+    /// The page's covers in the order they are likely to be seen: the first few of every shelf,
+    /// which scrolling down shows, then the rest of each, which only paging sideways does.
+    public var coversAhead: [Artwork] { Self.coversAhead(shelves) }
+
+    public static func coversAhead(_ shelves: [Shelf], across: Int = 3) -> [Artwork] {
+        var seen = Set<URL>()
+        return (shelves.flatMap { $0.items.prefix(across) } + shelves.flatMap { $0.items.dropFirst(across) })
+            .compactMap(\.artwork).filter { seen.insert($0.url).inserted }
     }
 
     /// Every shelf but Quick picks: signed in, the account's own (Listen again, mixes, albums
@@ -260,7 +384,7 @@ public struct ShelfPage: Sendable {
     }
 }
 
-public struct AlbumPage: Sendable {
+public struct AlbumPage: Hashable, Codable, Sendable {
     public var album: AlbumSummary
     public var description: String?
     /// "14 songs • 56 minutes".
@@ -271,7 +395,7 @@ public struct AlbumPage: Sendable {
     public var audioPlaylistId: String?
 }
 
-public struct ArtistPage: Sendable {
+public struct ArtistPage: Hashable, Codable, Sendable {
     public var artist: ArtistSummary
     public var description: String?
     public var banner: Artwork?
@@ -291,7 +415,7 @@ public struct ArtistPage: Sendable {
     public var playlists: [PlaylistSummary] = []
 }
 
-public struct PlaylistPage: Sendable {
+public struct PlaylistPage: Hashable, Codable, Sendable {
     public var playlist: PlaylistSummary
     public var author: String?
     public var detailLine: String?
@@ -307,7 +431,7 @@ public struct PlaylistPage: Sendable {
     public var setVideoIds: [String?] = []
 }
 
-public struct SearchResults: Sendable {
+public struct SearchResults: Equatable, Codable, Sendable {
     /// The card YouTube puts first, usually an artist or album.
     public var top: MusicItem?
     /// Songs the top card offers alongside it.
@@ -317,12 +441,53 @@ public struct SearchResults: Sendable {
     public var artists: [ArtistSummary]
     public var playlists: [PlaylistSummary]
     public var videos: [Song]
+    /// The videos YouTube Music marks as an artist's official ones, by id.
+    var officialVideos: Set<String> = []
 
     public var isEmpty: Bool {
         top == nil && songs.isEmpty && albums.isEmpty && artists.isEmpty && playlists.isEmpty && videos.isEmpty
     }
 
     public static let empty = SearchResults(top: nil, topSongs: [], songs: [], albums: [], artists: [], playlists: [], videos: [])
+}
+
+/// What YouTube Music offers for a query still being typed.
+public struct SearchSuggestions: Equatable, Sendable {
+    public var queries: [String]
+    /// The songs, artists, albums and playlists it most likely means, best first.
+    public var items: [MusicItem]
+
+    public init(queries: [String] = [], items: [MusicItem] = []) {
+        self.queries = queries
+        self.items = items
+    }
+
+    /// The items as a page of results, to show until the real ones arrive.
+    public var results: SearchResults {
+        var found = SearchResults.empty
+        for item in items {
+            switch item {
+            case .song(let song): if song.isVideo { found.videos.append(song) } else { found.songs.append(song) }
+            case .album(let album): found.albums.append(album)
+            case .artist(let artist): found.artists.append(artist)
+            case .playlist(let playlist): found.playlists.append(playlist)
+            }
+        }
+        // The first is the card on top, as in the results, and not said twice.
+        found.top = items.first
+        switch items.first {
+        case .song(let song): found.songs.removeAll { $0.id == song.id }; found.videos.removeAll { $0.id == song.id }
+        case .album(let album): found.albums.removeAll { $0.id == album.id }
+        case .artist(let artist):
+            found.artists.removeAll { $0.id == artist.id }
+            // Their songs go under their card, as the results put them.
+            found.topSongs = found.songs.filter { $0.artists.contains { $0.id == artist.id } }
+            found.songs.removeAll { found.topSongs.contains($0) }
+        case .playlist(let playlist): found.playlists.removeAll { $0.id == playlist.id }
+        case nil: break
+        }
+        return found
+    }
 }
 
 public enum SearchFilter: String, CaseIterable, Sendable, Identifiable {
