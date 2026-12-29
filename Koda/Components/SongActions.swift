@@ -7,13 +7,23 @@ struct SongMenuItems: View {
     /// Under the player's ellipsis there is only so much room above it or below it, and a longer menu
     /// scrolls: there what is used most is side by side at the top. Like is the heart beside it.
     var isInPlayer = false
+    /// The menu of whatever is playing: it is on already, so there is no putting it next or last, nor pinning it.
+    var isNowPlaying = false
     @Environment(AppModel.self) private var model
     @Environment(Player.self) private var player
     @Environment(Library.self) private var library
 
+    private var isPlaying: Bool { isNowPlaying || isInPlayer }
+
     @ViewBuilder private var queueItems: some View {
-        Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { player.playNext([song]) }
-        Button(isShort ? "Play Last" : "Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") { player.addToQueue([song]) }
+        if !isPlaying {
+            Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { player.playNext([song]) }
+            Button("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") { player.addToQueue([song]) }
+        }
+        radioItem
+    }
+
+    @ViewBuilder private var radioItem: some View {
         if !song.isSoundCloud {
             Button("Start Radio", systemImage: "dot.radiowaves.left.and.right") { player.startRadio(from: song) }
         }
@@ -43,18 +53,21 @@ struct SongMenuItems: View {
     }
 
     @ViewBuilder private var firstItems: some View {
-        if isShort { ControlGroup { queueItems } } else { queueItems }
+        if isShort {
+            ControlGroup {
+                Button("Playlist", systemImage: "text.badge.plus") { model.addToPlaylist([song]) }
+                    .accessibilityLabel("Add to Playlist")
+                if !song.isSoundCloud { DownloadMenuItem(song: song) }
+                shareItem
+            }
+        } else {
+            queueItems
+        }
     }
 
     @ViewBuilder private var shortRest: some View {
-        ControlGroup {
-            Button("Playlist", systemImage: "text.badge.plus") { model.addToPlaylist([song]) }
-                .accessibilityLabel("Add to Playlist")
-            if !song.isSoundCloud { DownloadMenuItem(song: song) }
-            shareItem
-        }
         Section {
-            PinMenuItem(pin: .song(song))
+            radioItem
             goToItems
             if !song.isSoundCloud { SendToDeviceMenu(item: CloudSendItem(song: song)) }
             NotInterestedMenu(song: song)
@@ -76,7 +89,7 @@ struct SongMenuItems: View {
             Button(liked ? "Remove from Liked" : "Like", systemImage: liked ? "heart.slash" : "heart") { library.toggleLike(song) }
             AddToPlaylistMenu(songs: [song])
             if !song.isSoundCloud { DownloadMenuItem(song: song) }
-            PinMenuItem(pin: .song(song))
+            if !isPlaying { PinMenuItem(pin: .song(song)) }
             goToItems
             shareItem
             if !song.isSoundCloud {
