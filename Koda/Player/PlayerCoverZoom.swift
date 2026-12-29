@@ -325,6 +325,7 @@ final class PlayerArtworkFlight {
             picture = UIImageView(image: image)
             picture.contentMode = .scaleAspectFill
             picture.clipsToBounds = true
+            picture.layer.minificationFilter = .trilinear
             if ArtworkView.isLetterboxed(image, url: artwork) {
                 picture.layer.contentsRect = CGRect(x: 0.125, y: 0.125, width: 0.75, height: 0.75)
             }
