@@ -403,6 +403,9 @@ public final class Player {
     /// Empty the queue's History. The library's, which Recap and Taste are made from, stays.
     public func clearPlayed() { played = [] }
 
+    /// Take one song out of the queue's History.
+    public func removePlayed(_ id: PlayedSong.ID) { played.removeAll { $0.id == id } }
+
     /// Copy into the observed parts what changed in the queue, and nothing else, so a
     /// view is told only when the part it shows is different.
     private func publishQueue() {
