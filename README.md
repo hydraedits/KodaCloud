@@ -85,7 +85,7 @@ Koda has two modes, as Koda for Android does. Switch between them from the butto
 
 ### Music
 
-- **Your Mix** on Home, woven from radios of the artists you play most; **Jump back in**, **Quick picks**, your top artists and a row of **Charts**
+- **Your Mix** on Home, woven from radios of the artists you play most; **Songs for you**, **Quick picks**, your top artists and a row of **Charts**
 - Signed in, Quick picks come from your own YouTube Music Home
 - Gapless playback or **crossfade**, in the background, with the Lock Screen, Control Center and AirPlay
 - Shuffle, repeat, autoplay radio, and a queue you can drag, swipe and undo
