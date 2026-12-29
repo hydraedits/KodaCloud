@@ -169,6 +169,9 @@ struct NowPlayingView: View {
             if case .failed(let message) = player.phase {
                 FailureBanner(message: message) { player.resume() }
                     .padding(.top, 12)
+            } else if let notice = player.notice {
+                FailureBanner(message: notice)
+                    .padding(.top, 12)
             }
             Scrubber()
                 .keepsPlayerStill()
@@ -330,6 +333,9 @@ struct NowPlayingView: View {
                     if case .failed(let message) = player.phase {
                         FailureBanner(message: message) { player.resume() }
                             .padding(.top, 12)
+                    } else if let notice = player.notice {
+                        FailureBanner(message: notice)
+                            .padding(.top, 12)
                     }
                     Scrubber()
                         .keepsPlayerStill()
@@ -482,7 +488,7 @@ struct NowPlayingView: View {
             ZStack {
                 HStack(alignment: .center, spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
-                        MarqueeText(text: player.current?.title ?? "", font: title, isStill: !isShown, pass: isSmall ? titlePass : nil)
+                        MarqueeText(text: player.current?.title ?? "", font: title, isExplicit: player.current?.isExplicit == true, isStill: !isShown, pass: isSmall ? titlePass : nil)
                         artistButton(font: byline, isShown: isShown, pass: isSmall ? bylinePass : nil)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -775,13 +781,16 @@ struct PlayerToggleStyle: ButtonStyle {
 
 private struct FailureBanner: View {
     let message: String
-    let retry: () -> Void
+    /// Nil when there is nothing to try again.
+    var retry: (() -> Void)?
 
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow)
             Text(message).font(.scaled(.footnote)).frame(maxWidth: .infinity, alignment: .leading)
-            Button("Retry", action: retry).font(.scaled(.footnote).weight(.semibold)).buttonStyle(.glass)
+            if let retry {
+                Button("Retry", action: retry).font(.scaled(.footnote).weight(.semibold)).buttonStyle(.glass)
+            }
         }
         .padding(12)
         .glassEffect(.regular, in: .rect(cornerRadius: 16))
