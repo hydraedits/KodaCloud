@@ -7,6 +7,7 @@ struct AlbumView: View {
     @Environment(AppModel.self) private var app
     @Environment(Player.self) private var player
     @Environment(Library.self) private var library
+    @Environment(\.displayScale) private var scale
     @State private var state: LoadState<AlbumPage> = .loading
     @State private var palette = PaletteModel()
     @State private var opening = Opening()
@@ -28,6 +29,7 @@ struct AlbumView: View {
             MacCollectionHeader(
                 kind: [album.kind?.rawValue ?? "Album", album.year.map(String.init)].compactMap { $0 }.joined(separator: " · "),
                 title: album.title,
+                isExplicit: album.isExplicit ?? summary.isExplicit,
                 byline: album.artistLine,
                 bylineArtists: album.artists,
                 openArtist: { app.open(.artist($0)) },
@@ -206,6 +208,7 @@ struct AlbumView: View {
         CollectionHeader(
             artwork: album.artwork ?? summary.artwork,
             title: album.title,
+            isExplicit: album.isExplicit ?? summary.isExplicit,
             byline: album.artistLine,
             bylineArtists: album.artists,
             openArtist: { app.open(.artist($0)) },
@@ -243,10 +246,15 @@ struct AlbumView: View {
                 if Platform.isMac || tallCovers == nil { withAnimation(.smooth) { squareCovers = covers } }
             }
         }
-        guard let artistID = page.album.artists.first?.id ?? summary.artists.first?.id,
-              let artistPage = try? await app.music.artist(artistID) else { return }
+        guard let artistID = page.album.artists.first?.id ?? summary.artists.first?.id else { return }
+        // Their page from the last day will do for a shelf at the foot of this one.
+        var found: ArtistPage?
+        if let known = await app.music.known(.artist(artistID)), known.date > .now.addingTimeInterval(-86_400) { found = known.page }
+        if found == nil { found = try? await app.music.artist(artistID) }
+        guard let artistPage = found else { return }
         let others = (artistPage.albums + artistPage.singles).filter { $0.id != summary.id && !MotionArtworkCatalog.sameRelease($0.title, page.album.title) }
         withAnimation(.smooth) { moreByArtist = Array(others.prefix(12)) }
+        await ImagePipeline.shared.prefetch((others.prefix(12) + page.otherVersions).compactMap(\.artwork), points: 156, scale: scale)
     }
 
     private func durationText(_ song: Song) -> String {
@@ -260,16 +268,28 @@ struct AlbumView: View {
     }
 
     private func load() async {
-        state = .loading
-        do {
-            let page = try await app.music.album(summary.id)
-            await playerOpeningFinished()
-            state = .loaded(page)
-            if summary.artwork == nil { await palette.load(page.album.artwork) }
-            await lookAround(page)
-        } catch {
-            state = .failed(error.friendlyMessage)
+        // As it was last seen, at once; if that was a while ago it is asked for again behind it.
+        let known = await app.music.known(.album(summary.id))
+        if let known { await show(known.page) } else { state = .loading }
+        if known?.isFresh != true {
+            do {
+                let page = try await app.music.album(summary.id)
+                if page != state.value { await show(page) }
+            } catch {
+                guard known != nil else {
+                    state = .failed(error.friendlyMessage)
+                    return
+                }
+            }
         }
+        if let page = state.value { await lookAround(page) }
+    }
+
+    private func show(_ page: AlbumPage) async {
+        await playerOpeningFinished()
+        state = .loaded(page)
+        library.learnExplicit(songs: page.songs, albums: [page.album])
+        if summary.artwork == nil { await palette.load(page.album.artwork) }
     }
 }
 

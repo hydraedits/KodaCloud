@@ -15,11 +15,13 @@ public enum Pin: Codable, Hashable, Sendable, Identifiable {
         case .song(let song): "s:" + song.id
         case .album(let album): "a:" + album.id
         case .artist(let artist): "r:" + artist.id
-        case .playlist(let playlist): "p:" + playlist.id
+        case .playlist(let playlist): Self.playlistID(playlist.id)
         case .userPlaylist(let id): "u:" + id.uuidString
         case .liked: "liked"
         }
     }
+
+    static func playlistID(_ id: String) -> String { "p:" + id }
 
     /// The same pin for a browse item.
     public init?(_ item: MusicItem) {

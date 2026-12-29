@@ -43,7 +43,7 @@ struct LibrarySearchResults: View {
                     SectionHeader(title: "Albums").listRowSeparator(.hidden)
                     ForEach(found.albums) { album in
                         NavigationLink(value: Route.album(album)) {
-                            row(title: album.title, subtitle: album.cardSubtitle) {
+                            row(title: album.title, isExplicit: album.isExplicit, subtitle: album.cardSubtitle) {
                                 ArtworkView(artwork: album.artwork, size: 52, cornerRadius: 8)
                                     .zoomSource(.album(album), shape: RoundedRectangle(cornerRadius: 8, style: .continuous))
                             }
@@ -80,11 +80,11 @@ struct LibrarySearchResults: View {
         }
     }
 
-    private func row<Cover: View>(title: String, subtitle: String?, @ViewBuilder cover: () -> Cover) -> some View {
+    private func row<Cover: View>(title: String, isExplicit: Bool? = nil, subtitle: String?, @ViewBuilder cover: () -> Cover) -> some View {
         HStack(spacing: 14) {
             cover()
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.scaled(.body)).lineLimit(1)
+                ExplicitTitle(title, isExplicit: isExplicit).font(.scaled(.body)).lineLimit(1)
                 if let subtitle, !subtitle.isEmpty {
                     Text(subtitle).font(.scaled(.subheadline)).foregroundStyle(.secondary).lineLimit(1)
                 }

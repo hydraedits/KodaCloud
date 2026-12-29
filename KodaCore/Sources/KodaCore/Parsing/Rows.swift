@@ -34,6 +34,15 @@ extension JSON {
 
     /// A run's or renderer's browse link.
     var link: BrowseTarget? { self["navigationEndpoint"].browseTarget }
+
+    /// True when the renderer has YouTube's explicit badge, otherwise nil. List and queue rows
+    /// keep their badges in `badges`, cards in `subtitleBadges`, an album's header in
+    /// `subtitleBadge`. Only the renderer's own are read: an album's header repeats its badge
+    /// further down, in the description. [verified December 2026]
+    var explicitBadge: Bool? {
+        let badges = self["badges"].array + self["subtitleBadges"].array + self["subtitleBadge"].array
+        return badges.contains { $0["musicInlineBadgeRenderer"]["icon"]["iconType"].string == "MUSIC_EXPLICIT_BADGE" } ? true : nil
+    }
 }
 
 enum Rows {
@@ -149,7 +158,7 @@ enum Rows {
             if target.isAlbum {
                 let by = byline(meta)
                 return .album(AlbumSummary(id: target.id, title: title, artistLine: by.line, artists: by.artists,
-                                           year: year(meta), kind: kind(meta), artwork: artwork))
+                                           year: year(meta), kind: kind(meta), artwork: artwork, isExplicit: row.explicitBadge))
             }
             if target.isArtist {
                 let audience = segments(meta).last.map(plainText)
@@ -168,7 +177,7 @@ enum Rows {
         let fixed = row["fixedColumns"].array.map { $0["musicResponsiveListItemFixedColumnRenderer"]["text"].text }
         let length = (fixed + meta.compactMap { $0["text"].string }).lazy.compactMap(duration).first
         return .song(Song(id: id, title: title, artistLine: by.line, artists: by.artists, album: album(meta),
-                          duration: length, artwork: artwork, isVideo: isVideo(row), year: year(meta)))
+                          duration: length, artwork: artwork, isVideo: isVideo(row), year: year(meta), isExplicit: row.explicitBadge))
     }
 
     static func song(listRow row: JSON, fallbackArtist: (line: String, artists: [ArtistRef])? = nil) -> Song? {
@@ -189,13 +198,14 @@ enum Rows {
         if let videoId = nav["watchEndpoint"]["videoId"].nonEmpty {
             let by = byline(subtitleRuns)
             return .song(Song(id: videoId, title: title, artistLine: by.line, artists: by.artists, album: album(subtitleRuns),
-                              artwork: artwork, isVideo: isVideo(row)))
+                              artwork: artwork, isVideo: isVideo(row), isExplicit: row.explicitBadge))
         }
         guard let target = nav.browseTarget else { return nil }
         if target.isAlbum {
             let by = byline(subtitleRuns)
             return .album(AlbumSummary(id: target.id, title: title, artistLine: by.line, artists: by.artists,
-                                       year: year(subtitleRuns), kind: kind(subtitleRuns), artwork: artwork))
+                                       year: year(subtitleRuns), kind: kind(subtitleRuns), artwork: artwork,
+                                       isExplicit: row.explicitBadge))
         }
         if target.isArtist {
             return .artist(ArtistSummary(id: target.id, name: title, subtitle: subtitle.isEmpty ? nil : subtitle, artwork: artwork))
@@ -217,7 +227,7 @@ enum Rows {
         if by.line.isEmpty { by = byline(panel["shortBylineText"].runs) }
         return Song(id: id, title: title, artistLine: by.line, artists: by.artists, album: album(runs),
                     duration: duration(panel["lengthText"].text), artwork: panel["thumbnail"].bestThumbnail,
-                    isVideo: isVideo(panel), year: year(runs))
+                    isVideo: isVideo(panel), year: year(runs), isExplicit: panel.explicitBadge)
     }
 
     /// Any renderer wrapper found in a shelf's `contents`.

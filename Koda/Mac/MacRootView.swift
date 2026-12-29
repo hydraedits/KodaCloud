@@ -235,9 +235,12 @@ struct MacRootView: View {
             if case .accountPlaylist = section { section = .home }
             if case .pinned = section { section = .home }
         }
-        // An account playlist deleted (here or on another device) leaves its row behind.
+        // An account playlist deleted (here or on another device) or hidden leaves its row behind.
         .onChange(of: library.accountPlaylists.map(\.id)) { _, ids in
             if case .accountPlaylist(let playlist) = section, !ids.contains(playlist.id) { section = .playlists }
+        }
+        .onChange(of: library.hiddenPlaylists) { _, hidden in
+            if case .userPlaylist(let id) = section, hidden.contains(Pin.userPlaylist(id).id) { section = .playlists }
         }
         .sheet(isPresented: Binding(get: { model.isAddingProfile }, set: { model.isAddingProfile = $0 })) {
             AddProfileView().appEnvironment(model)
@@ -437,6 +440,7 @@ struct MacRootView: View {
                     pinnedRow(pin)
                         .contextMenu {
                             PinMenuItem(pin: pin)
+                            HidePlaylistMenuItem(playlist: pin)
                             Button("Move Up", systemImage: "arrow.up") { library.movePin(pin, by: -1) }
                                 .disabled(library.pins.first == pin)
                             Button("Move Down", systemImage: "arrow.down") { library.movePin(pin, by: 1) }
@@ -484,7 +488,7 @@ struct MacRootView: View {
             sidebarRow("Last.fm", "dot.radiowaves.left.and.right", .lastFM)
         }
         Section("Your Playlists", isExpanded: $playlistsExpanded) {
-            ForEach(library.userPlaylists) { playlist in
+            ForEach(library.visibleUserPlaylists) { playlist in
                 sidebarRow(playlist.name, "music.note", .userPlaylist(playlist.id))
                     .contextMenu {
                         Button("Play", systemImage: "play") { player.play(playlist.songs) }
@@ -493,6 +497,7 @@ struct MacRootView: View {
                             draftName = playlist.name
                             renaming = playlist
                         }
+                        HidePlaylistMenuItem(playlist: .userPlaylist(playlist.id))
                         Divider()
                         Button("Delete Playlist…", systemImage: "trash", role: .destructive) { deleting = playlist }
                     }
@@ -724,7 +729,7 @@ struct MacRootView: View {
         paths[.search] = []
         closeNowPlaying()
         section = .search
-        Task { await search.search(text, music: model.music, library: model.library) }
+        Task { await search.search(text, music: model.music, library: model.library, saves: model.settings.savesSearchHistory) }
     }
 }
 
@@ -862,7 +867,7 @@ private struct MacUpNextRow: View {
             HStack(spacing: 8) {
                 ArtworkView(artwork: item.song.artwork, size: CGFloat(28).scaled, cornerRadius: 5)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(item.song.title).font(.scaledSystem(size: 12, weight: .medium))
+                    ExplicitTitle(item.song).font(.scaledSystem(size: 12, weight: .medium))
                     Text(item.song.artistLine).font(.scaledSystem(size: 11)).foregroundStyle(.secondary)
                 }
                 .lineLimit(1)

@@ -6,6 +6,7 @@ struct MoodView: View {
     let mood: Mood
     @Environment(AppModel.self) private var app
     @Environment(Player.self) private var player
+    @Environment(\.displayScale) private var scale
     @State private var state: LoadState<ShelfPage> = .loading
 
     var body: some View {
@@ -53,9 +54,22 @@ struct MoodView: View {
     }
 
     private func load() async {
-        state = .loading
-        do { state = .loaded(try await app.music.mood(mood)) }
-        catch { state = .failed(error.friendlyMessage) }
+        // As it was last seen, at once; if that was a while ago it is asked for again behind it.
+        let known = await app.music.known(.mood(mood))
+        if let known { await show(known.page) } else { state = .loading }
+        guard known?.isFresh != true else { return }
+        do {
+            let page = try await app.music.mood(mood)
+            if page != state.value { await show(page) }
+        } catch {
+            if known == nil { state = .failed(error.friendlyMessage) }
+        }
+    }
+
+    private func show(_ page: ShelfPage) async {
+        await playerOpeningFinished()
+        state = .loaded(page)
+        await ImagePipeline.shared.prefetch(page.coversAhead, points: 156, scale: scale)
     }
 }
 

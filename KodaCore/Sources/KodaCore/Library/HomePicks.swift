@@ -44,6 +44,45 @@ public enum HomePicks {
         return ranked.prefix(limit).map(\.song)
     }
 
+    /// Songs to recommend, from the radios Your Mix is woven from. Leaves out what the page shows
+    /// elsewhere (`showing`), what was asked not to be offered and anything played within `idle`,
+    /// matched by name as well as id: a radio often has the same song as another upload. Songs
+    /// never played come first, then ones not heard for a while, then the `previous` picks, since
+    /// the same seeds bring much the same radios the next day; every artist has one song before
+    /// any has a second, and none has a third.
+    public static func songsForYou(_ radios: [[Song]], stats: [String: SongStats], showing: [Song], previous: [Song] = [],
+                                   hidden: NotInterested, now: Date = .now, idle: TimeInterval = 30 * 86400, perArtist: Int = 2, limit: Int = 20) -> [Song] {
+        let cutoff = now - idle
+        var played = Set<String>()
+        var skip = Set(showing.map(songKey))
+        for entry in stats.values {
+            let key = songKey(entry.song)
+            played.insert(key)
+            if entry.lastPlayed >= cutoff { skip.insert(key) }
+        }
+        let offered = Taste.weave(radios, excluding: Set(showing.map(\.id)), limit: .max)
+            .filter { !hidden.hides($0) && skip.insert(songKey($0)).inserted }
+        let before = Set(previous.map(songKey))
+        func rank(_ song: Song) -> Int { before.contains(songKey(song)) ? 2 : played.contains(songKey(song)) ? 1 : 0 }
+        let ranked = Dictionary(grouping: offered, by: rank)
+        let ordered = (0...2).flatMap { ranked[$0] ?? [] }
+        var rounds = Array(repeating: [Song](), count: perArtist)
+        var counts: [String: Int] = [:]
+        for song in ordered {
+            let artist = LibrarySearch.fold(Taste.leadArtist(song))
+            let count = counts[artist, default: 0]
+            guard count < perArtist else { continue }
+            counts[artist] = count + 1
+            rounds[count].append(song)
+        }
+        return Array(rounds.joined().prefix(limit))
+    }
+
+    /// The same song whichever upload of it this is.
+    private static func songKey(_ song: Song) -> String {
+        LibrarySearch.fold(Taste.leadArtist(song)) + "\n" + LibrarySearch.fold(song.title)
+    }
+
     /// Artists fans of `page`'s artist also like, leaving out those the listener already plays
     /// or asked not to be offered.
     public static func similar(to page: ArtistPage, excluding known: Set<String>, hidden: NotInterested) -> [ArtistSummary] {

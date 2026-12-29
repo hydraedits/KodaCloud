@@ -187,7 +187,9 @@ extension YouTubeMusic {
 
     /// Delete one of the account's own playlists.
     public func deletePlaylist(playlistId: String) async throws {
-        _ = try await api.music("playlist/delete", ["playlistId": String(playlistId.trimmingPrefix("VL"))], signing: .required)
+        let id = String(playlistId.trimmingPrefix("VL"))
+        _ = try await api.music("playlist/delete", ["playlistId": id], signing: .required)
+        await forgetPlaylist(id)
     }
 
     /// The account's playlists songs can be added to, for "Add to playlist". Given the
@@ -211,9 +213,7 @@ extension YouTubeMusic {
 
     private func editPlaylist(_ playlistId: String, actions: [[String: String]]) async throws {
         let root = try await api.music("browse/edit_playlist", ["playlistId": playlistId, "actions": actions], signing: .required)
-        // The playlist's page as it was would show the edit undone for ten minutes.
-        await pages.remove(endingWith: "|playlist|" + playlistId)
-        await pages.remove(endingWith: "|playlist|VL" + playlistId)
+        await forgetPlaylist(playlistId)
         guard AccountPages.editSucceeded(root) else { throw MusicError.badResponse(200) }
     }
 }

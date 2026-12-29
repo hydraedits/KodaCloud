@@ -10,6 +10,7 @@ import UIKit
 struct CollectionHeader: View {
     let artwork: Artwork?
     let title: String
+    var isExplicit: Bool?
     var byline: String?
     /// The artists behind the byline, to open from it.
     var bylineArtists: [ArtistRef] = []
@@ -51,7 +52,7 @@ struct CollectionHeader: View {
                     .padding(.bottom, 4)
             }
             VStack(spacing: 4) {
-                Text(title)
+                Text.pageTitle(title, isExplicit: isExplicit, badge: .scaled(.body))
                     .font(.scaled(.title2).bold())
                     .multilineTextAlignment(.center)
                     .lineLimit(3)

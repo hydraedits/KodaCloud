@@ -10,7 +10,11 @@ final class AppModel {
     let player: Player
     let library: Library
     let soundCloud = SoundCloudStore()
-    let lyrics = LyricsClient()
+    let lyrics: LyricsClient
+    /// Which songs are explicit, for those that came without YouTube's badge (Koda/App/ExplicitWork.swift).
+    let explicitMarks: ExplicitMarks
+    /// Waiting to look the listener's own songs up.
+    @ObservationIgnored var explicitFill: Task<Void, Never>?
     /// Animated album covers; the loops live in Caches, which the system may clear.
     let motionArtwork: MotionArtwork
     /// Albums whose animated covers are known, by YouTube album id, read once at launch and added
@@ -163,13 +167,15 @@ final class AppModel {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let keychain = AccountKeychain(directory: directory)
         self.keychain = keychain
-        music = YouTubeMusic(accounts: AccountSessions(store: keychain))
+        music = YouTubeMusic(accounts: AccountSessions(store: keychain), pagesDirectory: URL.cachesDirectory.appending(path: "Pages"))
+        explicitMarks = ExplicitMarks(music: music, directory: directory)
         spotify = SpotifyResolver(music: music, appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0")
         // A song that reached the player without its album is asked about once, so it can have its cover too.
         motionArtwork = MotionArtwork(directory: URL.cachesDirectory.appending(path: "MotionArtwork")) { [music] id in
             try await music.songDetails(id)?.album
         }
         player = Player(music: music, storageDirectory: UITestConfiguration.pausedPlayer ? nil : directory)
+        lyrics = LyricsClient { [player] id in await player.standIn(for: id) }
         videos = VideoPlayback(music: music)
         // Before profiles the name lived in the defaults and the library at the top of the folder;
         // the roster moves both into the first profile.
@@ -179,7 +185,13 @@ final class AppModel {
         cloud = CloudService(library: library)
         cloud.profileName = { [roster] in roster.active.name }
         live = CloudLive(cloud: cloud, player: player, library: library, music: music)
-        home = HomeModel(profile: roster.activeID)
+        let home = HomeModel(profile: roster.activeID)
+        self.home = home
+        // As early as can be: the window is some way off yet.
+        if settings.mode == .music { Preloader.holdFirstScreen(home: home) }
+        library.onSearchForgotten = { [music] query in
+            Task { if let query { await music.forgetSearch(query) } else { await music.forgetSearches() } }
+        }
         recap = RecapModel(library: library)
         sleepTimer = SleepTimer(player: player)
         let settings = settings
@@ -324,6 +336,7 @@ final class AppModel {
             guard let self, !song.isSoundCloud else { return [:] }
             return await LockScreenAnimatedArt.artwork(for: song, app: self)
         }
+        connectExplicitMarks()
         connectAccounts()
         soundCloud.onClientChanged = { [weak self] in self?.player.resetQueuePreparation() }
         player.externalStream = { [weak self] song, quality in
@@ -383,6 +396,7 @@ final class AppModel {
         keeper.open(folder: roster.folder(for: id))
         cloud.open(profile: id, folder: roster.folder(for: id))
         moveSession(from: leaving, to: profile)
+        fillExplicitMarks()
     }
 
     /// Delete a profile and what it keeps on this device; another takes over if it was active.

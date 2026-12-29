@@ -99,9 +99,11 @@ struct MiniPlayerTitle: View {
     /// In the mini-player itself, whose long lines scroll, and in the menu's copy of it.
     var pace: TitlePace?
 
+    static var titleFont: Font { Font.scaled(.subheadline).weight(.semibold) }
+
     /// As plain texts, for the mini-player's own lines too (`TitleView`).
     static func title(of song: Song?) -> some View {
-        Text(song?.title ?? "Not Playing").font(.scaled(.subheadline).weight(.semibold))
+        Text(song?.title ?? "Not Playing").font(titleFont)
     }
 
     static func artist(of song: Song) -> some View {
@@ -110,7 +112,8 @@ struct MiniPlayerTitle: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            FadingLine(part: .title, pace: pace) { Self.title(of: song) }
+            FadingLine(badge: song?.isExplicit == true, part: .title, pace: pace) { Self.title(of: song) }
+                .font(Self.titleFont)
             if let song { FadingLine(part: .artist, pace: pace) { Self.artist(of: song) } }
         }
     }
@@ -118,14 +121,17 @@ struct MiniPlayerTitle: View {
 
 nonisolated enum FadingLineMetrics {
     static let fade: CGFloat = 12
+    /// Before the badge.
+    static let gap: CGFloat = 4
 }
 
-/// One line that fades out at the end of its space.
+/// One line that fades out at the end of its space, with the badge after it always in sight.
 ///
 /// The mini-player's width changes with the tab bar's. Text cut short with dots is set anew for
 /// each width, so the end of every long title jumped as the bar shrank and grew. This is drawn
 /// once, whole, and only covered (#77). One too long for its space scrolls to show the rest (`Ticker`).
 private struct FadingLine<Line: View>: View {
+    let badge: Bool
     let part: TitlePace.Part
     let pace: TitlePace?
     let line: Line
@@ -134,7 +140,8 @@ private struct FadingLine<Line: View>: View {
     /// Stays once it has been needed: the pill grows back while the line may be on its way.
     @State private var hasTicker: Bool
 
-    init(part: TitlePace.Part, pace: TitlePace?, @ViewBuilder line: () -> Line) {
+    init(badge: Bool = false, part: TitlePace.Part, pace: TitlePace?, @ViewBuilder line: () -> Line) {
+        self.badge = badge
         self.part = part
         self.pace = pace
         self.line = line()
@@ -177,20 +184,37 @@ private struct FadingLine<Line: View>: View {
                             .padding(.vertical, -4)
                     }
                 }
+            if badge { ExplicitBadge() }
         }
     }
 
-    /// Lets the padding run out past the end, as nothing is drawn there.
     private struct Row: Layout {
+        private let gap = FadingLineMetrics.gap
+
+        private func widths(_ room: CGFloat?, _ parts: Subviews) -> (line: CGFloat, badge: CGFloat) {
+            let badge = parts.count > 1 ? parts[1].sizeThatFits(.unspecified).width + gap : 0
+            // With its padding, which may run out under the badge as nothing is drawn there.
+            let whole = parts[0].sizeThatFits(.unspecified).width
+            guard let room, room.isFinite else { return (whole, badge) }
+            let fits = whole - FadingLine.fade + badge <= room
+            return (fits ? whole : max(room - badge, 0), badge)
+        }
+
         func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-            let whole = subviews[0].sizeThatFits(.unspecified)
-            return CGSize(width: min(whole.width, proposal.width ?? .infinity), height: whole.height)
+            let widths = widths(proposal.width, subviews)
+            let height = subviews.map { $0.sizeThatFits(.unspecified).height }.max() ?? 0
+            return CGSize(width: min(widths.line + widths.badge, proposal.width ?? .infinity), height: height)
         }
 
         func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-            let whole = subviews[0].sizeThatFits(.unspecified).width
-            let width = whole - FadingLine.fade <= bounds.width ? whole : bounds.width
-            subviews[0].place(at: bounds.origin, proposal: .init(width: width, height: nil))
+            let widths = widths(bounds.width, subviews)
+            let line = subviews[0].dimensions(in: .init(width: widths.line, height: nil))
+            subviews[0].place(at: bounds.origin, proposal: .init(width: widths.line, height: nil))
+            guard subviews.count > 1 else { return }
+            let whole = subviews[0].sizeThatFits(.unspecified).width - FadingLine.fade
+            let badge = subviews[1].dimensions(in: .unspecified)
+            subviews[1].place(at: CGPoint(x: bounds.minX + min(whole + gap, bounds.width - badge.width),
+                                          y: bounds.minY + line[.lastTextBaseline] - badge[.lastTextBaseline]), proposal: .unspecified)
         }
     }
 }

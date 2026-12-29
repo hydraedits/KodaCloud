@@ -26,8 +26,12 @@ public struct LyricsClient: Sendable {
         "https://lyrics-api.boidu.dev/kugou/getLyrics",
     ]
 
-    public init(session: URLSession = .shared) {
+    /// What plays in a song's place, when YouTube holds the song back; see `StandIn`.
+    private let standIn: (@Sendable (String) async -> StandIn?)?
+
+    public init(session: URLSession = .shared, standIn: (@Sendable (String) async -> StandIn?)? = nil) {
         self.session = session
+        self.standIn = standIn
     }
 
     struct Query: Sendable {
@@ -35,6 +39,8 @@ public struct LyricsClient: Sendable {
         var artist: String
         var album: String?
         var duration: TimeInterval?
+        /// Another version plays, so only timings made for its length fit it.
+        var exactLength = false
     }
 
     /// Lyrics for `song` from the given services, ranked in the order given.
@@ -49,6 +55,24 @@ public struct LyricsClient: Sendable {
         if let cached = await Self.cache[key] { return cached }
         let query = Query(title: song.title, artist: song.artists.first?.name ?? song.artistLine,
                           album: song.album?.title, duration: song.duration)
+        guard let standIn else { return await look(query, sources: sources, key: key) }
+        // Which recording plays may still be being settled; the usual answer is the song itself.
+        async let usual = best(query, sources: sources)
+        if let other = await standIn(song.id), let length = other.duration {
+            var heard = query
+            heard.duration = length
+            heard.exactLength = other.kind != .recording
+            if heard.exactLength { heard.album = nil }
+            let key = key + "|" + other.videoId
+            if let cached = await Self.cache[key] { return cached }
+            return await look(heard, sources: sources, key: key)
+        }
+        let found = await usual
+        if let found { await Self.cache.store(found, for: key) }
+        return found
+    }
+
+    private func look(_ query: Query, sources: [LyricsSource], key: String) async -> LyricsDocument? {
         let found = await best(query, sources: sources)
         if let found { await Self.cache.store(found, for: key) }
         return found
@@ -64,8 +88,9 @@ public struct LyricsClient: Sendable {
     private func best(_ query: Query, sources: [LyricsSource]) async -> LyricsDocument? {
         let providers = sources.map { source -> @Sendable () async -> LyricsDocument? in
             switch source {
-            case .youLyPlus: { await youLyPlus(query) }
-            case .betterLyrics: { await betterLyrics(query) }
+            // These two don't say what length their timings are for.
+            case .youLyPlus: { let found = await youLyPlus(query); return query.exactLength ? found?.untimed : found }
+            case .betterLyrics: { let found = await betterLyrics(query); return query.exactLength ? found?.untimed : found }
             case .lrclib: { await lrclib(query) }
             }
         }
@@ -175,7 +200,7 @@ public struct LyricsClient: Sendable {
         // A different cut of the song (live, extended) is timed for a different recording.
         let candidates = json.array.filter { item in
             guard let duration = query.duration, let other = item["duration"].double else { return true }
-            return abs(other - duration) <= 10
+            return abs(other - duration) <= (query.exactLength ? 2 : 10)
         }
         let best = candidates.first { $0["syncedLyrics"].nonEmpty != nil } ?? candidates.first
         return best.flatMap(Self.lrclibLyrics(from:)).map { LyricsDocument(lyrics: $0, source: .lrclib) }
@@ -216,6 +241,12 @@ public struct LyricsDocument: Sendable, Equatable {
         self.lyrics = lyrics
         self.source = source
         self.languageHint = languageHint
+    }
+
+    /// The words alone.
+    var untimed: LyricsDocument {
+        guard case .synced(let lines) = lyrics else { return self }
+        return LyricsDocument(lyrics: .plain(lines.map(\.text).joined(separator: "\n")), source: source, languageHint: languageHint)
     }
 }
 

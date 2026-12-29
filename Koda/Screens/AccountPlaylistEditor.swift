@@ -103,7 +103,7 @@ struct AccountPlaylistEditor: View {
         HStack(spacing: 12) {
             ArtworkView(artwork: row.song.artwork, size: 40, cornerRadius: 5)
             VStack(alignment: .leading, spacing: 2) {
-                Text(row.song.title).font(.scaled(.body)).lineLimit(1)
+                ExplicitTitle(row.song).font(.scaled(.body)).lineLimit(1)
                 Text(row.song.artistLine).font(.scaled(.subheadline)).foregroundStyle(.secondary).lineLimit(1)
             }
             #if os(macOS)

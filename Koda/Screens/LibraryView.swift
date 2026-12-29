@@ -290,7 +290,10 @@ struct LibraryAdditionTile: View {
                 .accessibilityElement(children: .combine)
             }
             .buttonStyle(.plain)
-            .contextMenu { PinMenuItem(pin: .userPlaylist(playlist.id)) }
+            .contextMenu {
+                PinMenuItem(pin: .userPlaylist(playlist.id))
+                HidePlaylistMenuItem(playlist: .userPlaylist(playlist.id))
+            }
         }
     }
 
@@ -298,7 +301,8 @@ struct LibraryAdditionTile: View {
         if let route = Route(item) {
             NavigationLink(value: route) {
                 GeometryReader { geometry in
-                    CoverCard(artwork: item.artwork, title: item.title, subtitle: subtitle(item), width: geometry.size.width, zoom: route)
+                    CoverCard(artwork: item.artwork, title: item.title, subtitle: subtitle(item), width: geometry.size.width, zoom: route,
+                              isExplicit: item.isExplicit)
                 }
                 .aspectRatio(0.78, contentMode: .fit)
             }
@@ -330,6 +334,7 @@ private struct PinnedGrid: View {
                     tile(pin)
                         .contextMenu {
                             PinMenuItem(pin: pin)
+                            HidePlaylistMenuItem(playlist: pin)
                             Button("Move Earlier", systemImage: "arrow.left") { withAnimation(.smooth) { library.movePin(pin, by: -1) } }
                                 .disabled(library.pins.first == pin)
                             Button("Move Later", systemImage: "arrow.right") { withAnimation(.smooth) { library.movePin(pin, by: 1) } }
@@ -346,13 +351,13 @@ private struct PinnedGrid: View {
         switch pin {
         case .song(let song):
             Button { player.play([song]) } label: {
-                card(title: song.title, subtitle: song.artistLine) { side in
+                card(title: song.title, song: song, subtitle: song.artistLine) { side in
                     ArtworkView(artwork: song.artwork, size: side, cornerRadius: 10)
                 }
             }
             .buttonStyle(.plain)
         case .album(let album):
-            link(.album(album), title: album.title, subtitle: album.artistLine) { ArtworkView(artwork: album.artwork, size: $0, cornerRadius: 10) }
+            link(.album(album), title: album.title, isExplicit: album.isExplicit, subtitle: album.artistLine) { ArtworkView(artwork: album.artwork, size: $0, cornerRadius: 10) }
         case .playlist(let playlist):
             link(.playlist(playlist), title: playlist.title, subtitle: playlist.subtitle) { ArtworkView(artwork: playlist.artwork, size: $0, cornerRadius: 10) }
         case .artist(let artist):
@@ -365,26 +370,34 @@ private struct PinnedGrid: View {
             }
         case .liked:
             link(.songs(title: "Liked Songs", source: .liked), title: "Liked Songs", subtitle: "Playlist") { side in
-                JumpBackIn.cover(.liked(count: library.liked.count, songs: library.liked), size: side)
+                PlaylistMosaic(songs: library.liked, size: side)
+                    .overlay(alignment: .bottomTrailing) {
+                        Image(systemName: "heart.fill")
+                            .font(.scaledSystem(size: 13, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 28, height: 28)
+                            .background(.black.opacity(0.45), in: .circle)
+                            .padding(8)
+                    }
             }
         }
     }
 
-    private func link(_ route: Route, title: String, subtitle: String?, @ViewBuilder cover: @escaping (CGFloat) -> some View) -> some View {
-        NavigationLink(value: route) { card(route, title: title, subtitle: subtitle, cover: cover) }
+    private func link(_ route: Route, title: String, isExplicit: Bool? = nil, subtitle: String?, @ViewBuilder cover: @escaping (CGFloat) -> some View) -> some View {
+        NavigationLink(value: route) { card(route, title: title, isExplicit: isExplicit, subtitle: subtitle, cover: cover) }
             .buttonStyle(.plain)
     }
 
     /// The cover fills the column's width; its size comes from the column, never the image.
     /// `route` is the page it opens, which zooms out of the cover.
-    private func card(_ route: Route? = nil, title: String, subtitle: String?, @ViewBuilder cover: @escaping (CGFloat) -> some View) -> some View {
+    private func card(_ route: Route? = nil, title: String, isExplicit: Bool? = nil, song: Song? = nil, subtitle: String?, @ViewBuilder cover: @escaping (CGFloat) -> some View) -> some View {
         let round: Bool = if case .artist = route { true } else { false }
         return VStack(alignment: .leading, spacing: 5) {
             Color.clear
                 .aspectRatio(1, contentMode: .fit)
                 .overlay { GeometryReader { cover($0.size.width) } }
                 .zoomSource(route, shape: RoundedRectangle(cornerRadius: round ? 400 : 10, style: .continuous))
-            Text(title).font(.scaled(.footnote).weight(.medium)).lineLimit(1)
+            ExplicitTitle(title, isExplicit: isExplicit, song: song).font(.scaled(.footnote).weight(.medium)).lineLimit(1)
             if let subtitle {
                 Text(subtitle).font(.scaled(.caption)).foregroundStyle(.secondary).lineLimit(1)
             }

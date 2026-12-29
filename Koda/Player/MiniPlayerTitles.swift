@@ -253,7 +253,7 @@ private final class TitleView: UIView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     func show(_ song: Song?) {
-        title.show(MiniPlayerTitle.title(of: song))
+        title.show(MiniPlayerTitle.title(of: song), badge: song?.isExplicit == true)
         artist.show(song.map(MiniPlayerTitle.artist))
         setNeedsLayout()
     }
@@ -271,13 +271,15 @@ private final class TitleView: UIView {
     }
 }
 
-/// One line that fades out at the end of its space. The text is laid out once,
-/// whole, and only what covers its end moves (`FadingLine`).
+/// One line that fades out at the end of its space, with its badge always in sight. The text is
+/// laid out once, whole, and only what covers its end and the badge move (`FadingLine`).
 private final class LineView: UIView {
     private let ticker = TickerLine()
+    /// The text's own, as the badge isn't covered with it.
     private let space = UIView()
     private let cover = SoftEdges(start: 0, end: FadingLineMetrics.fade)
     private var text: AnyView?
+    private var badge: (UIView & UIContentView)?
     private var whole = CGSize.zero
 
     init(_ part: TitlePace.Part, pace: TitlePace) {
@@ -291,9 +293,22 @@ private final class LineView: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func show(_ text: (some View)?) {
+    func show(_ text: (some View)?, badge hasBadge: Bool = false) {
         self.text = text.map { AnyView($0.lineLimit(1).fixedSize()) }
         ticker.show(self.text ?? AnyView(EmptyView()))
+        badge?.removeFromSuperview()
+        badge = nil
+        guard hasBadge, let text else { return }
+        // On the text's baseline.
+        let view = UIHostingConfiguration {
+            HStack(alignment: .lastTextBaseline, spacing: 0) {
+                text.hidden().fixedSize().frame(width: 0).clipped()
+                ExplicitBadge().font(MiniPlayerTitle.titleFont)
+            }
+        }.margins(.all, 0).makeContentView()
+        view.backgroundColor = .clear
+        addSubview(view)
+        badge = view
     }
 
     /// Its height; none without a text.
@@ -305,15 +320,22 @@ private final class LineView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-                space.frame = bounds
+        let fade = FadingLineMetrics.fade, gap = FadingLineMetrics.gap
+        let badgeSize = badge?.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize) ?? .zero
+        let room = bounds.width - (badge == nil ? 0 : badgeSize.width + gap)
+        // Without a badge up to the end of the space: a line still on its way there has its copy behind it.
+        let shown = max(badge == nil ? room : min(whole.width + fade, room), 0)
+        space.frame = bounds
         // Letters reach out past their line, and those that scroll away fade out under the soft
         // edge of the titles.
-        cover.frame = CGRect(x: -MiniPlayerTitles.fade, y: -4, width: bounds.width + MiniPlayerTitles.fade, height: bounds.height + 8)
+        cover.frame = CGRect(x: -MiniPlayerTitles.fade, y: -4, width: shown + MiniPlayerTitles.fade, height: bounds.height + 8)
         cover.layoutIfNeeded()
+        badge?.frame = CGRect(x: min(whole.width + gap, bounds.width - badgeSize.width), y: 0, width: badgeSize.width, height: bounds.height)
+        badge?.layoutIfNeeded()
         UIView.performWithoutAnimation {
             ticker.frame = CGRect(origin: .zero, size: whole)
             ticker.layoutIfNeeded()
-            ticker.fit(overflows: bounds.width < whole.width - 1)
+            ticker.fit(overflows: room < whole.width - 1)
         }
     }
 }

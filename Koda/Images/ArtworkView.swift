@@ -93,11 +93,21 @@ struct ArtworkView: View {
                 image = preview
             }
             guard !previewOnly, !Task.isCancelled else { return }
+            // Nothing in memory, as after a relaunch: the picture small, if that much is on disk,
+            // while the right size downloads.
+            if ImagePipeline.shared.cachedAtAnySize(url) == nil, let small = await ImagePipeline.shared.standIn(url, pixels: pixels) {
+                guard !Task.isCancelled else { return }
+                loadedURL = url
+                image = small
+            }
             // Between two sizes of the same picture a fade only lets the grey behind them through:
             // with each new song the cover went a quarter darker and back as its sharp one arrived.
-            let fades = !(loadedURL == url && image != nil) && ImagePipeline.shared.cachedAtAnySize(url) == nil
-            let loaded = await ImagePipeline.shared.image(url, pixels: pixels)
+            let changes = !(loadedURL == url && image != nil) && ImagePipeline.shared.cachedAtAnySize(url) == nil
+            let (loaded, downloaded) = await ImagePipeline.shared.load(url, pixels: pixels)
             guard !Task.isCancelled else { return }
+            // One that was on disk is just there. Fading in made covers already on the phone look
+            // as though they were being fetched.
+            let fades = changes && (image != nil || downloaded)
             withAnimation(fades ? .easeOut(duration: 0.2) : nil) {
                 loadedURL = url
                 image = loaded

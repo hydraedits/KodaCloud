@@ -18,6 +18,12 @@ extension PlayQueue {
         }
         return result
     }
+
+    /// The nearest song before the current one that `fits`. Repeating, it goes on round from the end.
+    func itemBefore(where fits: (QueueItem) -> Bool) -> QueueItem? {
+        guard let start = currentIndex else { return nil }
+        return items[..<start].last(where: fits) ?? (repeatMode == .off ? nil : items[(start + 1)...].last(where: fits))
+    }
 }
 
 /// A short-lived reservation for one queue occurrence. The foreground can take

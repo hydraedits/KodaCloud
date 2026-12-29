@@ -58,7 +58,13 @@ public enum SearchRanking {
                 + recent + (artists.contains(artist) ? 15 : 0)
         }
         var seen = Set<String>()
-        let local = (personal.liked + personal.history).filter { relevance($0, query: queryWords) >= 200 }
+        // Every word must be there before the title is worth reading closely: this looks through
+        // everything the listener liked or played, for each answer that comes in.
+        let wanted = Set(queryWords)
+        let local = (personal.liked + personal.history).filter { song in
+            wanted.isSubset(of: words(song.title) + words(song.artists.first?.name ?? song.artistLine) + words(song.artistLine))
+                && relevance(song, query: queryWords) >= 200
+        }
         return (candidates + local).filter { allowed($0) && seen.insert($0.id).inserted }
             .enumerated().map { (song: $0.element, relevance: relevance($0.element, query: queryWords), preference: preference($0.element), order: $0.offset) }
             .sorted {

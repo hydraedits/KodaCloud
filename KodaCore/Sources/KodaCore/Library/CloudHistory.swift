@@ -206,7 +206,7 @@ public struct CloudHistory: Codable, Sendable, Equatable {
             } else if index == 0, now.timeIntervalSince(event.date) < 600 {
                 continue
             }
-            guard let song = try? encoder.encode(event.song) else { continue }
+            guard let song = try? encoder.encode(event.song.unmarked) else { continue }
             out.append((key, Self.playItem(song: song, at: at, heardMs: heardMs)))
         }
         return out

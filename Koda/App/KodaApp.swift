@@ -50,6 +50,7 @@ struct KodaApp: App {
             model.live.scenePhaseChanged(active: phase == .active, background: phase == .background)
             if phase == .active {
                 model.lastFM.syncSoon()
+                model.fillExplicitMarks()
                 model.accountsBecameActive()
                 model.cloud.becameActive()
                 #if os(iOS)
@@ -155,5 +156,6 @@ extension View {
             .environment(model.library)
             .environment(model.downloads)
             .environment(model.lastFM)
+            .environment(model.explicitMarks)
     }
 }

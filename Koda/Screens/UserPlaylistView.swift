@@ -133,6 +133,7 @@ struct UserPlaylistView: View {
                     }
                     KeepOfflineToggle(key: OfflineKeeper.key(own: playlist.id))
                     PinMenuItem(pin: .userPlaylist(playlist.id))
+                    HidePlaylistMenuItem(playlist: .userPlaylist(playlist.id))
                     Button("Delete Playlist", systemImage: "trash", role: .destructive) { confirmDelete = true }
                 }
             }
@@ -182,6 +183,7 @@ struct UserPlaylistView: View {
                     }
                     KeepOfflineToggle(key: OfflineKeeper.key(own: playlist.id))
                     PinMenuItem(pin: .userPlaylist(playlist.id))
+                    HidePlaylistMenuItem(playlist: .userPlaylist(playlist.id))
                     Button("Edit Details…", systemImage: "pencil") { editingDetails = true }
                     Button("Delete Playlist…", systemImage: "trash", role: .destructive) { confirmDelete = true }
                 }
@@ -314,10 +316,7 @@ struct PlaylistMosaic: View {
     var size: CGFloat
     var cornerRadius: CGFloat = 10
 
-    private var covers: [Artwork] {
-        var seen = Set<URL>()
-        return songs.compactMap(\.artwork).filter { seen.insert($0.url(pixels: 120)).inserted }.prefix(4).map { $0 }
-    }
+    private var covers: [Artwork] { Artwork.distinct(in: songs, limit: 4) }
 
     var body: some View {
         let covers = covers

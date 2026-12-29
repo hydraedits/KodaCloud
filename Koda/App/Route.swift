@@ -22,6 +22,8 @@ enum Route: Hashable {
     case history
     case libraryCollection(LibraryCollectionsView.Kind)
     case libraryGenres
+    /// The playlists hidden from Library, to bring back.
+    case hiddenPlaylists
     /// A YouTube video's watch page.
     case video(Video)
     /// A YouTube channel's page.
@@ -88,7 +90,7 @@ private struct RouteDestinations: ViewModifier {
             .navigationDestination(for: Route.self) { route in
                 let zooms = zoomCollections && route.zooms
                 destination(route)
-                    .navigationPageInteractionBoundary(zoom: zooms ? CoverZoomID(route: route, stack: zoom) : nil)
+                    .navigationPageInteractionBoundary(zoom: zooms ? CoverZoomID(route: route.zoomID, stack: zoom) : nil)
                     .background {
                         // A shared-bar fade also hides the root's incoming title/controls.
                         // UIKit already transitions these items when the root owns a toolbar.
@@ -116,6 +118,7 @@ private struct RouteDestinations: ViewModifier {
         case .history: HistoryView()
         case .libraryCollection(let kind): LibraryCollectionsView(kind: kind)
         case .libraryGenres: LibraryGenresView()
+        case .hiddenPlaylists: HiddenPlaylistsView()
         case .video(let video): VideoWatchView(video: video)
         case .channel(let id, let name): ChannelView(channelId: id, name: name)
         case .watched: VideoLibraryView()
@@ -138,6 +141,14 @@ extension Route {
         default: false
         }
     }
+
+    /// The route as its cover is known by. A saved album can learn its explicit mark while its
+    /// page is open; the page must still find the cover it came from.
+    var zoomID: Route {
+        guard case .album(var album) = self else { return self }
+        album.isExplicit = nil
+        return .album(album)
+    }
 }
 
 private struct ZoomSource: ViewModifier {
@@ -151,8 +162,8 @@ private struct ZoomSource: ViewModifier {
         #if os(iOS)
         if let route, route.zooms, let zoom {
             content
-                .coverZoomSource(CoverZoomID(route: route, stack: zoom))
-                .matchedTransitionSource(id: route, in: zoom) { $0.clipShape(shape) }
+                .coverZoomSource(CoverZoomID(route: route.zoomID, stack: zoom))
+                .matchedTransitionSource(id: route.zoomID, in: zoom) { $0.clipShape(shape) }
         } else {
             content
         }
@@ -167,7 +178,7 @@ private extension View {
     func zoomTransition(_ route: Route?, in zoom: Namespace.ID) -> some View {
         #if os(iOS)
         if let route {
-            navigationTransition(.zoom(sourceID: route, in: zoom))
+            navigationTransition(.zoom(sourceID: route.zoomID, in: zoom))
         } else {
             self
         }

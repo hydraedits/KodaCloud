@@ -8,15 +8,22 @@ struct CoverCard<Cover: View>: View {
     var width: CGFloat
     /// The page the card opens, which zooms out of its cover.
     var zoom: Route?
+    /// An explicit song or album has the badge after its title.
+    var isExplicit: Bool?
+    /// The song the card is for, whose badge may be found after the card is drawn.
+    var song: Song?
     let cover: Cover
     @Environment(\.snowSettles) private var snowSettles
 
     /// A card with a cover drawn by the caller, such as a playlist's mosaic, at `width` square.
-    init(title: String, subtitle: String?, width: CGFloat = 156, zoom: Route? = nil, @ViewBuilder cover: () -> Cover) {
+    init(title: String, subtitle: String?, width: CGFloat = 156, zoom: Route? = nil, isExplicit: Bool? = nil, song: Song? = nil,
+         @ViewBuilder cover: () -> Cover) {
         self.title = title
         self.subtitle = subtitle
         self.width = width
         self.zoom = zoom
+        self.isExplicit = isExplicit
+        self.song = song
         self.cover = cover()
     }
 
@@ -26,7 +33,7 @@ struct CoverCard<Cover: View>: View {
                 .snowLedge(cornerRadius: 10, when: snowSettles)
                 .zoomSource(zoom)
             VStack(alignment: .leading, spacing: 1) {
-                Text(title)
+                ExplicitTitle(title, isExplicit: isExplicit, song: song)
                     .font(.scaled(.subheadline).weight(.medium))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
@@ -44,8 +51,9 @@ struct CoverCard<Cover: View>: View {
 }
 
 extension CoverCard where Cover == ArtworkView {
-    init(artwork: Artwork?, title: String, subtitle: String?, width: CGFloat = 156, zoom: Route? = nil) {
-        self.init(title: title, subtitle: subtitle, width: width, zoom: zoom) {
+    init(artwork: Artwork?, title: String, subtitle: String?, width: CGFloat = 156, zoom: Route? = nil, isExplicit: Bool? = nil,
+         song: Song? = nil) {
+        self.init(title: title, subtitle: subtitle, width: width, zoom: zoom, isExplicit: isExplicit, song: song) {
             ArtworkView(artwork: artwork, size: width, cornerRadius: 10)
         }
     }
@@ -90,13 +98,15 @@ struct ItemCard: View {
         switch item {
         case .song(let song):
             Button { onPlay(song) } label: {
-                CoverCard(artwork: song.artwork, title: song.title, subtitle: subtitle ?? song.artistLine, width: width)
+                CoverCard(artwork: song.artwork, title: song.title, subtitle: subtitle ?? song.artistLine, width: width,
+                          song: song)
             }
             .buttonStyle(.plain)
             .songMenu(song)
         case .album(let album):
             NavigationLink(value: Route.album(album)) {
-                CoverCard(artwork: album.artwork, title: album.title, subtitle: subtitle ?? album.cardSubtitle, width: width, zoom: .album(album))
+                CoverCard(artwork: album.artwork, title: album.title, subtitle: subtitle ?? album.cardSubtitle, width: width,
+                          zoom: .album(album), isExplicit: album.isExplicit)
             }
             .buttonStyle(.plain)
             .contextMenu { CollectionMenuItems(item: item) } preview: { CollectionPreview(item: item, subtitle: subtitle) }
@@ -148,12 +158,14 @@ struct CollectionMenuItems: View {
             }
             Section {
                 let saved = library.isSaved(playlist: playlist.id)
-                // The account's own playlist is deleted on its page, not taken out of the library.
+                // The account's own playlist is deleted on its page, not taken out of the library;
+                // hiding it leaves the account as it is.
                 if !library.isOwned(playlist: playlist.id) {
                     Button(saved ? "Remove from Library" : "Add to Library", systemImage: saved ? "minus.circle" : "plus") {
                         library.toggleSave(playlist)
                     }
                 }
+                HidePlaylistMenuItem(playlist: .playlist(playlist))
                 PinMenuItem(pin: .playlist(playlist))
                 ShareLink(item: URL(string: "https://music.youtube.com/playlist?list=\(playlist.id)")!) {
                     Label("Share", systemImage: "square.and.arrow.up")
@@ -186,7 +198,7 @@ struct CollectionPreview: View {
     var opens = false
 
     var body: some View {
-        MenuCard(title: item.title, subtitle: subtitle ?? defaultSubtitle, artwork: item.artwork, isArtist: isArtist, opens: opens)
+        MenuCard(title: ExplicitTitle(item), subtitle: subtitle ?? defaultSubtitle, artwork: item.artwork, isArtist: isArtist, opens: opens)
     }
 
     private var isArtist: Bool { if case .artist = item { true } else { false } }

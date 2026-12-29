@@ -22,10 +22,18 @@ public struct Taste: Sendable, Equatable {
 
     @MainActor
     public init(library: Library, now: Date = Date(), maxSeeds: Int = 4) {
-        let liked = Set(library.liked.map(\.id))
+        self.init(stats: library.songStats, liked: library.liked, kept: library.taste.songs, hidden: library.notInterested,
+                  now: now, maxSeeds: maxSeeds)
+    }
+
+    /// The same from the library's parts, off the main thread: it ranks every song ever played.
+    /// `kept`: the songs kept in taste setup.
+    public init(stats played: [String: SongStats], liked likedSongs: [Song], kept: [Song], hidden: NotInterested,
+                now: Date = Date(), maxSeeds: Int = 4) {
+        let liked = Set(likedSongs.map(\.id))
         var scored: [(stats: SongStats, score: Double)] = []
         // What the listener asked not to be offered doesn't seed their mix either.
-        for stats in library.songStats.values where !library.isHidden(stats.song) {
+        for stats in played.values where !hidden.hides(stats.song) {
             let age = max(0, now.timeIntervalSince(stats.lastPlayed))
             let decay: Double = pow(0.5, age / Self.halfLife)
             let bonus: Double = liked.contains(stats.song.id) ? 2 : 0
@@ -37,7 +45,7 @@ public struct Taste: Sendable, Equatable {
         guard !scored.isEmpty else {
             // Nothing played yet: what the listener liked, then what they kept in taste setup.
             var seen = Set<String>()
-            let said = (library.liked + library.taste.songs).filter { !library.isHidden($0) && seen.insert($0.id).inserted }
+            let said = (likedSongs + kept).filter { !hidden.hides($0) && seen.insert($0.id).inserted }
             (artists, seeds) = Self.fromLiked(said, maxSeeds: maxSeeds)
             return
         }
@@ -57,7 +65,7 @@ public struct Taste: Sendable, Equatable {
             // Only a few artists played here yet, as just after signing in: the account's liked
             // songs fill the rest, so the mix isn't one or two artists' radios alone.
             let played = Set(artists)
-            let said = library.liked.filter { !library.isHidden($0) && !played.contains(Self.leadArtist($0)) }
+            let said = likedSongs.filter { !hidden.hides($0) && !played.contains(Self.leadArtist($0)) }
             let more = Self.fromLiked(said, maxSeeds: maxSeeds - seeds.count)
             artists += more.artists.prefix(more.seeds.count)
             seeds += more.seeds

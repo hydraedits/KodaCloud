@@ -26,6 +26,7 @@ struct QueuePanel: View {
     @Environment(AppModel.self) private var model
     @Environment(Player.self) private var player
     @Environment(Library.self) private var library
+    @Environment(ExplicitMarks.self) private var marks: ExplicitMarks?
     /// What the last Clear or Remove took out, offered back for a few seconds.
     @State private var undo: Undo?
     @State private var removals = 0
@@ -207,7 +208,8 @@ struct QueuePanel: View {
                 .contextMenu {
                     menu(for: item)
                 } preview: {
-                    SongPreview(song: item.song)
+                    // Drawn apart from the page, it doesn't have what the page's views share.
+                    SongPreview(song: item.song).environment(marks)
                 }
                 .accessibilityAction(named: "Remove from Queue") { remove(item) }
                 // For VoiceOver, which can't drag a row by its lines.
@@ -414,7 +416,7 @@ struct QueuePanel: View {
                     Button("Remove from History", systemImage: "minus.circle", role: .destructive) { remove(past) }
                 }
             } preview: {
-                SongPreview(song: past.song)
+                SongPreview(song: past.song).environment(marks)
             }
             .accessibilityAction(named: "Play Next") { playNext(past) }
             .accessibilityAction(named: "Remove from History") { remove(past) }
@@ -689,7 +691,7 @@ private struct QueueRow: View {
         HStack(spacing: 12) {
             ArtworkView(artwork: song.artwork, size: 44, cornerRadius: 6)
             VStack(alignment: .leading, spacing: 2) {
-                Text(song.title).font(.scaled(.subheadline).weight(.medium)).lineLimit(1)
+                ExplicitTitle(song.title, isExplicit: song.isExplicit).font(.scaled(.subheadline).weight(.medium)).lineLimit(1)
                 Text(unavailable ? "Unavailable · Tap to retry" : song.artistLine).font(.scaled(.caption)).foregroundStyle(Color.secondary).lineLimit(1)
             }
             Spacer(minLength: 0)

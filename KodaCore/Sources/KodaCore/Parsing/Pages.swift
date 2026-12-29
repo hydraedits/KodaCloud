@@ -61,14 +61,16 @@ enum Pages {
                 } else if target.isAlbum {
                     let by = Rows.byline(subtitleRuns)
                     results.top = .album(AlbumSummary(id: target.id, title: name, artistLine: by.line, artists: by.artists,
-                                                      year: Rows.year(subtitleRuns), kind: Rows.kind(subtitleRuns), artwork: artwork))
+                                                      year: Rows.year(subtitleRuns), kind: Rows.kind(subtitleRuns), artwork: artwork,
+                                                      isExplicit: card.explicitBadge))
                 } else if target.isPlaylist {
                     results.top = .playlist(PlaylistSummary(id: String(target.id.trimmingPrefix("VL")), title: name, subtitle: segmentAfterLabel(subtitleRuns), artwork: artwork))
                 }
             } else if let videoId = titleRuns.first?["navigationEndpoint"]["watchEndpoint"]["videoId"].nonEmpty {
                 let by = Rows.byline(subtitleRuns)
                 results.top = .song(Song(id: videoId, title: title.text, artistLine: by.line, artists: by.artists,
-                                         album: Rows.album(subtitleRuns), artwork: artwork, isVideo: Rows.isVideo(card)))
+                                         album: Rows.album(subtitleRuns), artwork: artwork, isVideo: Rows.isVideo(card),
+                                         isExplicit: card.explicitBadge))
             }
         }
 
@@ -98,12 +100,32 @@ enum Pages {
         return results
     }
 
+    /// The answer to a query still being typed: a list of queries, then rows as in the results.
+    static func suggestions(_ root: JSON) -> SearchSuggestions {
+        var found = SearchSuggestions()
+        for section in root.objects("searchSuggestionsSectionRenderer") {
+            for entry in section["contents"].array {
+                let text = entry["searchSuggestionRenderer"]["suggestion"].text
+                if !text.isEmpty { found.queries.append(text) }
+                let row = entry["musicResponsiveListItemRenderer"]
+                guard row.exists, let item = Rows.item(listRow: row) else { continue }
+                // Through the results' own filter, for what isn't music.
+                var kept = SearchResults.empty
+                add(item, row: row, to: &kept)
+                if !kept.isEmpty { found.items.append(item) }
+            }
+        }
+        found.items = dedupe(found.items)
+        return found
+    }
+
     private static func add(_ item: MusicItem, row: JSON, to results: inout SearchResults) {
         switch item {
         case .song(let song):
             // Podcast episodes link a non-music page from their title.
             if Rows.columns(row).first?.runs.contains(where: { $0.link != nil }) == true { return }
             if song.isVideo { results.videos.append(song) } else { results.songs.append(song) }
+            if row.strings("musicVideoType").first == "MUSIC_VIDEO_TYPE_OMV" { results.officialVideos.insert(song.id) }
         case .album(let album): results.albums.append(album)
         case .artist(let artist):
             // Profiles are user channels, not artists.
@@ -135,7 +157,8 @@ enum Pages {
         let subtitle = header["subtitle"].runs
         let artwork = header["thumbnail"].bestThumbnail
         let summary = AlbumSummary(id: id, title: title, artistLine: by.line, artists: by.artists,
-                                   year: Rows.year(subtitle), kind: Rows.kind(subtitle), artwork: artwork)
+                                   year: Rows.year(subtitle), kind: Rows.kind(subtitle), artwork: artwork,
+                                   isExplicit: header.explicitBadge)
         let albumRef = AlbumRef(id: id, title: title)
 
         // Only the track shelf: "Other versions" and "Releases for you" must never become tracks.
@@ -182,6 +205,7 @@ enum Pages {
             song.id = match.id
             song.isVideo = false
             song.duration = match.duration ?? track.duration
+            song.isExplicit = match.isExplicit ?? track.isExplicit
             return song
         }
     }
@@ -289,11 +313,13 @@ enum Pages {
     /// version with the id that was asked for.
     static func queueDatas(_ root: JSON, asked: [String]) -> [Song] {
         var found: [String: Song] = [:]
-        for entry in root["queueDatas"].array {
-            let versions = entry["content"].objects("playlistPanelVideoRenderer").compactMap(Rows.song(panel:))
-            for song in versions where found[song.id] == nil { found[song.id] = song }
-        }
+        for song in queueVersions(root).joined() where found[song.id] == nil { found[song.id] = song }
         return asked.compactMap { found[$0] }
+    }
+
+    /// Each entry's song and, where it has one, its other version.
+    static func queueVersions(_ root: JSON) -> [[Song]] {
+        root["queueDatas"].array.map { $0["content"].objects("playlistPanelVideoRenderer").compactMap(Rows.song(panel:)) }
     }
 
     // MARK: Radio (/next)

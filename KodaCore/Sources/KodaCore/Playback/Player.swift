@@ -288,11 +288,23 @@ public final class Player {
     var streamRewriter: ((ResolvedStream) -> ResolvedStream)?
     /// Other catalogues share this player's queue and native system controls.
     @ObservationIgnored public var externalStream: (@MainActor (Song, StreamQuality) async throws -> ResolvedStream)?
-    /// The same recording from elsewhere, for a song YouTube age-restricts. Gets the length YouTube gave.
+    /// The artist's own upload elsewhere, for a song YouTube age-restricts, or won't play and has
+    /// no other upload of. Gets the length YouTube gave.
     @ObservationIgnored public var ageRestrictedStream: (@MainActor (Song, StreamQuality) async throws -> ResolvedStream)?
-    /// Songs whose audio came from there or as the signed-in account, by id: never kept as a
-    /// file, and no fault of the anonymous identity when they fail.
+    /// Songs whose audio came from there, from another upload or as the signed-in account, by id:
+    /// never kept as a file, and no fault of the anonymous identity when they fail.
     @ObservationIgnored private var playingElsewhere: Set<String> = []
+    /// Songs passed over one after another with none playing in between.
+    @ObservationIgnored private var brokenInARow = 0
+    private static let brokenLimit = 3
+    /// The song Previous was pressed on, until an earlier one plays: a song that turns out to be
+    /// unavailable on the way is passed backwards, never forwards to where the listener came from.
+    @ObservationIgnored private var goingBackFrom: UUID?
+    /// Occurrences found to be unavailable, which Previous passes over without trying them again.
+    @ObservationIgnored private var unavailable: Set<UUID> = []
+    /// Why Previous led back to the song it was pressed on; gone after a few seconds.
+    public private(set) var notice: String?
+    @ObservationIgnored private var noticeEnd: Task<Void, Never>?
     private var generation = 0
     @ObservationIgnored private var preparations: [UUID: QueuePreparation] = [:]
     @ObservationIgnored private var currentLookup: Task<ResolvedStream, Error>?
@@ -384,6 +396,8 @@ public final class Player {
 
     // MARK: - Reading
 
+    /// Copy into the observed parts what changed in the queue, and nothing else, so a
+    /// view is told only when the part it shows is different.
     private func notePlayed() {
         let item = queue.current
         guard item?.id != lastCurrent?.id else { return }
@@ -394,7 +408,7 @@ public final class Player {
             if let index = played.lastIndex(where: { $0.item == item.id }) { played.removeSubrange(index...) }
             return
         }
-        played.append(PlayedSong(song: left.song, item: left.id))
+        played.append(PlayedSong(song: marked(left.song), item: left.id))
         if played.count > Self.playedLimit { played.removeFirst(played.count - Self.playedLimit) }
     }
 
@@ -406,16 +420,33 @@ public final class Player {
     /// Take one song out of the queue's History.
     public func removePlayed(_ id: PlayedSong.ID) { played.removeAll { $0.id == id } }
 
-    /// Copy into the observed parts what changed in the queue, and nothing else, so a
-    /// view is told only when the part it shows is different.
     private func publishQueue() {
         notePlayed()
-        let song = queue.current?.song
-        if current != song { current = song }
+        let song = queue.current.map { marked($0.song) }
+        if current != song {
+            current = song
+            if notice != nil { notice = nil }
+        }
         if isShuffled != queue.isShuffled { isShuffled = queue.isShuffled }
         if repeatMode != queue.repeatMode { repeatMode = queue.repeatMode }
-        let next = queue.upcoming
-        if !upcoming.elementsEqual(next) { upcoming = Array(next) }
+        let next = queue.upcoming.map { QueueItem(song: marked($0.song), id: $0.id) }
+        if upcoming != next { upcoming = next }
+    }
+
+    /// Whether a song without a badge of its own is known to be explicit (`ExplicitMarks`). What
+    /// is published for screens carries the answer; the queue keeps its songs as they came.
+    @ObservationIgnored public var knownExplicit: ((Song) -> Bool)? {
+        didSet { publishQueue() }
+    }
+
+    /// More songs are known to be explicit than when the queue was last published.
+    public func explicitMarksChanged() { publishQueue() }
+
+    private func marked(_ song: Song) -> Song {
+        guard song.isExplicit == nil, knownExplicit?(song) == true else { return song }
+        var song = song
+        song.isExplicit = true
+        return song
     }
 
     public var isMuted = false {
@@ -450,8 +481,9 @@ public final class Player {
         guard !songs.isEmpty else { return }
         queue.replace(with: songs, startAt: index, shuffled: shuffled)
         retried = []
-        unavailableUpcoming.removeAll()
+        forgetUnavailable()
         wantsToPlay = true
+        listenerChose(queue.current)
         loadAfterSkip()
     }
 
@@ -460,7 +492,7 @@ public final class Player {
     public func take(_ handed: PlayQueue, at position: TimeInterval, playing: Bool) {
         guard let song = handed.current?.song else { return }
         cancelPendingNext()
-        unavailableUpcoming.removeAll()
+        forgetUnavailable()
         queue = handed
         retried = []
         wantsToPlay = playing
@@ -474,7 +506,7 @@ public final class Player {
             finishTail()
             cancelFadeIn()
             isBuffering = false
-            duration = song.duration ?? 0
+            duration = expectedLength(of: song)
             timeAnchor = TimeAnchor(position: position, date: Date(), rate: 0)
             phase = .idle
             updateNowPlaying()
@@ -513,7 +545,10 @@ public final class Player {
         wantsToPlay = true
         activateAudioSession()
         if avPlayer.currentItem == nil || phase != .ready {
-            if case .failed = phase, let id = queue.current?.id { retried.remove(id) }
+            if case .failed = phase, let item = queue.current {
+                retried.remove(item.id)
+                listenerChose(item)
+            }
             loadCurrent(at: timeAnchor.position)
         } else {
             prepareNext()
@@ -553,6 +588,8 @@ public final class Player {
     public func next() {
         guard queue.current != nil else { return }
         AutoMixLog.note("queue next requested at position \(queue.currentIndex ?? -1)")
+        brokenInARow = 0
+        goingBackFrom = nil
         if nextPlayable(automatic: false) == nil {
             extendWithRadio(thenAdvance: true)
             return
@@ -588,7 +625,7 @@ public final class Player {
             isBuffering = true
             timeAnchor = TimeAnchor(position: 0, date: Date(), rate: 0)
         }
-        duration = item.song.duration ?? 0
+        duration = expectedLength(of: item.song)
         pendingNext?.cancel()
         pendingNext = Task { [weak self] in
             do { try await Task.sleep(for: .milliseconds(160)) } catch { return }
@@ -607,34 +644,106 @@ public final class Player {
 
     /// The songs either side of this one, for the mini-player to show as it is swiped. Nil where a
     /// swipe has none to show yet, as at the end of the queue, before autoplay has added more.
-    public var itemBefore: QueueItem? {
-        queue.history.last ?? (queue.repeatMode != .off && queue.items.count > 1 ? queue.items.last : nil)
-    }
+    public var itemBefore: QueueItem? { marked(previousPlayable) }
 
-    public var itemAfter: QueueItem? { queue.current == nil ? nil : nextPlayable(automatic: false) }
+    public var itemAfter: QueueItem? { queue.current == nil ? nil : marked(nextPlayable(automatic: false)) }
+
+    /// With the badge that was looked up, as the current song has it: the mini-player's titles are
+    /// drawn before they are swiped to, and the E came late.
+    private func marked(_ item: QueueItem?) -> QueueItem? { item.map { QueueItem(song: marked($0.song), id: $0.id) } }
 
     /// Back to the start of the song, or to the song before when already near the start or when
-    /// `orRestart` is false, as a swipe on the mini-player asks.
+    /// `orRestart` is false, as a swipe on the mini-player asks. The song before is the nearest
+    /// earlier one that can be played; without one, the song Previous was pressed on starts again.
     public func previous(orRestart: Bool = true) {
-        if orRestart && position() > 3 || queue.history.isEmpty && queue.repeatMode == .off {
+        guard let current = queue.current else { return }
+        let failed = if case .failed = phase { true } else { false }
+        let atStart = queue.history.isEmpty && queue.repeatMode == .off
+        if orRestart && position() > 3 || atStart && !failed {
             seek(to: 0)
             return
         }
-        let before = queue.current?.id
-        isGoingBack = true
-        queue.retreat()
-        isGoingBack = false
-        if queue.current?.id == before {
-            seek(to: 0)
-        } else {
-            loadAfterSkip()
+        brokenInARow = 0
+        guard let item = previousPlayable else {
+            if failed, returnToWhereBackStarted() { return }
+            // One still loading starts from the beginning anyway, or leads back itself if it fails.
+            if phase != .loading { seek(to: 0) }
+            if !atStart, !failed { show(Self.nothingBefore) }
+            return
         }
+        // Pressed again on the way, it still leads back to the song that was playing.
+        if goingBackFrom == nil { goingBackFrom = current.id }
+        // The failure paused it; asking for another song is asking to hear it.
+        if failed { wantsToPlay = true }
+        goBack(to: item)
+        loadAfterSkip()
+    }
+
+    private func goBack(to item: QueueItem) {
+        isGoingBack = true
+        queue.jump(to: item.id)
+        isGoingBack = false
+    }
+
+    private static let nothingBefore = "Nothing before this song is available."
+
+    /// The nearest earlier song not known to be unavailable, going round when repeating, but never
+    /// as far as the song Previous was pressed on.
+    private var previousPlayable: QueueItem? {
+        queue.itemBefore { $0.id == goingBackFrom || !isUnavailable($0) }.flatMap { $0.id == goingBackFrom ? nil : $0 }
+    }
+
+    /// Found out in this queue, or remembered from the last time the song was looked for.
+    private func isUnavailable(_ item: QueueItem) -> Bool {
+        unavailable.contains(item.id)
+            || music.standIns.answer(for: item.song.id) == .nothing && audioStore?.previewStream(item.song.id) == nil
+    }
+
+    /// Start the song Previous was pressed on again, as nothing before it plays. False when that
+    /// is no way out: it is the current song, was removed from the queue, or can't be played either.
+    private func returnToWhereBackStarted() -> Bool {
+        guard let id = goingBackFrom else { return false }
+        goingBackFrom = nil
+        guard id != queue.current?.id, let item = queue.items.first(where: { $0.id == id }), !isUnavailable(item) else { return false }
+        // Previous after a failure, which paused it.
+        if case .failed = phase { wantsToPlay = true }
+        queue.jump(to: id)
+        loadCurrent(at: 0)
+        show(Self.nothingBefore)
+        return true
+    }
+
+    private func show(_ notice: String) {
+        self.notice = notice
+        noticeEnd?.cancel()
+        noticeEnd = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(6)) } catch { return }
+            self?.notice = nil
+        }
+    }
+
+    /// For another queue, or none.
+    private func forgetUnavailable() {
+        unavailableUpcoming.removeAll()
+        unavailable.removeAll()
+        goingBackFrom = nil
+        noticeEnd?.cancel()
+        notice = nil
     }
 
     public func jump(to id: UUID) {
         guard id != queue.current?.id, queue.jump(to: id) else { return }
         unavailableUpcoming.remove(id)
+        goingBackFrom = nil
+        listenerChose(queue.current)
         move(to: queue.current)
+    }
+
+    /// A song asked for by hand is looked for again, whatever was found out about it before.
+    private func listenerChose(_ item: QueueItem?) {
+        brokenInARow = 0
+        if let item { unavailable.remove(item.id) }
+        if let song = item?.song, music.standIns.answer(for: song.id) == .nothing { music.standIns.set(nil, for: song.id) }
     }
 
     /// Whether the bar can move the song: a loaded one, or one brought back at launch and not
@@ -799,7 +908,7 @@ public final class Player {
         currentLookup = nil
         for entry in preparations.values { entry.lookup.cancel() }
         preparations.removeAll()
-        unavailableUpcoming.removeAll()
+        forgetUnavailable()
         endTransition()
         finishTail()
         cancelFadeIn()
@@ -885,7 +994,7 @@ public final class Player {
         // A song shown as playing from the old position would jump; show the new one at once.
         phase = .loading
         isBuffering = wantsToPlay
-        duration = item.song.duration ?? 0
+        duration = expectedLength(of: item.song)
         timeAnchor = TimeAnchor(position: position, date: Date(), rate: 0)
         updateNowPlaying()
         persistQueue()
@@ -922,6 +1031,9 @@ public final class Player {
                 guard token == generation, queue.current?.id == item.id else { return }
                 cancelFadeIn()
                 phase = .ready
+                brokenInARow = 0
+                goingBackFrom = nil
+                unavailable.remove(item.id)
                 restoreStallWaiting()
                 if wantsToPlay {
                     beginPlayback()
@@ -944,12 +1056,14 @@ public final class Player {
         switch error as? MusicError {
         case .unplayable:
             // A verdict on this video; the rest of the queue is fine.
+            unavailable.insert(item.id)
             skipBroken(item, message: "This song isn't available")
         case .accountAudioUnavailable:
             skipBroken(item, message: "YouTube couldn't deliver this recording. Try again.")
         case .ageRestricted:
+            unavailable.insert(item.id)
             skipBroken(item, message: "YouTube age-restricts this song, and Koda couldn't play it with your account or find the artist's upload on SoundCloud.")
-        case .botCheck:
+        case .botCheck, .rateLimited, .badResponse(403), .badResponse(429):
             phase = .failed("YouTube is refusing playback right now. Try again in a little while.")
             isBuffering = false
             wantsToPlay = false
@@ -963,7 +1077,19 @@ public final class Player {
 
     private func skipBroken(_ item: QueueItem, message: String) {
         guard queue.current?.id == item.id else { return }
-        if let next = nextPlayable(automatic: false), next.id != item.id {
+        brokenInARow += 1
+        let goingBack = goingBackFrom != nil, before = goingBack ? previousPlayable : nil
+        if goingBack, before == nil, returnToWhereBackStarted() { return }
+        if brokenInARow >= Self.brokenLimit {
+            // Going on would run through a whole album in silence.
+            AutoMixLog.note("queue stopped after \(brokenInARow) unavailable songs in a row")
+            phase = .failed("Several songs in a row aren't available. Tap \(goingBack ? "Previous" : "Next") to go on.")
+            isBuffering = false
+            wantsToPlay = false
+        } else if let before {
+            goBack(to: before)
+            loadCurrent(at: 0)
+        } else if !goingBack, let next = nextPlayable(automatic: false), next.id != item.id {
             advancePlayable(automatic: false)
             loadCurrent(at: 0)
         } else {
@@ -996,6 +1122,8 @@ public final class Player {
         for entry in preparations.values { entry.lookup.cancel() }
         preparations.removeAll()
         unavailableUpcoming.removeAll()
+        // Another account may be let play them.
+        unavailable.removeAll()
         discardStandby()
         removeFromQueuePlayer(avPlayer.items().dropFirst())
         autoMixPlan = nil
@@ -1103,6 +1231,7 @@ public final class Player {
                 if QueuePreparation.unavailable(error), self.unavailableUpcoming.count < 6,
                    id != self.queue.current?.id {
                     self.unavailableUpcoming.insert(id)
+                    if case .accountAudioUnavailable = error as? MusicError {} else { self.unavailable.insert(id) }
                     self.updateRemoteCommandState()
                     self.prepareNext()
                 }
@@ -1158,10 +1287,12 @@ public final class Player {
             guard let externalStream else { throw SoundCloudError.unavailable }
             return try await externalStream(song, quality)
         }
-        if let file = audioStore?.completeStream(song.id) { return file }
+        let file = audioStore?.completeStream(song.id)
+        // A download starts at once, offline too, whichever recording it holds.
+        if let file, !Self.isMusicVideoCut(file, of: song) || audioStore?.entry(song.id)?.isDownload == true { return file }
         var stream: ResolvedStream
         do {
-            stream = try await music.stream(for: song.id, quality: quality)
+            stream = try await youTubeAudio(for: song, file: file, quality: quality)
         } catch let error as MusicError {
             let length: TimeInterval?
             switch error {
@@ -1177,7 +1308,6 @@ public final class Player {
             playingElsewhere.insert(song.id)
             return stream
         }
-        if stream.requiresAccount { playingElsewhere.insert(song.id) } else { playingElsewhere.remove(song.id) }
         try Task.checkCancellation()
         // AVAudioMix needs the progressive asset. Keep the original path for
         // effects, on Wi-Fi, for downloads, and as a one-time recovery path.
@@ -1187,6 +1317,129 @@ public final class Player {
             try Task.checkCancellation()
         }
         return stream
+    }
+
+    /// The song's own video, or another public upload of the same recording when YouTube won't
+    /// play that one here or has only the music video of it. `file` is what the phone holds.
+    private func youTubeAudio(for song: Song, file: ResolvedStream?, quality: StreamQuality) async throws -> ResolvedStream {
+        let answer = music.standIns.answer(for: song.id)
+        switch answer {
+        case .found(let standIn):
+            do {
+                let known = try await music.stream(for: standIn.videoId, quality: quality)
+                playingElsewhere.insert(song.id)
+                return known
+            } catch let error as MusicError {
+                try Task.checkCancellation()
+                switch error {
+                // Taken down since, or refused too: look again. Anything else is no verdict on it.
+                case .unplayable, .ageRestricted, .accountAudioUnavailable: music.standIns.set(nil, for: song.id)
+                default: throw error
+                }
+            }
+        case .artistUpload(let length):
+            if let ageRestrictedStream {
+                var known = song
+                known.duration = length ?? song.duration
+                do {
+                    let found = try await ageRestrictedStream(known, quality)
+                    playingElsewhere.insert(song.id)
+                    return found
+                } catch SoundCloudError.noMatch {
+                    music.standIns.set(nil, for: song.id)
+                }
+            }
+        case .nothing where file == nil: throw MusicError.unplayable(nil)
+        default: break
+        }
+        let stream: ResolvedStream
+        if let file {
+            stream = file
+        } else {
+            do { stream = try await music.stream(for: song.id, quality: quality) }
+            catch MusicError.unplayable(let reason) {
+                try Task.checkCancellation()
+                return try await otherAudio(for: song, refusal: .unplayable(reason), quality: quality)
+            }
+            if stream.requiresAccount { playingElsewhere.insert(song.id) } else { playingElsewhere.remove(song.id) }
+        }
+        guard answer != .ownVideo, Self.isMusicVideoCut(stream, of: song) else { return stream }
+        do {
+            let proper = try await music.otherUpload(of: song, quality: quality, songsOnly: true)
+            music.standIns.set(.found(proper.standIn), for: song.id)
+            playingElsewhere.insert(song.id)
+            return proper.stream
+        } catch SoundCloudError.noMatch {
+            music.standIns.set(.ownVideo, for: song.id)
+        } catch {
+            // The music video is still the song: a search that failed must not stop it.
+            try Task.checkCancellation()
+        }
+        return stream
+    }
+
+    /// For a song YouTube refused. Without a match the refusal stands, and the queue moves on.
+    private func otherAudio(for song: Song, refusal: MusicError, quality: StreamQuality) async throws -> ResolvedStream {
+        // Only a search that ran to its end says there is nothing; that is worth remembering.
+        var searched = false
+        do {
+            let found = try await music.otherUpload(of: song, quality: quality)
+            music.standIns.set(.found(found.standIn), for: song.id)
+            playingElsewhere.insert(song.id)
+            return found.stream
+        } catch SoundCloudError.noMatch {
+            searched = true
+        } catch MusicError.badResponse(200) {
+            // Pages with nothing on them: no match, and nothing to go by tomorrow either.
+        }
+        // Anything else (no connection, the bot check, too many requests) is no verdict on the
+        // song: skipping on it would run through the whole queue.
+        try Task.checkCancellation()
+        if let ageRestrictedStream {
+            do {
+                let known = await music.withKnownLength(song)
+                let found = try await ageRestrictedStream(known, quality)
+                if searched { music.standIns.set(.artistUpload(known.duration), for: song.id) }
+                playingElsewhere.insert(song.id)
+                return found
+            } catch SoundCloudError.noMatch {
+            } catch {
+                searched = false
+            }
+        }
+        try Task.checkCancellation()
+        if searched { music.standIns.set(.nothing, for: song.id) }
+        throw refusal
+    }
+
+    /// The length to show before the audio is there: that of what will play, when it is known.
+    private func expectedLength(of song: Song) -> TimeInterval {
+        music.standIns.standIn(for: song.id)?.duration ?? song.duration ?? 0
+    }
+
+    /// What plays in the current song's place, for the words that say so.
+    public var currentStandIn: StandIn? {
+        guard let song = current else { return nil }
+        return music.standIns.standIn(for: song.id)
+    }
+
+    /// What plays in a song's place, once that is settled: lyrics are timed to what is heard.
+    public func standIn(for id: String) async -> StandIn? {
+        if let known = music.standIns.standIn(for: id) { return known }
+        // The last of several quick skips starts its lookup a moment after it is shown.
+        for _ in 0..<20 where currentLookup == nil && phase == .loading && queue.current?.song.id == id {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        guard queue.current?.song.id == id, let currentLookup else { return music.standIns.standIn(for: id) }
+        _ = try? await currentLookup.value
+        return music.standIns.standIn(for: id)
+    }
+
+    /// Signed out, an album lists some tracks as their music video, under the album recording's
+    /// length. A video that runs longer or shorter has its own opening, ending or cut.
+    nonisolated static func isMusicVideoCut(_ stream: ResolvedStream, of song: Song) -> Bool {
+        guard song.isVideo, song.album != nil, let listed = song.duration, let actual = stream.duration else { return false }
+        return abs(listed - actual) > 2
     }
 
     private func makeItem(_ original: ResolvedStream, song: Song, preparing: Bool = false) -> AVPlayerItem {
@@ -1814,7 +2067,7 @@ public final class Player {
                 duration = stream.duration ?? song.duration ?? 0
                 applyLoudness(stream)
             } else {
-                duration = song.duration ?? 0
+                duration = expectedLength(of: song)
                 Task {
                     if let stream = try? await audio(for: song, quality: streamQuality), queue.current?.id == id {
                         if let total = stream.duration { duration = total }
@@ -2137,7 +2390,10 @@ public final class Player {
         if !stalled, audioStore?.entry(current.song.id)?.isComplete == true { audioStore?.discard(current.song.id) }
         Task {
             // Nothing YouTube served failed, so its identity isn't at fault.
-            if !stalled, !current.song.isSoundCloud, !playingElsewhere.contains(current.song.id) { await music.streamFailed(current.song.id) }
+            if !stalled, !current.song.isSoundCloud {
+                if let standIn = music.standIns.standIn(for: current.song.id) { await music.streamFailed(standIn.videoId) }
+                else if !playingElsewhere.contains(current.song.id) { await music.streamFailed(current.song.id) }
+            }
             guard token == generation, queue.current?.id == id else { return }
             loadCurrent(at: seconds)
         }
@@ -2418,7 +2674,7 @@ public final class Player {
         queue = saved.queue
         // A queue saved by an older version kept every song ever played.
         queue.trimHistory(keeping: Self.historyLimit)
-        duration = queue.current?.song.duration ?? 0
+        duration = queue.current.map { expectedLength(of: $0.song) } ?? 0
         timeAnchor = TimeAnchor(position: saved.position, date: Date(), rate: 0)
         phase = .idle
         updateNowPlaying()

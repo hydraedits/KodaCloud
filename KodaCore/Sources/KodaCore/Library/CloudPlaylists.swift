@@ -55,7 +55,7 @@ public enum CloudPlaylists {
             if var copies = theirs[song.id], !copies.isEmpty {
                 songs.append(copies.removeFirst())
                 theirs[song.id] = copies
-            } else if let object = try? JSONSerialization.jsonObject(with: CloudLibrary.encode(song)) {
+            } else if let object = try? JSONSerialization.jsonObject(with: CloudLibrary.encode(song.unmarked)) {
                 songs.append(object)
             }
         }
