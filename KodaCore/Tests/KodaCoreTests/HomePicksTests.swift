@@ -31,8 +31,8 @@ import Testing
         #expect(Set(releases.map(\.id)).count == 6)
     }
 
-    private func stats(_ id: String, plays: Int, daysAgo: Double) -> SongStats {
-        var stats = SongStats(song: Song(id: id, title: id, artistLine: "A"), firstPlayed: now - 400 * 86400)
+    private func stats(_ id: String, artist: String = "A", plays: Int, daysAgo: Double) -> SongStats {
+        var stats = SongStats(song: Song(id: id, title: id, artistLine: artist), firstPlayed: now - 400 * 86400)
         stats.plays = plays
         stats.lastPlayed = now - daysAgo * 86400
         return stats
@@ -57,5 +57,44 @@ import Testing
         hidden.artists = [ArtistRef(id: "UC3", name: "Hidden")]
         let found = HomePicks.similar(to: page("Top", similar: similar), excluding: ["UC1"], hidden: hidden)
         #expect(found.map(\.name) == ["New"])
+    }
+
+    private func song(_ id: String, _ artist: String, title: String? = nil) -> Song {
+        Song(id: id, title: title ?? id, artistLine: artist)
+    }
+
+    @Test func songsForYouGiveEveryArtistATurnAndNoneAThird() {
+        let one = [song("a1", "A"), song("a2", "A"), song("a3", "A"), song("b1", "B")]
+        let two = [song("c1", "C"), song("a1", "A"), song("b2", "B")]
+        let picks = HomePicks.songsForYou([one, two], stats: [:], showing: [], hidden: NotInterested(), now: now)
+        #expect(picks.map(\.id) == ["a1", "c1", "b2", "a2", "b1"])
+        #expect(HomePicks.songsForYou([one, two], stats: [:], showing: [], hidden: NotInterested(), now: now, limit: 2).map(\.id) == ["a1", "c1"])
+        #expect(HomePicks.songsForYou([], stats: [:], showing: [], hidden: NotInterested(), now: now).isEmpty)
+    }
+
+    @Test func songsForYouLeaveOutWhatIsPlayedLatelyShownOrUnwanted() {
+        var hidden = NotInterested()
+        hidden.songs = [song("unwanted", "U")]
+        hidden.artists = [ArtistRef(id: nil, name: "Less")]
+        let radio = [song("longAgo", "L"), song("lately", "P"), song("shown", "S"), song("unwanted", "U"), song("less", "Less"), song("new", "N")]
+        let played = [stats("longAgo", artist: "L", plays: 9, daysAgo: 60), stats("lately", artist: "P", plays: 1, daysAgo: 3)]
+        let picks = HomePicks.songsForYou([radio], stats: Dictionary(uniqueKeysWithValues: played.map { ($0.song.id, $0) }),
+                                          showing: [song("shown", "S")], hidden: hidden, now: now)
+        // Never heard before heard long ago.
+        #expect(picks.map(\.id) == ["new", "longAgo"])
+    }
+
+    @Test func songsForYouPutYesterdaysLast() {
+        let radio = [song("a", "A"), song("b", "B"), song("c", "C")]
+        let picks = HomePicks.songsForYou([radio], stats: [:], showing: [], previous: [radio[0]], hidden: NotInterested(), now: now)
+        #expect(picks.map(\.id) == ["b", "c", "a"])
+    }
+
+    @Test func songsForYouKnowAnotherUploadOfTheSameSong() {
+        let radio = [song("video1", "Artist", title: "Song"), song("video2", "Other", title: "Tune"), song("video3", "other", title: "TUNE")]
+        var heard = SongStats(song: song("audio1", "Artist", title: "song"), firstPlayed: now)
+        heard.plays = 1
+        let picks = HomePicks.songsForYou([radio], stats: ["audio1": heard], showing: [], hidden: NotInterested(), now: now)
+        #expect(picks.map(\.id) == ["video2"])
     }
 }

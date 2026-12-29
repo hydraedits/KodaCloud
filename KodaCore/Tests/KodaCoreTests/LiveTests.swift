@@ -75,7 +75,7 @@ struct LiveTests {
         #expect(explore.shelves.contains { $0.title == "New albums & singles" })
         let artist = try await music.artist("UClYV6hHlupm_S_ObS1W-DYw")
         #expect(artist.artist.name == "The Weeknd")
-        let suggestions = try await music.suggestions("weeknd")
+        let suggestions = try await music.searchSuggestions("weeknd").queries
         #expect(!suggestions.isEmpty)
     }
 }
