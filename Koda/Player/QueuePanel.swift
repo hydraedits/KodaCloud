@@ -39,7 +39,11 @@ struct QueuePanel: View {
     /// The songs above, as they were when the page last came to rest: one more is put there once
     /// the queue has gone on, not while its rows move.
     @State private var past: [PlayedSong] = []
-    @State private var place = QueueScroll.Place()
+    @State private var whereabouts = Shown()
+    private var place: QueueScroll.Place {
+        get { whereabouts.place }
+        nonmutating set { whereabouts.place = newValue }
+    }
     @State private var asksToClear = false
     @AppStorage("queueHistoryClearedAt") private var clearedAt = 0.0
     #endif
@@ -65,6 +69,23 @@ struct QueuePanel: View {
         guard let first = next.first else { return seen.ids.count == 1 }
         return first != last && (seen.ids.contains(first) || next.contains(last))
     }
+
+    #if os(iOS)
+    /// Where the page is, for what lies over the list, and only that. When the list's own view read
+    /// it, the list was laid out again as the song went off the top, and a list that is pulled on
+    /// past its end is put back there each time: it jumped under the finger.
+    @Observable final class Shown {
+        var place = QueueScroll.Place()
+    }
+
+    /// Drawn again as the page moves, without what is around it.
+    private struct Following<Content: View>: View {
+        let shown: Shown
+        @ViewBuilder let content: (QueueScroll.Place) -> Content
+
+        var body: some View { content(shown.place) }
+    }
+    #endif
 
     private struct ScrollEdges: Equatable {
         var top = false
@@ -237,7 +258,10 @@ struct QueuePanel: View {
         GeometryReader { geometry in
             let height = geometry.size.height + page.foot
             let rows = page.headerHeight + barHeight + CGFloat(player.upcoming.count) * rowHeight
-            let rest = max(page.foot + 12, height - rows)
+            // How much further than to the song the page goes. If that is part of the way over the
+            // song, it goes all the way: the song isn't left half off the screen.
+            let further = rows + page.foot + 12 - height
+            let rest = max(page.foot + 12, height - rows) + (further > 0 ? max(0, page.headerHeight - further) : 0)
             // What of the page nothing is over.
             let shown = height - (page.isMovingRow.wrappedValue ? 0 : page.foot)
             ZStack(alignment: .top) {
@@ -299,23 +323,29 @@ struct QueuePanel: View {
                     // Nothing shows behind the headings, under which the songs fade out as they reach
                     // them, and the last row in sight fades out over the controls, or, while they are away, over the bottom of the screen. The last of
                     // the queue doesn't: nothing comes after it.
-                    VStack(spacing: 0) {
-                        Color.clear.frame(height: place.isPastSong ? barHeight : place.history)
-                        LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: place.above)
-                        Color.black
-                        LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: place.below)
-                        Color.clear.frame(height: page.isMovingRow.wrappedValue ? 0 : page.foot)
+                    Following(shown: whereabouts) { place in
+                        VStack(spacing: 0) {
+                            Color.clear.frame(height: place.isPastSong ? barHeight : place.history)
+                            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: place.above)
+                            Color.black
+                            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: place.below)
+                            Color.clear.frame(height: page.isMovingRow.wrappedValue ? 0 : page.foot)
+                        }
                     }
                 }
                 .frame(height: height)
                 .padding(.horizontal, -Self.margin)
 
-                if place.isPastSong { bar }
-                if place.history > 0 {
-                    pastHeading
-                        .frame(height: historyHeight)
-                        .offset(y: place.history - historyHeight)
-                        .transition(.offset(y: -historyHeight).combined(with: .opacity))
+                Following(shown: whereabouts) { place in
+                    ZStack(alignment: .top) {
+                        if place.isPastSong { bar }
+                        if place.history > 0 {
+                            pastHeading
+                                .frame(height: historyHeight)
+                                .offset(y: place.history - historyHeight)
+                                .transition(.offset(y: -historyHeight).combined(with: .opacity))
+                        }
+                    }
                 }
             }
         }
@@ -330,7 +360,7 @@ struct QueuePanel: View {
         // Once the queue has gone on, and not under a finger.
         .task(id: PastCheck(played: player.played.last?.id, count: player.played.count, isScrolling: isScrolling)) {
             guard !isScrolling else { return }
-            try? await Task.sleep(for: .milliseconds(500))
+            repeat { try? await Task.sleep(for: .milliseconds(500)) } while page.scroll.isSliding && !Task.isCancelled
             guard !Task.isCancelled else { return }
             showPast()
         }

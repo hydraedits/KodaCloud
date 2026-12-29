@@ -46,8 +46,11 @@ final class QueueScroll {
     private(set) var closesUp = false
     private var slide: CADisplayLink?
     /// The list goes somewhere by itself during a slide: with rows that changed it puts those in sight
-    /// back where they were, after it has said how long it is now. That was to be seen for a frame.
-    private var strays: NSKeyValueObservation?
+    /// back where they were, after it has said how long it is now. That was to be seen for a frame, so
+    /// before each one is sent off the list does what it has to and is put in its place after that.
+    /// Not by observing its layer: that calls while the layer is locked, SwiftUI's drawing thread waits
+    /// for the layer with SwiftUI locked, and moving the list needs SwiftUI. The app stood still.
+    private var lastWord: UIUpdateLink?
     /// What is left to do once the slide is over, or was cut short.
     private var afterSlide: () -> Void = {}
     /// How many rows the list had when a song further on in it was picked: until they have changed
@@ -55,12 +58,17 @@ final class QueueScroll {
     private var rowsBefore: Int?
     /// The page is on its way back to the song from further on in the queue.
     private(set) var comesDown = false
+    /// What is added to the end of the list meanwhile.
+    private var room: CGFloat = 0
     /// How often the page was put in its place since the main thread last had nothing else to do.
     private var corrections = 0
+    /// It is being put in its place once more after that, and not again after this.
+    private var isLastTry = false
     /// Told where the page is when that changes without it being scrolled.
     var moved: (Place) -> Void = { _ in }
     private var lastBelow: CGFloat = 0
     private var lastHeading: CGFloat = 0
+    private var lastOffset: CGFloat = 0
     /// It has been put there: before that nothing is where it belongs.
     private var isReady = false
 
@@ -122,8 +130,7 @@ final class QueueScroll {
         self.coming = nil
         // Without this the heading of a History that has gone lay over the song.
         DispatchQueue.main.async { [weak self] in
-            guard let self, let list = self.list else { return }
-            self.moved(self.place(at: list.contentOffset.y, heading: self.lastHeading, below: self.lastBelow))
+            self?.follow()
         }
     }
 
@@ -159,15 +166,27 @@ final class QueueScroll {
     /// A song of the page was picked, and is about to play: the page goes to it. Left alone, the list
     /// keeps the rows in sight where they are as those before them go, and the song came to be
     /// halfway down with History over it. Music cuts to it. Here, from further on in the queue, it
-    /// comes down over its songs from just off the top, and from History the page goes up to it.
+    /// comes down over its songs from just off the top, and from History the page goes up to it: only
+    /// the last of the way, as all of it went past every row there was, and each had to be made.
     func comeToSong(glides: Bool) {
         endSlide()
         guard let list, let down, abs(down) >= 1 else { return wanted = 0 }
         list.setContentOffset(list.contentOffset, animated: false)
         rowsBefore = down < 0 ? list.numberOfItems(inSection: 0) : nil
         comesDown = down < 0
-        slide(from: glides ? max(down, -header) : 0, over: glides ? 0.55 : 0.1, speed: 14) {}
+        // A short queue is only just long enough for the song to be at the top, and from any further on
+        // the list went there by itself first.
+        if comesDown {
+            room = header
+            list.contentInset.bottom += room
+        }
+        slide(from: glides ? min(max(down, -header), 2 * header) : 0, over: glides ? 0.55 : 0.1, speed: 14, waits: true) {}
+        // Along with the new song, in one go.
+        if !comesDown { settle() }
     }
+
+    /// On its way by itself. The rows are left as they are meanwhile.
+    var isSliding: Bool { slide != nil }
 
     /// The page slides up until the song is at the top, and then `done`. As Music's does, measured
     /// frame by frame; the list's own way there goes by the clock, and left out its first half when
@@ -181,13 +200,24 @@ final class QueueScroll {
     }
 
     /// The song goes from `down` below the top to the top, quickly at first and then ever slower.
-    private func slide(from down: CGFloat, over duration: Double, speed: Double, done: @escaping () -> Void) {
+    /// One that `waits` sets off when the app is done with the new song, which takes it a few frames.
+    private func slide(from down: CGFloat, over duration: Double, speed: Double, waits: Bool = false, done: @escaping () -> Void) {
         wanted = down
         afterSlide = done
-        strays = list?.layer.observe(\.bounds) { [weak self] _, _ in
-            MainActor.assumeIsolated { self?.settle() }
+        if let list {
+            let lastWord = UIUpdateLink(view: list)
+            lastWord.addAction(to: .beforeCATransactionCommit) { [weak self, weak list] _, _ in
+                guard let self, let list else { return }
+                guard self.slide != nil else { return }
+                list.window?.layoutIfNeeded()
+                self.settle()
+            }
+            lastWord.requiresContinuousUpdates = true
+            lastWord.isEnabled = true
+            self.lastWord = lastWord
         }
         var time = 0.0, waited = 0.0
+        var inTime = waits ? 0 : 2, last: CFTimeInterval?
         let link = CADisplayLink(target: Ticker { [weak self] link in
             guard let self, let list = self.list else { return link.invalidate() }
             let step = min(link.targetTimestamp - link.timestamp, 1.0 / 60)
@@ -196,10 +226,21 @@ final class QueueScroll {
                 guard waited > 0.1 || list.numberOfItems(inSection: 0) != before else { return }
                 self.rowsBefore = nil
             }
+            if inTime < 2 {
+                let since = last.map { link.timestamp - $0 } ?? .infinity
+                last = link.timestamp
+                inTime = since < step * 1.5 ? inTime + 1 : 0
+                waited += step
+                if inTime < 2, waited < 0.2 { return }
+                inTime = 2
+            }
+            // With rows that changed it can be on its way somewhere itself.
+            if list.isScrollAnimating { list.stopScrollingAndZooming() }
             time += step
             let left = time < duration ? (1 + speed * time) * exp(-speed * time) : 0
             self.wanted = down * left
             self.settle()
+            self.follow()
             if left == 0 { self.endSlide() }
         }, selector: #selector(Ticker.tick))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
@@ -207,13 +248,23 @@ final class QueueScroll {
         slide = link
     }
 
+    /// The headings go along. SwiftUI doesn't say where the list is on every frame of the way, and
+    /// History's stayed there with the song going under it.
+    private func follow() {
+        guard let list else { return }
+        moved(place(at: list.contentOffset.y, heading: lastHeading, below: lastBelow + lastOffset - list.contentOffset.y))
+    }
+
     private func endSlide() {
         guard let slide else { return }
         slide.invalidate()
         self.slide = nil
-        strays = nil
+        lastWord?.isEnabled = false
+        lastWord = nil
         rowsBefore = nil
         comesDown = false
+        list?.contentInset.bottom -= room
+        room = 0
         list?.isUserInteractionEnabled = true
         let done = afterSlide
         afterSlide = {}
@@ -246,9 +297,14 @@ final class QueueScroll {
         // UIKit put an end to the app. So as near as it gets is there, and it isn't asked for ever.
         guard abs(list.contentOffset.y - offset) > 0.5 / scale, corrections < 8 else { return }
         if corrections == 0 {
+            let isLastTry = isLastTry
             DispatchQueue.main.async { [weak self] in
-                self?.corrections = 0
-                self?.settle()
+                guard let self else { return }
+                self.corrections = 0
+                guard !isLastTry else { return }
+                self.isLastTry = true
+                self.settle()
+                self.isLastTry = false
             }
         }
         corrections += 1
@@ -259,13 +315,20 @@ final class QueueScroll {
     func place(at offset: CGFloat, heading: CGFloat, below: CGFloat) -> Place {
         lastBelow = below
         lastHeading = heading
+        lastOffset = offset
         guard coming == nil else { return last }
-        guard isReady, let song else { return Place() }
+        guard isReady, let list, let song else { return Place() }
+        // Pulled on past its end, or its top, the page looks the way it does there. With anything
+        // drawn differently SwiftUI lays the list out again, and UIKit then puts it back at its
+        // end, under the finger: it jumped back and forth instead of stretching.
+        let top = -list.adjustedContentInset.top
+        let end = max(top, list.contentSize.height + list.adjustedContentInset.bottom - list.bounds.height)
+        let held = min(max(offset, top), end), below = below + offset - held, offset = held
         let down = song - offset
         let history = rowsAbove > 0 ? min(max(down, 0), heading) : 0
         let isPastSong = down <= -header
         // Nothing fades that is where it rests, nor the song itself as History comes down over it.
-        let under = isPastSong ? -down - header : min(offset + (list?.adjustedContentInset.top ?? 0), down - heading)
+        let under = isPastSong ? -down - header : min(offset - top, down - heading)
         last = Place(history: history, isPastSong: isPastSong, below: min(max(below, 0), Place.fade),
                      above: isPastSong || history > 0 ? min(max(under, 0), Place.topFade) : 0)
         return last
