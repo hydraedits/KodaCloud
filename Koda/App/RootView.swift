@@ -31,6 +31,7 @@ struct RootView: View {
     @State private var recapSplash: RecapPreview?
     @State private var opensSplashRecap = false
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.displayScale) private var displayScale
 
     private var showsSnow: Bool {
         let videos = model.videos
@@ -73,11 +74,15 @@ struct RootView: View {
     }
 
     var body: some View {
-        #if os(iOS)
-        phone
-        #else
-        MacRootView()
-        #endif
+        Group {
+            #if os(iOS)
+            phone
+            #else
+            MacRootView()
+            #endif
+        }
+        // Again for another profile, whose pages are its own.
+        .task(id: Preloader.Moment(app: model)) { await Preloader.run(app: model, scale: displayScale) }
     }
 
 #if os(iOS)

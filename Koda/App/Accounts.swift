@@ -121,6 +121,8 @@ extension AppModel {
             let profile = roster.addAccount(name: verified.name, handle: verified.handle, photo: verified.photo?.url,
                 datasyncId: choice.selection.datasyncId, into: destination, selection: choice.selection)
             await music.accounts.signIn(AccountSession(profileID: profile.id, cookies: cookies, selection: choice.selection))
+            // Pages saved under an earlier sign-in, whoever's that was.
+            await music.forgetPages(of: profile.id)
             return profile.id
         }
         guard roster.activeID == source else { throw CancellationError() }
@@ -157,13 +159,18 @@ extension AppModel {
 
     /// Nothing more is sent or saved for the profile's account.
     func forgetAccount(of id: UUID) {
+        // Home as it was last shown has the account's own shelves.
+        Snapshot.remove("home-\(id.uuidString)")
         keychain.delete(id)
         mirrors[id] = nil
         pendingAccountChanges[id] = nil
         accountSyncMessages[id] = nil
         accountLastSyncedAt[id] = nil
         lastAccountSync[id] = nil
-        enqueueAccountWork { [self] in await music.accounts.forget(id) }
+        enqueueAccountWork { [self] in
+            await music.accounts.forget(id)
+            await music.forgetPages(of: id)
+        }
     }
 
     // MARK: Quick switch
