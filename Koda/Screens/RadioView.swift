@@ -10,9 +10,6 @@ struct RadioView: View {
     @Environment(AppModel.self) private var app
     @Environment(Library.self) private var library
     @State private var stations = Stations()
-    /// The songs Your Station starts from, worked out when the page shows rather than in its
-    /// body, which is drawn again every few seconds while music plays and this ranks every play.
-    @State private var yourSeeds: [Song] = []
     /// The top artists' Apple artists, for the one station whose portrait moves.
     @State private var apples: [String: AppleArtist] = [:]
 
@@ -26,6 +23,8 @@ struct RadioView: View {
     }
 
     private var discovery: [ArtistSummary] { app.home.similar.flatMap(\.artists) }
+    /// The songs Your Station starts from, kept by Home so they are here in the page's first frame.
+    private var yourSeeds: [Song] { app.home.stationSeeds }
     private var hasYourStation: Bool { !yourSeeds.isEmpty }
     /// Nothing to make a station from: checked from what's cheap to read, so it never flashes up first.
     private var isEmpty: Bool {
@@ -55,10 +54,7 @@ struct RadioView: View {
     @ViewBuilder
     private var content: some View {
         Group { sections }
-            .task(id: library.recent.first?.id) {
-                let seeds = Taste(library: library, maxSeeds: 8).seeds
-                yourSeeds = seeds.isEmpty ? Array((library.liked + library.taste.songs).prefix(8)) : seeds
-            }
+            .task(id: library.recent.first?.id) { await app.home.findStationSeeds(library: library) }
     }
 
     @ViewBuilder
@@ -170,6 +166,16 @@ struct RadioView: View {
                 }
             }
         }
+    }
+}
+
+extension RadioView {
+    /// The covers Radio opens on, all drawn near enough 100 points wide.
+    static func firstCovers(home: HomeModel, library: Library) -> [Artwork] {
+        let artists = home.yourArtists.prefix(5).compactMap { $0.id.flatMap { home.artistPhotos[$0] } }
+        return Artwork.distinct(in: home.stationSeeds, limit: 4) + Artwork.distinct(in: library.liked, limit: 4)
+            + home.similar.flatMap(\.artists).prefix(4).compactMap(\.artwork)
+            + (artists.isEmpty ? library.taste.artists.prefix(5).compactMap(\.artwork) : artists)
     }
 }
 

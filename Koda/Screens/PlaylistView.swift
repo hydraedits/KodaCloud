@@ -13,10 +13,15 @@ struct PlaylistView: View {
     @State private var setVideoIds: [String?] = []
     @State private var continuation: String?
     @State private var loadingMore = false
+    /// The page shown is the one last seen, and today's is on its way to replace it.
+    @State private var refreshing = false
+    /// The end of the list came into view while `refreshing`.
+    @State private var wantsMore = false
     @State private var palette = PaletteModel()
     @State private var editing = false
     @State private var confirmsDelete = false
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.displayScale) private var scale
 
     /// One of the signed-in account's own playlists, which it can rename, reorder and delete.
     /// The page says so (signed out it never does); the cached page may be another profile's,
@@ -87,6 +92,7 @@ struct PlaylistView: View {
             }
             keepOffline
             PinMenuItem(pin: .playlist(summary))
+            HidePlaylistMenuItem(playlist: .playlist(summary))
             ShareLink(item: URL(string: "https://music.youtube.com/playlist?list=\(summary.id)")!) {
                 Label("Share", systemImage: "square.and.arrow.up")
             }
@@ -129,7 +135,8 @@ struct PlaylistView: View {
                 }
             }
         }
-        .disabled(index >= setVideoIds.count || setVideoIds[index] == nil)
+        // Not from a list about to be replaced: the row may no longer be there to remove.
+        .disabled(refreshing || index >= setVideoIds.count || setVideoIds[index] == nil)
     }
 
     /// The editor sheet and the delete confirmation, on both platforms' pages.
@@ -207,6 +214,7 @@ struct PlaylistView: View {
                     }
                     keepOffline
                     PinMenuItem(pin: .playlist(summary))
+                    HidePlaylistMenuItem(playlist: .playlist(summary))
                     ShareLink(item: URL(string: "https://music.youtube.com/playlist?list=\(summary.id)")!) {
                         Label("Share", systemImage: "square.and.arrow.up")
                     }
@@ -227,26 +235,43 @@ struct PlaylistView: View {
     }
 
     private func load() async {
-        state = .loading
+        // As it was last seen, at once; if that was a while ago it is asked for again behind it.
+        let known = await app.music.known(.playlist(summary.id))
+        // Set before the page shows: its first rows would otherwise start on a list being replaced.
+        refreshing = known.map { !$0.isFresh } ?? false
+        if let known { await show(known.page) } else { state = .loading }
+        guard known?.isFresh != true else { return }
         do {
             let page = try await app.music.playlist(summary.id)
-            await playerOpeningFinished()
-            songs = page.songs
-            setVideoIds = page.setVideoIds
-            continuation = page.continuation
-            state = .loaded(page)
-            // A signed-in page says whose the playlist is, which the library's list can't.
-            if app.roster.active.isSignedIn { library.setOwned(playlist: summary.id, page.isEditable) }
-            if summary.artwork == nil { await palette.load(page.playlist.artwork) }
+            await show(page)
         } catch {
-            state = .failed(error.friendlyMessage)
+            if known == nil { state = .failed(error.friendlyMessage) }
         }
+        refreshing = false
+        if wantsMore {
+            wantsMore = false
+            await loadMore()
+        }
+    }
+
+    private func show(_ page: PlaylistPage) async {
+        await playerOpeningFinished()
+        // Even the same songs come with a new way to the rest of them, so all of it is taken.
+        songs = page.songs
+        setVideoIds = page.setVideoIds
+        continuation = page.continuation
+        state = .loaded(page)
+        library.learnExplicit(songs: page.songs)
+        // A signed-in page says whose the playlist is, which the library's list can't.
+        if app.roster.active.isSignedIn { library.setOwned(playlist: summary.id, page.isEditable) }
+        await ImagePipeline.shared.prefetch(page.songs.compactMap(\.artwork), points: 48, scale: scale)
+        if summary.artwork == nil { await palette.load(page.playlist.artwork) }
     }
 
     /// Every song, loading the pages not scrolled to yet, for downloading the whole playlist.
     private func allSongs() async -> [Song] {
         while continuation != nil {
-            if loadingMore {
+            if loadingMore || refreshing {
                 try? await Task.sleep(for: .milliseconds(100))
                 continue
             }
@@ -260,12 +285,19 @@ struct PlaylistView: View {
 
     private func loadMore() async {
         guard !loadingMore, let token = continuation else { return }
+        // The rest is read from today's list, not carried on from an old one.
+        guard !refreshing else {
+            wantsMore = true
+            return
+        }
         loadingMore = true
         defer { loadingMore = false }
         guard let page = try? await app.music.playlistMore(token) else { return }
         songs += page.songs
+        library.learnExplicit(songs: page.songs)
         setVideoIds += page.setVideoIds
         continuation = page.continuation
+        await ImagePipeline.shared.prefetch(page.songs.compactMap(\.artwork), points: 48, scale: scale)
     }
 }
 

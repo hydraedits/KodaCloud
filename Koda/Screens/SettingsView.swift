@@ -525,7 +525,7 @@ struct StorageSettingsView: View {
                 Text("Listening Cache")
             }
             Section {
-                LabeledContent("Artwork") {
+                LabeledContent("Artwork and Pages") {
                     if let artworkBytes {
                         Text(artworkBytes.formatted(.byteCount(style: .file)))
                             .contentTransition(.numericText())
@@ -533,9 +533,10 @@ struct StorageSettingsView: View {
                         ProgressView()
                     }
                 }
-                Button("Clear Artwork Cache", role: .destructive) {
+                Button("Clear Artwork and Pages", role: .destructive) {
                     Task {
                         await ImagePipeline.shared.clear()
+                        await app.music.clearSavedPages()
                         cleared += 1
                         await measure()
                     }
@@ -554,7 +555,7 @@ struct StorageSettingsView: View {
     }
 
     private func measure() async {
-        let bytes = await ImagePipeline.shared.diskUsage()
+        let bytes = await ImagePipeline.shared.diskUsage() + app.music.savedPagesSize()
         let store = downloads.store
         let audio = await Task.detached { store.cacheBytes }.value
         withAnimation {

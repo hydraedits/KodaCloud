@@ -7,6 +7,7 @@ struct ArtistView: View {
     @Environment(AppModel.self) private var app
     @Environment(Player.self) private var player
     @Environment(Library.self) private var library
+    @Environment(\.displayScale) private var scale
     @State private var state: LoadState<ArtistPage> = .loading
     @State private var palette = PaletteModel()
     @State private var pull: CGFloat = 0
@@ -380,18 +381,36 @@ struct ArtistView: View {
     }
 
     private func load() async {
-        state = .loading
-        do {
-            let page = try await app.music.artist(summary.id)
-            await playerOpeningFinished()
-            state = .loaded(page)
-            // The iPhone's colours follow whichever portrait shows (`ambienceArtwork`).
-            if Platform.isMac { await palette.load(page.artist.artwork ?? page.banner) }
-            let found = await app.appleArtist(page.artist, page: page)
-            if found != apple { withAnimation(.smooth) { apple = found } }
-        } catch {
-            state = .failed(error.friendlyMessage)
+        // As it was last seen, at once; if that was a while ago it is asked for again behind it.
+        let known = await app.music.known(.artist(summary.id))
+        if let known { await show(known.page) } else { state = .loading }
+        if known?.isFresh != true {
+            do {
+                let page = try await app.music.artist(summary.id)
+                if page != state.value { await show(page) }
+            } catch {
+                guard known != nil else {
+                    state = .failed(error.friendlyMessage)
+                    return
+                }
+            }
         }
+        guard let page = state.value else { return }
+        // The iPhone's colours follow whichever portrait shows (`ambienceArtwork`).
+        if Platform.isMac { await palette.load(page.artist.artwork ?? page.banner) }
+        let found = await app.appleArtist(page.artist, page: page)
+        if found != apple { withAnimation(.smooth) { apple = found } }
+    }
+
+    private func show(_ page: ArtistPage) async {
+        await playerOpeningFinished()
+        state = .loaded(page)
+        library.learnExplicit(songs: page.topSongs, albums: page.albums + page.singles)
+        let releases = [page.albums, page.singles].map { Shelf(title: "", items: $0.map(MusicItem.album)) }
+        let others = [Shelf(title: "", items: (page.playlists + page.featuredOn).map(MusicItem.playlist)),
+                      Shelf(title: "", items: page.similar.map(MusicItem.artist))]
+        await ImagePipeline.shared.prefetch(ShelfPage.coversAhead(releases + others), points: 156, scale: scale)
+        await ImagePipeline.shared.prefetch(page.topSongs.compactMap(\.artwork), points: 48, scale: scale)
     }
 }
 
@@ -509,7 +528,7 @@ private struct LatestReleaseCard: View {
                         .font(.scaled(.caption).weight(.semibold))
                         .foregroundStyle(.secondary)
                         .textCase(.uppercase)
-                    Text(album.title)
+                    ExplicitTitle(album.title, isExplicit: album.isExplicit)
                         .font(.scaled(.title3).bold())
                         .foregroundStyle(.primary)
                         .lineLimit(2)
@@ -555,7 +574,7 @@ private struct VideoShelf: View {
                         .frame(width: width, height: width * 9 / 16)
                         .overlay { ArtworkView(artwork: video.artwork, size: width, cornerRadius: 12, fillsFrame: true) }
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(video.title)
+                        ExplicitTitle(video)
                             .font(.scaled(.subheadline).weight(.medium))
                             .foregroundStyle(.primary)
                             .lineLimit(1)

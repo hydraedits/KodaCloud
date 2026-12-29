@@ -21,7 +21,7 @@ struct LibraryCollectionsView: View {
         switch kind {
         case .albums: !library.albums.isEmpty
         case .artists: !library.artists.isEmpty
-        case .playlists: !(library.userPlaylists.isEmpty && library.playlists.isEmpty)
+        case .playlists: !(library.visibleUserPlaylists.isEmpty && library.visiblePlaylists.isEmpty)
         }
     }
 
@@ -40,7 +40,7 @@ struct LibraryCollectionsView: View {
                 let albums = ordered(matches?.albums ?? library.albums, title: { $0.title }, artist: { $0.artistLine })
                 if albums.isEmpty { empty(symbol: "square.stack") }
                 ForEach(albums) { album in
-                    NavigationLink(value: Route.album(album)) { collectionRow(.album(album), title: album.title, subtitle: album.artistLine, artwork: album.artwork) }
+                    NavigationLink(value: Route.album(album)) { collectionRow(.album(album), title: album.title, isExplicit: album.isExplicit, subtitle: album.artistLine, artwork: album.artwork) }
                         .contextMenu { CollectionMenuItems(item: .album(album)) }
                 }
             case .artists:
@@ -53,20 +53,30 @@ struct LibraryCollectionsView: View {
             case .playlists:
                 // As Music lists them: one list, a larger cover and the name, no sections. New
                 // Playlist is the + beside the sort button.
-                let local = ordered(matches?.userPlaylists ?? library.userPlaylists, title: { $0.name }, artist: { $0.name })
-                let saved = ordered(matches?.playlists ?? library.playlists, title: { $0.title }, artist: { $0.subtitle ?? "" })
+                let local = ordered(matches?.userPlaylists ?? library.visibleUserPlaylists, title: { $0.name }, artist: { $0.name })
+                let saved = ordered(matches?.playlists ?? library.visiblePlaylists, title: { $0.title }, artist: { $0.subtitle ?? "" })
                 if local.isEmpty && saved.isEmpty { empty(symbol: "music.note.list") }
                 ForEach(local) { playlist in
                     NavigationLink(value: Route.userPlaylist(playlist.id)) {
                         playlistRow(.userPlaylist(playlist.id), title: playlist.name) { PlaylistCover(playlist: playlist, size: Self.coverSize, cornerRadius: 6) }
                     }
-                    .contextMenu { PinMenuItem(pin: .userPlaylist(playlist.id)) }
+                    .contextMenu {
+                        PinMenuItem(pin: .userPlaylist(playlist.id))
+                        HidePlaylistMenuItem(playlist: .userPlaylist(playlist.id))
+                    }
                 }
                 ForEach(saved) { playlist in
                     NavigationLink(value: Route.playlist(playlist)) {
                         playlistRow(.playlist(playlist), title: playlist.title) { ArtworkView(artwork: playlist.artwork, size: Self.coverSize, cornerRadius: 6) }
                     }
                     .contextMenu { CollectionMenuItems(item: .playlist(playlist)) }
+                }
+                if matches == nil, !library.hiddenAdditions.isEmpty {
+                    NavigationLink(value: Route.hiddenPlaylists) {
+                        Label("Hidden Playlists", systemImage: "eye.slash")
+                            .foregroundStyle(.secondary)
+                            .badge(library.hiddenAdditions.count)
+                    }
                 }
             }
         }
@@ -126,12 +136,13 @@ struct LibraryCollectionsView: View {
         .accessibilityElement(children: .combine)
     }
 
-    private func collectionRow(_ route: Route, title: String, subtitle: String?, artwork: Artwork?, round: Bool = false) -> some View {
+    private func collectionRow(_ route: Route, title: String, isExplicit: Bool? = nil, subtitle: String?, artwork: Artwork?,
+                               round: Bool = false) -> some View {
         HStack(spacing: 12) {
             ArtworkView(artwork: artwork, size: 52, cornerRadius: round ? 26 : 6)
                 .zoomSource(route, shape: RoundedRectangle(cornerRadius: round ? 26 : 6, style: .continuous))
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).lineLimit(2)
+                ExplicitTitle(title, isExplicit: isExplicit).lineLimit(2)
                 if let subtitle { Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1) }
             }
         }
@@ -146,6 +157,60 @@ struct LibraryCollectionsView: View {
             let order = first.localizedStandardCompare(second)
             return order == .orderedSame ? title($0).localizedStandardCompare(title($1)) == .orderedAscending : order == .orderedAscending
         }
+    }
+}
+
+/// The playlists hidden from Library, each with a button that brings it back.
+struct HiddenPlaylistsView: View {
+    @Environment(Library.self) private var library
+    private static let title = "Hidden Playlists"
+    private static let coverSize: CGFloat = 56
+
+    var body: some View {
+        let hidden = library.hiddenAdditions
+        List {
+            #if os(iOS)
+            LibraryPageHeading(title: Self.title)
+            #endif
+            if hidden.isEmpty {
+                ContentUnavailableView("No Hidden Playlists", systemImage: "eye.slash",
+                                       description: Text("Playlists you hide from Library appear here."))
+                    .emptyListMessage()
+            }
+            ForEach(hidden) { addition in
+                switch addition {
+                case .userPlaylist(let playlist):
+                    row(.userPlaylist(playlist.id), title: playlist.name) {
+                        PlaylistCover(playlist: playlist, size: Self.coverSize, cornerRadius: 6)
+                    }
+                case .playlist(let playlist):
+                    row(.playlist(playlist), title: playlist.title) {
+                        ArtworkView(artwork: playlist.artwork, size: Self.coverSize, cornerRadius: 6)
+                    }
+                case .album: EmptyView()
+                }
+            }
+        }
+        .listStyle(.plain)
+        #if os(iOS)
+        .libraryPageTitle(Self.title)
+        .toolbar(.visible, for: .navigationBar)
+        #else
+        .navigationTitle(Self.title)
+        #endif
+        .background(.background)
+    }
+
+    private func row<Cover: View>(_ playlist: Pin, title: String, @ViewBuilder cover: () -> Cover) -> some View {
+        HStack(spacing: 14) {
+            cover().frame(width: Self.coverSize, height: Self.coverSize)
+            Text(title).lineLimit(1)
+            Spacer(minLength: 8)
+            Button("Show") { withAnimation(.smooth) { library.setHidden(playlist, false) } }
+                .buttonStyle(.bordered)
+                .accessibilityLabel("Show \(title) in Library")
+        }
+        .padding(.vertical, 2)
     }
 }
 

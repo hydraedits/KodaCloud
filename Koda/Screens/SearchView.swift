@@ -19,20 +19,33 @@ final class SearchModel {
             generation = UUID()
             filter = scope.normalized(filter)
             suggestions = []
+            matches = []
             results = nil
             soundCloudResults = nil
         }
     }
     private var generation = UUID()
     private(set) var suggestions: [String] = []
+    /// The songs, artists and albums YouTube already means by what is typed, to open without
+    /// sending the search.
+    private(set) var matches: [MusicItem] = []
+    /// Answers to what was typed lately, newest last: deleting a letter shows the last one at once.
+    @ObservationIgnored private var suggested: [(text: String, found: SearchSuggestions)] = []
     private(set) var results: LoadState<SearchResults>?
     private(set) var soundCloudResults: LoadState<[Song]>?
     private let guestSoundCloud = SoundCloudClient()
-    /// Last launch's moods first, so the tiles are there at once; refreshed once per model.
-    private(set) var moods: [Mood] = BrowseCategories.visible(SearchModel.launchMoods)
+    /// Last launch's moods first, or before there was one the app's own, so the tiles are there at
+    /// once; refreshed once per model.
+    private(set) var moods: [Mood] = SearchModel.savedMoods ?? BrowseCategories.standard
+    /// The tiles are the app's own, which YouTube's list may replace.
+    @ObservationIgnored private var isStandIn = SearchModel.savedMoods == nil
     private var moodsFresh = false
 
-    private static let launchMoods = Snapshot.load([Mood].self, "moods") ?? []
+    /// The categories as last launch left them, or as `Preloader` found them on a first one.
+    static var savedMoods: [Mood]? = {
+        let saved = BrowseCategories.visible(Snapshot.load([Mood].self, "moods") ?? [])
+        return saved.isEmpty ? nil : saved
+    }()
 
     init() {
         #if DEBUG
@@ -48,8 +61,11 @@ final class SearchModel {
         let fresh = BrowseCategories.visible(explore.moods)
         moodsFresh = true
         guard !fresh.isEmpty else { return }
-        if fresh != moods { moods = fresh }
         Snapshot.save(fresh, "moods")
+        // A list seen before stays as it is until the next launch, rather than moving its tiles
+        // under the finger; only the app's own gives way to YouTube's.
+        if isStandIn, fresh != moods { moods = fresh }
+        isStandIn = false
     }
 
     func suggest(music: YouTubeMusic) async {
@@ -57,24 +73,49 @@ final class SearchModel {
         let scope = scope
         guard scope != .library, scope != .soundcloud, !text.isEmpty, submitted != text else {
             suggestions = []
+            matches = []
             return
         }
-        try? await Task.sleep(for: .milliseconds(250))
-        guard !Task.isCancelled, let found = try? await music.suggestions(text) else { return }
-        guard self.scope == scope, query.trimmingCharacters(in: .whitespacesAndNewlines) == text else { return }
-        suggestions = Array(found.prefix(8))
+        if let known = suggested(for: text) { return show(known) }
+        // Long enough for the next letter of a word typed quickly, which cancels this.
+        try? await Task.sleep(for: .milliseconds(120))
+        guard !Task.isCancelled, let found = try? await music.searchSuggestions(text) else { return }
+        remember(found, for: text)
+        guard self.scope == scope, submitted != text, query.trimmingCharacters(in: .whitespacesAndNewlines) == text else { return }
+        show(found)
     }
 
-    func search(_ text: String, music: YouTubeMusic, library: Library) async {
+    private func show(_ found: SearchSuggestions) {
+        suggestions = Array(found.queries.prefix(8))
+        matches = found.items
+    }
+
+    private func suggested(for text: String) -> SearchSuggestions? {
+        suggested.last { $0.text.caseInsensitiveCompare(text) == .orderedSame }?.found
+    }
+
+    private func remember(_ found: SearchSuggestions, for text: String) {
+        suggested.removeAll { $0.text.caseInsensitiveCompare(text) == .orderedSame }
+        suggested.append((text, found))
+        if suggested.count > 40 { suggested.removeFirst() }
+    }
+
+    /// `saves`: whether the results may be kept on disk, as the search history is.
+    func search(_ text: String, music: YouTubeMusic, library: Library, saves: Bool) async {
+        savesResults = saves
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         query = trimmed
         submitted = trimmed
         suggestions = []
+        matches = []
         await run(music: music, library: library)
     }
 
+    @ObservationIgnored private var savesResults = false
+
     private enum ProviderResult: Sendable {
+        case suggested(SearchSuggestions?)
         case youtube(SearchResults?)
         case youtubeSongs(SearchResults?)
         case soundcloud([Song]?)
@@ -97,13 +138,36 @@ final class SearchModel {
         let request = MusicSearchRequest(query: submitted, scope: scope, filter: filter)
         let token = UUID()
         generation = token
-        results = request.searchesYouTube ? .loading : nil
-        soundCloudResults = request.searchesSoundCloud ? .loading : nil
         let soundCloud = guestSoundCloud
-        let stats = library.songStats.values.sorted { $0.lastPlayed > $1.lastPlayed }
-        let personal = SearchPersonalization(liked: library.liked, history: library.recent + stats.map(\.song),
-                                             playCounts: library.songStats.mapValues(\.plays))
+        let saves = savesResults
+        // Read and ranked off the main thread: it goes through everything the listener ever
+        // played, for each answer that comes in.
+        let personal = Task.detached(priority: .userInitiated) { [liked = library.liked, recent = library.recent, stats = library.songStats] in
+            SearchPersonalization(liked: liked, history: recent + stats.values.sorted { $0.lastPlayed > $1.lastPlayed }.map(\.song),
+                                  playCounts: stats.mapValues(\.plays))
+        }
+        @Sendable func ranked(_ found: SearchResults) async -> SearchResults {
+            await Task.detached(priority: .userInitiated) {
+                SearchRanking.results(found, query: request.query, filter: request.filter, personal: await personal.value)
+            }.value
+        }
         let needsSongs = request.searchesYouTube && request.filter == .all && request.query.split(whereSeparator: \.isWhitespace).count >= 2
+        // The same search from last time, at once, with the songs that were asked for beside it.
+        let known = request.searchesYouTube ? await music.known(.search(request.query, filter: request.filter)) : nil
+        let knownSongs = known != nil && needsSongs ? await music.known(.search(request.query, filter: .songs)) : nil
+        guard generation == token else { return }
+        soundCloudResults = request.searchesSoundCloud ? .loading : nil
+        if let known {
+            let shown = await ranked(SearchRanking.combining(known.page, songs: knownSongs?.page))
+            guard generation == token else { return }
+            results = .loaded(shown)
+        } else {
+            results = request.searchesYouTube ? .loading : nil
+        }
+        // Seen today, what shows stays as it is, and the newer answer is there the next time.
+        let changes = known.map { $0.date < .now.addingTimeInterval(-86_400) } ?? true
+        let asksYouTube = request.searchesYouTube && !(known?.isFresh == true && (!needsSongs || knownSongs?.isFresh == true))
+        let suggested = suggested(for: request.query)
         var youtubeBase: SearchResults?
         var youtubeSongs: SearchResults?
         var youtubeFinished = false
@@ -111,9 +175,16 @@ final class SearchModel {
         // Provider responses remain independent. A Songs request can find an exact recording
         // omitted from All's initial card, without waiting for either provider's other results.
         await withTaskGroup(of: ProviderResult.self) { group in
-            if request.searchesYouTube {
-                group.addTask { .youtube(try? await music.search(request.query, filter: request.filter)) }
-                if needsSongs { group.addTask { .youtubeSongs(try? await music.search(request.query, filter: .songs)) } }
+            if asksYouTube {
+                group.addTask { .youtube(try? await music.results(for: request.query, filter: request.filter, saves: saves)) }
+                if needsSongs { group.addTask { .youtubeSongs(try? await music.results(for: request.query, filter: .songs, saves: saves)) } }
+                // The suggestions answer several times sooner, and lead with what the search will.
+                if known == nil, request.filter == .all {
+                    group.addTask {
+                        if let suggested { return .suggested(suggested) }
+                        return .suggested(try? await music.searchSuggestions(request.query))
+                    }
+                }
             }
             if request.searchesSoundCloud {
                 group.addTask { .soundcloud(try? await soundCloud.search(request.query)) }
@@ -121,6 +192,13 @@ final class SearchModel {
             for await response in group {
                 guard generation == token, !Task.isCancelled else { group.cancelAll(); return }
                 switch response {
+                case .suggested(let found):
+                    guard let found, !found.items.isEmpty, youtubeBase == nil, youtubeSongs == nil else { continue }
+                    remember(found, for: request.query)
+                    let shown = await ranked(found.results)
+                    guard generation == token else { group.cancelAll(); return }
+                    results = .loaded(shown)
+                    continue
                 case .youtube(let found):
                     youtubeBase = found
                     youtubeFinished = true
@@ -128,16 +206,24 @@ final class SearchModel {
                     youtubeSongs = found
                     songsFinished = true
                 case .soundcloud(let found):
-                    soundCloudResults = found.map { .loaded(SearchRanking.songs($0, query: request.query, personal: personal, source: .soundcloud)) }
-                        ?? .failed("SoundCloud could not be reached. Try again.")
+                    guard let found else { soundCloudResults = .failed("SoundCloud could not be reached. Try again."); continue }
+                    let shown = await Task.detached(priority: .userInitiated) {
+                        SearchRanking.songs(found, query: request.query, personal: await personal.value, source: .soundcloud)
+                    }.value
+                    guard generation == token else { group.cancelAll(); return }
+                    soundCloudResults = .loaded(shown)
+                    continue
                 }
-                if request.searchesYouTube {
-                    if youtubeBase != nil || youtubeSongs != nil {
-                        let found = SearchRanking.combining(youtubeBase, songs: youtubeSongs)
-                        results = .loaded(SearchRanking.results(found, query: request.query, filter: request.filter, personal: personal))
-                    } else if youtubeFinished && songsFinished {
-                        results = .failed("YouTube could not be reached. Try again.")
-                    }
+                let finished = youtubeFinished && songsFinished
+                guard changes else { continue }
+                if youtubeBase != nil || youtubeSongs != nil {
+                    // Over something already showing, wait for both and change it once.
+                    guard finished || results?.value == nil else { continue }
+                    let shown = await ranked(SearchRanking.combining(youtubeBase, songs: youtubeSongs))
+                    guard generation == token else { group.cancelAll(); return }
+                    if results?.value != shown { results = .loaded(shown) }
+                } else if finished, results?.value == nil {
+                    results = .failed("YouTube could not be reached. Try again.")
                 }
             }
         }
@@ -422,7 +508,7 @@ struct SearchView: View {
         searchActive = true
         showsSearch = true
         if app.settings.savesSearchHistory { library.recordSearch(text) }
-        Task { await model.search(text, music: app.music, library: library) }
+        Task { await model.search(text, music: app.music, library: library, saves: app.settings.savesSearchHistory) }
     }
 
     private var suggestionsRows: some View {
@@ -433,11 +519,51 @@ struct SearchView: View {
             if let title = YouTubeLink(text: model.query)?.openTitle ?? SpotifyLink(text: model.query)?.openTitle {
                 Button { submit(model.query) } label: { Label(title, systemImage: "link") }
             }
-            ForEach(model.suggestions, id: \.self) { suggestion in
+            // Few enough that the matches under them show above the keyboard.
+            ForEach(model.suggestions.prefix(model.matches.isEmpty ? 8 : 4), id: \.self) { suggestion in
                 Button { submit(suggestion) } label: {
                     Label(suggestion, systemImage: "magnifyingglass").foregroundStyle(.primary)
                 }
             }
+            ForEach(model.matches) { item in SearchMatchRow(item: item) }
+        }
+    }
+}
+
+/// What a search still being typed already means, to play or open without sending it.
+private struct SearchMatchRow: View {
+    let item: MusicItem
+    @Environment(Player.self) private var player
+
+    var body: some View {
+        if case .song(let song) = item {
+            SongRow(song: song) { player.startRadio(from: song) }
+        } else if let route = Route(item) {
+            NavigationLink(value: route) {
+                HStack(spacing: 12) {
+                    ArtworkView(artwork: item.artwork, size: 48, cornerRadius: 6, circle: isArtist)
+                        .zoomSource(route, shape: RoundedRectangle(cornerRadius: isArtist ? 24 : 6, style: .continuous))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.title).font(.scaled(.body)).foregroundStyle(.primary).lineLimit(1)
+                        Text(kind).font(.scaled(.subheadline)).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .contextMenu { CollectionMenuItems(item: item) } preview: { CollectionPreview(item: item) }
+        }
+    }
+
+    private var isArtist: Bool { if case .artist = item { true } else { false } }
+
+    private var kind: String {
+        switch item {
+        case .artist: "Artist"
+        case .album(let album): album.cardSubtitle
+        case .playlist(let playlist): ["Playlist", playlist.subtitle].compactMap { $0 }.joined(separator: " · ")
+        case .song(let song): song.artistLine
         }
     }
 }
@@ -540,7 +666,9 @@ struct MoodTile: View {
                 ZStack {
                     color
                     if let artist, let art = portraits.artwork[artist] {
-                        CategoryPortraitImage(artwork: art, order: order)
+                        CategoryPortraitImage(artwork: art, order: order) { [app] in
+                            await portraits.renew(title, failed: art, music: app.music)
+                        }
                             .colorMultiply(color.mix(with: .white, by: 0.65))
                     }
                     LinearGradient(colors: [.clear, .black.opacity(0.35)], startPoint: .center, endPoint: .bottom)
@@ -777,7 +905,7 @@ private struct SearchCollectionCard: View {
                 ArtistCard(artist: artist, width: cardWidth)
             case .album(let album):
                 CoverCard(artwork: album.artwork, title: album.title, subtitle: album.cardSubtitle,
-                          width: width, zoom: .album(album))
+                          width: width, zoom: .album(album), isExplicit: album.isExplicit)
             case .playlist(let playlist):
                 CoverCard(artwork: playlist.artwork, title: playlist.title, subtitle: playlist.subtitle,
                           width: width, zoom: .playlist(playlist))
@@ -1024,7 +1152,7 @@ private struct TopResultCard: View {
                     .zoomSource(Route(item))
             }
             VStack(alignment: .leading, spacing: 4) {
-                Text(item.title).font(.scaled(.title3).bold()).foregroundStyle(.primary).lineLimit(2)
+                ExplicitTitle(item).font(.scaled(.title3).bold()).foregroundStyle(.primary).lineLimit(2)
                 Text(kind).font(.scaled(.subheadline)).foregroundStyle(.secondary)
             }
             Spacer()

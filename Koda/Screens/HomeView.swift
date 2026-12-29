@@ -48,6 +48,15 @@ final class HomeModel {
         static let placeholder = Mix(artists: ["Artist name", "Artist"], songs: Song.placeholders(3), isPersonal: true)
     }
 
+    /// Songs the listener hasn't been playing, chosen once a day so the shelf stays put.
+    nonisolated struct SongsForYou: Codable, Sendable {
+        var day = ""
+        var songs: [Song] = []
+
+        /// Fewer than this isn't a shelf.
+        static let minimum = 4
+    }
+
     private(set) var state: LoadState<Content> = .loading
     private(set) var mix: Mix?
     /// Your Mix is still to come: its card keeps its place, redacted, until it does.
@@ -62,6 +71,9 @@ final class HomeModel {
     private(set) var similar: [SimilarArtists] = []
     /// Songs played often, but not for a month.
     private(set) var forgotten: [Song] = []
+    private(set) var songsForYou = SongsForYou()
+    /// The songs Radio's Your Station starts from, here so the tab opens with them.
+    private(set) var stationSeeds: [Song] = []
     private(set) var spotlight: Spotlight?
     /// The next artists for the card, should the listener Suggest Less of the one on it.
     private var spotlightAlternatives: [Spotlight] = []
@@ -83,8 +95,8 @@ final class HomeModel {
     }
     /// When Home last loaded, so a window coming back to it after a long while can refresh it.
     private(set) var loadedAt: Date?
-    /// What's shown came from the last launch's snapshot and hasn't been refreshed yet.
-    private(set) var isFromSnapshot = false
+    /// What's shown came from a snapshot without everything Home has now.
+    private var isIncomplete = false
 
     /// Home as it was last shown, saved to disk so a cold launch opens on it.
     nonisolated private struct Saved: Codable, Sendable {
@@ -96,6 +108,10 @@ final class HomeModel {
         var similar: [SimilarArtists]?
         var spotlight: Spotlight?
         var holiday: HolidayMusic.Picks?
+        var yourArtists: [ArtistRef]?
+        var forgotten: [Song]?
+        var stationSeeds: [Song]?
+        var songsForYou: SongsForYou?
     }
 
     /// Whose Home this is: each profile's is its own, and so is its snapshot.
@@ -114,13 +130,19 @@ final class HomeModel {
         similar = saved.similar ?? []
         spotlight = saved.spotlight
         holiday = saved.holiday
-        isFromSnapshot = true
+        yourArtists = saved.yourArtists ?? []
+        forgotten = saved.forgotten ?? []
+        stationSeeds = saved.stationSeeds ?? []
+        songsForYou = saved.songsForYou ?? SongsForYou()
+        isIncomplete = saved.yourArtists == nil || saved.stationSeeds == nil || saved.songsForYou == nil
     }
 
-    /// Nothing shown yet, only last launch's Home, or a Home half an hour old: load it again,
-    /// in place, over what's on screen.
+    /// Nothing shown yet, or a Home half an hour old: load it again, in place, over what's on
+    /// screen. One from a launch a few minutes ago is as good as this run's: asked for again at
+    /// every launch, its rows changed under the finger just as they were reached for.
     var needsRefresh: Bool {
-        state.value == nil || isFromSnapshot || loadedAt.map { Date().timeIntervalSince($0) > 1800 } == true
+        guard state.value != nil, !isIncomplete, let loadedAt else { return true }
+        return !(0...1800).contains(Date().timeIntervalSince(loadedAt))
     }
 
     /// `signedIn`: the profile has a YouTube Music account, whose own Home then gives Quick picks.
@@ -129,16 +151,23 @@ final class HomeModel {
     /// `festive`: in season with Christmas on Home turned on, so the holiday rows are found too.
     func load(music: YouTubeMusic, library: Library, signedIn: Bool, includesMix: Bool = true, festive: Bool = false,
               motion: MotionArtwork? = nil) async {
-        // Worked out here, not in the view's body: the body is drawn again every few seconds
-        // while music plays, as listening time is added, and this ranks every song ever played.
-        yourArtists = topArtists(library)
         if state.value == nil { state = .loading }
         if mix == nil, includesMix { mixPending = true }
         let recent = library.recent
-        let taste = Taste(library: library)
         // What the listener asked not to be offered stays out of everything Home suggests.
         let hidden = library.notInterested
-        forgotten = HomePicks.forgottenFavourites(library.songStats.values, hidden: hidden)
+        let stats = library.songStats
+        // Worked out here, not in the view's body: the body is drawn again every few seconds
+        // while music plays, as listening time is added, and this ranks every song ever played,
+        // which is also why it isn't done on the main thread, in the launch's first frames.
+        let (artists, taste, lapsed) = await Task.detached(priority: .userInitiated) {
+            [liked = library.liked, kept = library.taste.songs] in
+            let taste = Taste(stats: stats, liked: liked, kept: kept, hidden: hidden)
+            return (Self.topArtists(taste, stats: stats), taste, HomePicks.forgottenFavourites(stats.values, hidden: hidden))
+        }.value
+        if artists != yourArtists { yourArtists = artists }
+        if lapsed != forgotten { forgotten = lapsed }
+        await findStationSeeds(library: library)
         // Liked first, then what was kept in taste setup: Quick picks' seed when nothing's been played.
         let liked = library.liked + library.taste.songs
         let pickedArtists = library.taste.artists
@@ -174,9 +203,14 @@ final class HomeModel {
         } catch {
             if state.value == nil { state = .failed(error.friendlyMessage) }
         }
+        if songsForYou.songs.contains(where: hidden.hides) { songsForYou.songs.removeAll(where: hidden.hides) }
+        let choosesSongs = songsForYou.day != Self.day() || songsForYou.songs.count < SongsForYou.minimum
         await withTaskGroup(of: Void.self) { group in
-            if includesMix {
-                group.addTask { await self.buildMix(music: music, taste: taste, picks: pickedArtists, recent: recent, hidden: hidden) }
+            if includesMix || choosesSongs {
+                group.addTask {
+                    await self.buildMix(music: music, taste: taste, picks: pickedArtists, recent: recent, hidden: hidden,
+                                        stats: stats, includesMix: includesMix, choosesSongs: choosesSongs)
+                }
             }
             group.addTask { await self.loadArtists(music: music, picks: pickedArtists, library: library, hidden: hidden, motion: motion) }
             if festive {
@@ -190,16 +224,33 @@ final class HomeModel {
         }
         withAnimation(.smooth) { mixPending = false }
         if let content = state.value, let loadedAt {
-            isFromSnapshot = false
+            isIncomplete = false
             Snapshot.save(Saved(content: content, mix: mix, artistPhotos: artistPhotos, loadedAt: loadedAt,
-                                latestReleases: latestReleases, similar: similar, spotlight: spotlight, holiday: holiday), snapshotName)
+                                latestReleases: latestReleases, similar: similar, spotlight: spotlight, holiday: holiday,
+                                yourArtists: yourArtists, forgotten: forgotten, stationSeeds: stationSeeds,
+                                songsForYou: songsForYou), snapshotName)
         }
+    }
+
+    /// Your Station's seeds, from what is played most or, with nothing played, liked or kept.
+    func findStationSeeds(library: Library) async {
+        let found = await Task.detached(priority: .userInitiated) {
+            [stats = library.songStats, liked = library.liked, kept = library.taste.songs, hidden = library.notInterested] in
+            let seeds = Taste(stats: stats, liked: liked, kept: kept, hidden: hidden, maxSeeds: 8).seeds
+            return seeds.isEmpty ? Array((liked + kept).prefix(8)) : seeds
+        }.value
+        if found != stationSeeds { stationSeeds = found }
+    }
+
+    /// Today, for rows made once a day.
+    private static func day() -> String {
+        let parts = Calendar.current.dateComponents([.year, .month, .day], from: Date())
+        return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
     }
 
     /// The season's rows, asked once a day: Home loads every half hour, and these don't change.
     private func loadHoliday(music: YouTubeMusic, hidden: NotInterested) async {
-        let parts = Calendar.current.dateComponents([.year, .month, .day], from: Date())
-        let day = String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+        let day = Self.day()
         if let holiday, holiday.day == day, !holiday.isEmpty { return }
         let picks = await HolidayMusic.load(music: music, artists: yourArtists, hidden: hidden, day: day)
         // A failed search keeps yesterday's rows rather than emptying them.
@@ -207,8 +258,10 @@ final class HomeModel {
         withAnimation(.smooth) { holiday = picks }
     }
 
-    /// Your Mix: a radio from each top artist's favourite song, woven together.
-    private func buildMix(music: YouTubeMusic, taste: Taste, picks: [ArtistSummary], recent: [Song], hidden: NotInterested) async {
+    /// Your Mix: a radio from each top artist's favourite song, woven together. Once a day, Songs
+    /// for you comes from what the mix leaves of the same radios, so it costs no requests of its own.
+    private func buildMix(music: YouTubeMusic, taste: Taste, picks: [ArtistSummary], recent: [Song], hidden: NotInterested,
+                          stats: [String: SongStats], includesMix: Bool, choosesSongs: Bool) async {
         var taste = taste
         if taste.isEmpty, !picks.isEmpty {
             // Nothing played, liked or kept yet: start from the artists picked in taste setup.
@@ -223,7 +276,11 @@ final class HomeModel {
             }
             taste = Taste(artists: chosen.map(\.name), seeds: tops)
         }
-        guard !taste.isEmpty else { return }
+        guard !taste.isEmpty else {
+            // The history and likes it was chosen from were cleared, and nothing was picked.
+            if picks.isEmpty { songsForYou = SongsForYou() }
+            return
+        }
         let radios = await withTaskGroup(of: (Int, [Song]).self) { group in
             for (index, seed) in taste.seeds.enumerated() {
                 group.addTask { (index, (try? await music.radio(for: seed.id).songs) ?? []) }
@@ -233,10 +290,28 @@ final class HomeModel {
             return taste.seeds.indices.map { byIndex[$0] ?? [] }
         }
         // The seeds and the last few songs played are left out, so the mix is something to go on to.
-        let skip = Set(taste.seeds.map(\.id) + recent.prefix(10).map(\.id))
-        let songs = Taste.weave(radios.map { $0.filter { !hidden.hides($0) } }, excluding: skip)
-        guard !songs.isEmpty else { return }
-        withAnimation(.smooth) { mix = Mix(artists: Array(taste.artists.prefix(3)), songs: songs, isPersonal: true) }
+        // So are the day's Songs for you, unless they are about to change.
+        let skip = Set(taste.seeds.map(\.id) + recent.prefix(10).map(\.id) + (choosesSongs ? [] : songsForYou.songs.map(\.id)))
+        let woven = Taste.weave(radios.map { $0.filter { !hidden.hides($0) } }, excluding: skip, limit: .max)
+        guard !woven.isEmpty else { return }
+        // A listener of one or two artists has few radios: the mix leaves some of them over.
+        let songs = Array(woven.prefix(choosesSongs ? min(50, woven.count * 2 / 3) : 50))
+        if includesMix, !songs.isEmpty {
+            withAnimation(.smooth) { mix = Mix(artists: Array(taste.artists.prefix(3)), songs: songs, isPersonal: true) }
+        }
+        guard choosesSongs else { return }
+        // Everything Home shows elsewhere, so the shelf is something else to go to.
+        var showing = taste.seeds + recent.prefix(50) + forgotten + (includesMix ? songs : [])
+        if let content = state.value {
+            showing += content.quickPicks
+            for case .song(let song) in (content.accountShelves ?? []).flatMap(\.items) { showing.append(song) }
+        }
+        let chosen = await Task.detached(priority: .utility) { [showing, previous = songsForYou.songs] in
+            HomePicks.songsForYou(radios, stats: stats, showing: showing, previous: previous, hidden: hidden)
+        }.value
+        // Radios that failed keep yesterday's rather than emptying the shelf; the next load asks again.
+        guard chosen.count >= SongsForYou.minimum else { return }
+        withAnimation(.smooth) { songsForYou = SongsForYou(day: Self.day(), songs: chosen) }
     }
 
     /// The top artists' pages: their portraits, and from the first few, their latest releases
@@ -311,6 +386,19 @@ final class HomeModel {
         }
     }
 
+    /// Home's covers in the order they come into sight, for fetching the ones further down before
+    /// they are scrolled to. The quick picks are drawn small and fetched apart.
+    var coversAhead: [Artwork] {
+        guard let content = state.value else { return [] }
+        var shelves = [Shelf(title: "", items: songsForYou.songs.map(MusicItem.song))]
+        shelves += content.accountShelves ?? []
+        shelves.append(Self.latestShelf(latestReleases))
+        shelves += similar.map { Self.similarShelf($0) }
+        shelves.append(Shelf(title: "", items: forgotten.map(MusicItem.song)))
+        shelves.append(Shelf(title: "", items: content.charts.map(MusicItem.playlist)))
+        return ShelfPage.coversAhead(shelves)
+    }
+
     static func latestShelf(_ releases: [AlbumSummary]) -> Shelf {
         Shelf(title: "New from your artists", strapline: "Out this year and last", items: releases.map(MusicItem.album))
     }
@@ -323,10 +411,9 @@ final class HomeModel {
     private static let pagesForPicks = 6
 
     /// The listener's most-played artists that can be opened, strongest first.
-    func topArtists(_ library: Library, limit: Int = 10) -> [ArtistRef] {
-        let taste = Taste(library: library, maxSeeds: 0)
+    nonisolated private static func topArtists(_ taste: Taste, stats played: [String: SongStats], limit: Int = 10) -> [ArtistRef] {
         var refs: [String: ArtistRef] = [:]
-        for stats in library.songStats.values {
+        for stats in played.values {
             if let ref = stats.song.artists.first, ref.id != nil { refs[ref.name] = ref }
         }
         return taste.artists.compactMap { refs[$0] }.prefix(limit).map { $0 }
@@ -361,6 +448,7 @@ struct HomeView: View {
     @Environment(Player.self) private var player
     @Environment(Library.self) private var library
     @State private var recapStory: RecapPeriod?
+    @Environment(\.displayScale) private var scale
     private var model: HomeModel { app.home }
 
     var body: some View {
@@ -414,7 +502,10 @@ struct HomeView: View {
             await load()
         }
         // A snapshot from the last launch shows at once; the fresh Home replaces it in place.
-        .task { if model.needsRefresh { await load() } }
+        .task {
+            await fetchCoversAhead()
+            if model.needsRefresh { await load() }
+        }
         // Turned back on: made now, since a Home without it never asked for it.
         .onChange(of: app.settings.showsMixOnHome) { _, shows in
             if shows, model.mix == nil { Task { await load() } }
@@ -459,7 +550,7 @@ struct HomeView: View {
                 .transition(.scale(scale: 0.96).combined(with: .opacity))
         }
 
-        JumpBackIn()
+        SongsForYouShelf(songs: model.songsForYou.songs)
 
         if !content.quickPicks.isEmpty {
             SongColumnsShelf(title: content.quickPicksTitle, strapline: content.quickPicks == content.trending ? "Trending now" : "Start with these", songs: content.quickPicks) { index in
@@ -473,7 +564,7 @@ struct HomeView: View {
             ShelfView(title: "Recently played", seeAll: .songs(title: "Recently Played", source: .recent)) {
                 ForEach(Array(library.recent.prefix(12).enumerated()), id: \.element.id) { index, song in
                     Button { player.play(Array(library.recent.prefix(50)), startAt: index) } label: {
-                        CoverCard(artwork: song.artwork, title: song.title, subtitle: song.artistLine, width: 140)
+                        CoverCard(artwork: song.artwork, title: song.title, subtitle: song.artistLine, width: 140, song: song)
                     }
                     .buttonStyle(.plain)
                     .songMenu(song)
@@ -518,7 +609,7 @@ struct HomeView: View {
             ShelfView(title: "Forgotten favourites", strapline: "Played often, not lately") {
                 ForEach(Array(model.forgotten.enumerated()), id: \.element.id) { index, song in
                     Button { player.play(model.forgotten, startAt: index) } label: {
-                        CoverCard(artwork: song.artwork, title: song.title, subtitle: song.artistLine, width: 140)
+                        CoverCard(artwork: song.artwork, title: song.title, subtitle: song.artistLine, width: 140, song: song)
                     }
                     .buttonStyle(.plain)
                     .songMenu(song)
@@ -558,7 +649,7 @@ struct HomeView: View {
             ShelfView(title: "Christmas from your artists", strapline: "Their holiday songs") {
                 ForEach(Array(songs.enumerated()), id: \.element.id) { index, song in
                     Button { player.play(songs, startAt: index) } label: {
-                        CoverCard(artwork: song.artwork, title: song.title, subtitle: song.artistLine, width: 140)
+                        CoverCard(artwork: song.artwork, title: song.title, subtitle: song.artistLine, width: 140, song: song)
                     }
                     .buttonStyle(.plain)
                     .songMenu(song)
@@ -576,6 +667,12 @@ struct HomeView: View {
 
     private func load() async {
         await app.loadHome(model)
+        await fetchCoversAhead()
+    }
+
+    private func fetchCoversAhead() async {
+        await ImagePipeline.shared.prefetch(model.coversAhead, points: 156, scale: scale)
+        await ImagePipeline.shared.prefetch((model.state.value?.quickPicks ?? []).compactMap(\.artwork), points: 48, scale: scale)
     }
 
 
@@ -677,10 +774,7 @@ struct MixHero: View {
     private static let padding: CGFloat = 20
     private static let playSize: CGFloat = 52
 
-    private var covers: [Artwork] {
-        var seen = Set<URL>()
-        return mix.songs.compactMap(\.artwork).filter { seen.insert($0.url(pixels: 120)).inserted }.prefix(3).map { $0 }
-    }
+    private var covers: [Artwork] { Artwork.distinct(in: mix.songs, limit: 3) }
 
     private var title: String { mix.isPersonal ? "Your Mix" : "Start Here" }
 
@@ -828,145 +922,44 @@ private struct PressReporting: ButtonStyle {
     }
 }
 
-// MARK: - Jump back in
+// MARK: - Songs for you
 
-/// Up to eight things the listener keeps going back to, as a row of covers.
-struct JumpBackIn: View {
+/// Songs recommended from what the listener plays. A view of its own so that Suggest Less, on the
+/// song or its artist, takes it out at once without drawing the whole page again.
+struct SongsForYouShelf: View {
+    let songs: [Song]
     @Environment(Library.self) private var library
+    @Environment(Player.self) private var player
 
-    private static let limit = 8
-    private static let width: CGFloat = 156
-
-    enum Item: Identifiable {
-        case liked(count: Int, songs: [Song])
-        case userPlaylist(UserPlaylist)
-        case album(AlbumSummary)
-        case playlist(PlaylistSummary)
-
-        var id: String {
-            switch self {
-            case .liked: "liked"
-            case .userPlaylist(let p): "user-\(p.id)"
-            case .album(let a): "album-\(a.id)"
-            case .playlist(let p): "playlist-\(p.id)"
-            }
-        }
-    }
-
-    private var items: [Item] { Self.items(in: library) }
-
-    /// What the listener keeps going back to, for the phone's row and the Mac's shelf alike.
-    static func items(in library: Library) -> [Item] {
-        let limit = Self.limit
-        var items: [Item] = []
-        if !library.liked.isEmpty { items.append(.liked(count: library.liked.count, songs: library.liked)) }
-        let playlists = library.userPlaylists.filter { !$0.songs.isEmpty }.sorted { $0.modified > $1.modified }
-        items += playlists.prefix(2).map(Item.userPlaylist)
-        // Albums of songs played lately, newest first, one each.
-        var seenAlbums = Set<String>()
-        for song in library.recent {
-            guard let album = song.album, seenAlbums.insert(album.id).inserted else { continue }
-            items.append(.album(AlbumSummary(id: album.id, title: album.title, artistLine: song.artistLine, artists: song.artists, artwork: song.artwork)))
-            if items.count >= limit { break }
-        }
-        for album in library.albums where items.count < limit && seenAlbums.insert(album.id).inserted {
-            items.append(.album(album))
-        }
-        items += library.playlists.prefix(max(0, limit - items.count)).map(Item.playlist)
-        return Array(items.prefix(limit))
-    }
+    private static let title = "Songs for you"
+    private static let strapline = "Picked from your listening"
 
     var body: some View {
-        let items = items
-        if items.count >= 2 {
-            ShelfView(title: "Jump back in") {
-                ForEach(items) { item in
-                    NavigationLink(value: Self.route(item)) { card(item) }
-                        .buttonStyle(.plain)
-                }
-            }
-        }
-    }
-
-    static func route(_ item: Item) -> Route {
-        switch item {
-        case .liked: .songs(title: "Liked Songs", source: .liked)
-        case .userPlaylist(let p): .userPlaylist(p.id)
-        case .album(let a): .album(a)
-        case .playlist(let p): .playlist(p)
-        }
-    }
-
-    static func title(_ item: Item) -> String {
-        switch item {
-        case .liked: "Liked Songs"
-        case .userPlaylist(let p): p.name
-        case .album(let a): a.title
-        case .playlist(let p): p.title
-        }
-    }
-
-    static func subtitle(_ item: Item) -> String? {
-        switch item {
-        case .liked(let count, _): songCount(count)
-        case .userPlaylist(let p): songCount(p.songs.count)
-        case .album(let a): a.artistLine.isEmpty ? nil : a.artistLine
-        case .playlist(let p): p.subtitle
-        }
-    }
-
-    /// The item's cover alone, at `size`: liked songs and the listener's playlists as mosaics.
-    @ViewBuilder
-    static func cover(_ item: Item, size: CGFloat) -> some View {
-        switch item {
-        case .liked(_, let songs):
-            PlaylistMosaic(songs: songs, size: size)
-                .overlay(alignment: .bottomTrailing) {
-                    Image(systemName: "heart.fill")
-                        .font(.scaledSystem(size: 13, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 28, height: 28)
-                        .background(.black.opacity(0.45), in: .circle)
-                        .padding(8)
-                }
-        case .userPlaylist(let p):
-            PlaylistCover(playlist: p, size: size)
-        case .album(let a):
-            ArtworkView(artwork: a.artwork, size: size, cornerRadius: 10)
-        case .playlist(let p):
-            ArtworkView(artwork: p.artwork, size: size, cornerRadius: 10)
-        }
-    }
-
-    @ViewBuilder
-    private func card(_ item: Item) -> some View {
-        let width = Self.width
-        switch item {
-        case .liked(let count, let songs):
-            // The listener's own liked covers, marked with a heart, rather than a stock colour.
-            CoverCard(title: "Liked Songs", subtitle: Self.songCount(count), width: width) {
-                PlaylistMosaic(songs: songs, size: width)
-                    .overlay(alignment: .bottomTrailing) {
-                        Image(systemName: "heart.fill")
-                            .font(.scaledSystem(size: 13, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 28, height: 28)
-                            .background(.black.opacity(0.45), in: .circle)
-                            .padding(8)
+        let songs = songs.filter { !library.notInterested.hides($0) }
+        if songs.count >= HomeModel.SongsForYou.minimum {
+            let seeAll = Route.songList(title: Self.title, subtitle: Self.strapline, songs: songs)
+            #if os(macOS)
+            MacShelf(title: Self.title, subtitle: Self.strapline, seeAll: seeAll) {
+                ForEach(Array(songs.enumerated()), id: \.element.id) { index, song in
+                    Button { player.play(songs, startAt: index) } label: {
+                        MacCoverCard(artwork: song.artwork, title: song.title, subtitle: song.artistLine,
+                                     onPlay: { player.play(songs, startAt: index) }, song: song)
                     }
+                    .buttonStyle(.plain)
+                    .contextMenu { SongMenuItems(song: song) }
+                }
             }
-        case .userPlaylist(let p):
-            CoverCard(title: p.name, subtitle: Self.songCount(p.songs.count), width: width, zoom: .userPlaylist(p.id)) {
-                PlaylistCover(playlist: p, size: width)
+            #else
+            ShelfView(title: Self.title, strapline: Self.strapline, seeAll: seeAll) {
+                ForEach(Array(songs.enumerated()), id: \.element.id) { index, song in
+                    Button { player.play(songs, startAt: index) } label: {
+                        CoverCard(artwork: song.artwork, title: song.title, subtitle: song.artistLine, width: 156, song: song)
+                    }
+                    .buttonStyle(.plain)
+                    .songMenu(song)
+                }
             }
-        case .album(let a):
-            CoverCard(artwork: a.artwork, title: a.title, subtitle: a.artistLine.isEmpty ? nil : a.artistLine, width: width, zoom: .album(a))
-        case .playlist(let p):
-            CoverCard(artwork: p.artwork, title: p.title, subtitle: p.subtitle, width: width, zoom: .playlist(p))
+            #endif
         }
-    }
-
-    private static func songCount(_ count: Int) -> String {
-        count == 1 ? "1 song" : "\(count) songs"
     }
 }
