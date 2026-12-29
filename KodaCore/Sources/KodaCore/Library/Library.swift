@@ -50,6 +50,10 @@ public final class Library {
     /// Explicit removals from this profile's music Library. Owned video playlists can stay in
     /// YouTube's account response after an unsave, so a sync must not silently add them again.
     public private(set) var removedPlaylistIDs: Set<String> = []
+    /// Playlists kept out of sight in Library, as their pins' ids. They stay in `playlists` and
+    /// `userPlaylists`, so nothing is sent anywhere, no sync can bring one back into view, and
+    /// showing one again puts it back as it was.
+    public private(set) var hiddenPlaylists: Set<String> = []
     /// Which of `playlists` the signed-in account owns, rather than keeps of someone else's:
     /// these are the listener's own, to edit, and Library shows them beside the ones made here.
     public private(set) var ownedPlaylists: Set<String> = []
@@ -134,6 +138,8 @@ public final class Library {
     /// with `amendPlay` under the same `id`.
     @discardableResult
     public func recordPlay(_ song: Song, at date: Date = Date(), heard: TimeInterval? = nil, id: UUID = UUID()) -> PlayEvent {
+        let song = song.keepingMark(of: songStats[song.id]?.song)
+        markExplicit(songs: [song])
         // Whole seconds, so the play keeps its identity through a backup's ISO dates.
         let event = PlayEvent(song: song, date: Date(timeIntervalSince1970: date.timeIntervalSince1970.rounded(.down)), heard: heard, id: id)
         recent.removeAll { $0.id == song.id }
@@ -170,6 +176,7 @@ public final class Library {
     /// under `id`, as any play.
     @discardableResult
     public func recordCarriedPlay(_ song: Song, at date: Date, heard: TimeInterval, id: UUID = UUID()) -> PlayEvent {
+        let song = song.keepingMark(of: songStats[song.id]?.song)
         var event = PlayEvent(song: song, date: date, heard: heard, id: id)
         let key = event.syncKey
         if let index = history.firstIndex(where: { $0.syncKey == key }) {
@@ -370,6 +377,7 @@ public final class Library {
         let saved = toggle(playlist, in: &playlists)
         if saved { removedPlaylistIDs.remove(playlist.id) }
         else { removedPlaylistIDs.insert(playlist.id) }
+        hiddenPlaylists.remove(Pin.playlist(playlist).id)
         savedDates[Self.savedKey(playlist: playlist.id)] = saved ? date : nil
         save()
         onChange?(.playlist(playlist, saved))
@@ -411,7 +419,64 @@ public final class Library {
         albums = Self.merged(accountAlbums, into: albums)
         playlists = Self.merged(accountPlaylists, into: playlists)
         artists = Self.merged(accountArtists, into: artists)
+        markExplicit(songs: accountLiked, albums: accountAlbums)
         save()
+    }
+
+    // MARK: Explicit marks
+
+    /// Songs and albums just read from YouTube or SoundCloud: the ones marked explicit are
+    /// marked here too, which is how anything saved before Koda read marks gets its own.
+    /// Not an edit, so neither `onChange` nor Koda Cloud hears of it.
+    public func learnExplicit(songs: [Song], albums: [AlbumSummary] = []) {
+        if markExplicit(songs: songs, albums: albums) { save() }
+    }
+
+    /// Returns whether anything here was marked. Only lists that change are set, so a page
+    /// with nothing new redraws nothing.
+    @discardableResult
+    private func markExplicit(songs: [Song], albums marked: [AlbumSummary] = []) -> Bool {
+        let songIDs = Set(songs.lazy.filter { $0.isExplicit == true }.map(\.id))
+        let albumIDs = Set(marked.lazy.filter { $0.isExplicit == true }.map(\.id))
+        guard !(songIDs.isEmpty && albumIDs.isEmpty) else { return false }
+        var changed = false
+        func update<T: ExplicitMarked & Identifiable>(_ list: [T], _ ids: Set<String>, _ set: ([T]) -> Void) where T.ID == String {
+            var list = list
+            var found = false
+            for index in list.indices where list[index].isExplicit != true && ids.contains(list[index].id) {
+                list[index].isExplicit = true
+                found = true
+            }
+            if found {
+                set(list)
+                changed = true
+            }
+        }
+        update(liked, songIDs) { liked = $0 }
+        update(recent, songIDs) { recent = $0 }
+        for index in userPlaylists.indices {
+            update(userPlaylists[index].songs, songIDs) { userPlaylists[index].songs = $0 }
+        }
+        update(albums, albumIDs) { albums = $0 }
+        for id in songIDs {
+            guard let stats = songStats[id], stats.song.isExplicit != true else { continue }
+            songStats[id]?.song.isExplicit = true
+            changed = true
+        }
+        for (index, pin) in pins.enumerated() {
+            switch pin {
+            case .song(var song) where song.isExplicit != true && songIDs.contains(song.id):
+                song.isExplicit = true
+                pins[index] = .song(song)
+                changed = true
+            case .album(var album) where album.isExplicit != true && albumIDs.contains(album.id):
+                album.isExplicit = true
+                pins[index] = .album(album)
+                changed = true
+            default: break
+            }
+        }
+        return changed
     }
 
     // MARK: Koda Cloud
@@ -422,7 +487,7 @@ public final class Library {
         let index = liked.firstIndex { $0.id == song.id }
         switch (isLiked, index) {
         case (true, nil): liked.insert(song, at: 0)
-        case (true, let index?): liked[index] = song
+        case (true, let index?): liked[index] = song.keepingMark(of: liked[index])
         case (false, let index?): liked.remove(at: index)
         case (false, nil): return
         }
@@ -430,7 +495,7 @@ public final class Library {
     }
 
     public func applySynced(album: AlbumSummary, saved: Bool, at date: Date = Date()) {
-        if setSynced(album, saved, in: &albums) {
+        if setSynced(album.keepingMark(of: albums.first { $0.id == album.id }), saved, in: &albums) {
             savedDates[Self.savedKey(album: album.id)] = saved ? date : nil
         }
         save()
@@ -466,7 +531,8 @@ public final class Library {
         if let index = userPlaylists.firstIndex(where: { $0.id == id }) {
             userPlaylists[index].name = name
             userPlaylists[index].summary = summary
-            userPlaylists[index].songs = Self.unique(songs)
+            let known = Dictionary(userPlaylists[index].songs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            userPlaylists[index].songs = Self.unique(songs).map { $0.keepingMark(of: known[$0.id]) }
             userPlaylists[index].modified = Date()
         } else {
             var playlist = UserPlaylist(id: id, name: name, songs: Self.unique(songs), created: created)
@@ -588,10 +654,10 @@ public final class Library {
 
     // MARK: The account's own playlists
 
-    /// Saved playlists the account owns, in the library's order.
-    public var accountPlaylists: [PlaylistSummary] { playlists.filter { ownedPlaylists.contains($0.id) } }
-    /// Saved playlists of other people's.
-    public var savedPlaylists: [PlaylistSummary] { playlists.filter { !ownedPlaylists.contains($0.id) } }
+    /// Saved playlists the account owns, in the library's order, without the hidden ones.
+    public var accountPlaylists: [PlaylistSummary] { visiblePlaylists.filter { ownedPlaylists.contains($0.id) } }
+    /// Saved playlists of other people's, without the hidden ones.
+    public var savedPlaylists: [PlaylistSummary] { visiblePlaylists.filter { !ownedPlaylists.contains($0.id) } }
 
     public func isOwned(playlist id: String) -> Bool { ownedPlaylists.contains(id) && isSaved(playlist: id) }
 
@@ -627,8 +693,51 @@ public final class Library {
     public func removeAccountPlaylist(_ id: String) {
         playlists.removeAll { $0.id == id }
         ownedPlaylists.remove(id)
+        hiddenPlaylists.remove(Pin.playlistID(id))
         savedDates[Self.savedKey(playlist: id)] = nil
         pins.removeAll { if case .playlist(let p) = $0 { return p.id == id }; return false }
+        save()
+    }
+
+    // MARK: Hidden playlists
+
+    /// Saved playlists as Library lists them.
+    public var visiblePlaylists: [PlaylistSummary] {
+        hiddenPlaylists.isEmpty ? playlists : playlists.filter { !hiddenPlaylists.contains(Pin.playlistID($0.id)) }
+    }
+
+    /// The listener's own playlists as Library lists them.
+    public var visibleUserPlaylists: [UserPlaylist] {
+        hiddenPlaylists.isEmpty ? userPlaylists : userPlaylists.filter { !hiddenPlaylists.contains(Pin.userPlaylist($0.id).id) }
+    }
+
+    /// What is hidden and still here, for bringing back.
+    public var hiddenAdditions: [LibraryAddition] {
+        guard !hiddenPlaylists.isEmpty else { return [] }
+        return userPlaylists.filter { hiddenPlaylists.contains(Pin.userPlaylist($0.id).id) }.map(LibraryAddition.userPlaylist)
+            + playlists.filter { hiddenPlaylists.contains(Pin.playlistID($0.id)) }.map(LibraryAddition.playlist)
+    }
+
+    /// Only playlists that are in the library can be hidden from it.
+    public func canHide(_ playlist: Pin) -> Bool {
+        switch playlist {
+        case .playlist(let saved): isSaved(playlist: saved.id)
+        case .userPlaylist(let id): userPlaylist(id) != nil
+        default: false
+        }
+    }
+
+    public func isHidden(_ playlist: Pin) -> Bool { hiddenPlaylists.contains(playlist.id) }
+
+    /// Hidden, a playlist leaves the pins too: they are the top of Library.
+    public func setHidden(_ playlist: Pin, _ hidden: Bool) {
+        guard hidden != isHidden(playlist), !hidden || canHide(playlist) else { return }
+        if hidden {
+            hiddenPlaylists.insert(playlist.id)
+            pins.removeAll { $0.id == playlist.id }
+        } else {
+            hiddenPlaylists.remove(playlist.id)
+        }
         save()
     }
 
@@ -655,6 +764,7 @@ public final class Library {
         if let cover = playlistCoverFile(id) { try? FileManager.default.removeItem(at: cover) }
         userPlaylists.removeAll { $0.id == id }
         pins.removeAll { $0 == .userPlaylist(id) }
+        hiddenPlaylists.remove(Pin.userPlaylist(id).id)
         save()
     }
 
@@ -688,10 +798,12 @@ public final class Library {
 
     public func isPinned(_ pin: Pin) -> Bool { pins.contains { $0.id == pin.id } }
 
-    /// Pinned to the end of the pins, as Music adds them; pinning again does nothing.
+    /// Pinned to the end of the pins, as Music adds them; pinning again does nothing. A hidden
+    /// playlist pinned to the top of Library is wanted there again.
     public func pin(_ pin: Pin) {
         guard !isPinned(pin) else { return }
         pins.append(pin)
+        hiddenPlaylists.remove(pin.id)
         save()
     }
 
@@ -792,13 +904,19 @@ public final class Library {
         save()
     }
 
+    /// Told which search was taken out of the history, or nil for all of them, so that what was
+    /// kept of its results goes too.
+    @ObservationIgnored public var onSearchForgotten: ((String?) -> Void)?
+
     public func removeSearch(_ query: String) {
         searches.removeAll { $0 == query }
+        onSearchForgotten?(query)
         save()
     }
 
     public func clearSearches() {
         searches = []
+        onSearchForgotten?(nil)
         save()
     }
 
@@ -853,6 +971,7 @@ public final class Library {
         var librarySectionOrder = LibrarySection.defaultOrder
         var removedPlaylistIDs: Set<String> = []
         var ownedPlaylists: Set<String> = []
+        var hiddenPlaylists: Set<String> = []
 
         init() {}
 
@@ -888,6 +1007,7 @@ public final class Library {
 
             removedPlaylistIDs = try c.decodeIfPresent(Set<String>.self, forKey: .removedPlaylistIDs) ?? []
             ownedPlaylists = try c.decodeIfPresent(Set<String>.self, forKey: .ownedPlaylists) ?? []
+            hiddenPlaylists = try c.decodeIfPresent(Set<String>.self, forKey: .hiddenPlaylists) ?? []
         }
     }
 
@@ -932,6 +1052,7 @@ public final class Library {
         librarySectionOrder = snapshot.librarySectionOrder
         removedPlaylistIDs = snapshot.removedPlaylistIDs
         ownedPlaylists = snapshot.ownedPlaylists
+        hiddenPlaylists = snapshot.hiddenPlaylists
     }
 
     /// Write the library a moment later, off the main thread, and only its newest state: with
@@ -988,6 +1109,7 @@ public final class Library {
         snapshot.librarySectionOrder = librarySectionOrder
         snapshot.removedPlaylistIDs = removedPlaylistIDs
         snapshot.ownedPlaylists = ownedPlaylists
+        snapshot.hiddenPlaylists = hiddenPlaylists
         return snapshot
     }
 

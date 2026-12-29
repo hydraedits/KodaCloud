@@ -60,7 +60,7 @@ nonisolated public enum LibrarySearch {
 extension Library {
     /// Everything of the listener's that matches `text`. Songs come from Liked Songs, their
     /// playlists, `extra` (downloads, kept songs) and everything they have played, each once,
-    /// in that order of preference within a rank.
+    /// in that order of preference within a rank. Hidden playlists stay out, not their songs.
     public func search(_ text: String, extra: [Song] = []) -> LibraryMatches {
         let words = LibrarySearch.words(text)
         guard !words.isEmpty else { return LibraryMatches() }
@@ -72,9 +72,9 @@ extension Library {
         }
         var matches = LibraryMatches()
         matches.songs = LibrarySearch.filter(pool, words: words) { ($0.title, [$0.artistLine, $0.album?.title ?? ""]) }
-        matches.userPlaylists = LibrarySearch.filter(userPlaylists, words: words) { ($0.name, []) }
+        matches.userPlaylists = LibrarySearch.filter(visibleUserPlaylists, words: words) { ($0.name, []) }
         matches.albums = LibrarySearch.filter(albums, words: words) { ($0.title, [$0.artistLine]) }
-        matches.playlists = LibrarySearch.filter(playlists, words: words) { ($0.title, [$0.subtitle ?? ""]) }
+        matches.playlists = LibrarySearch.filter(visiblePlaylists, words: words) { ($0.title, [$0.subtitle ?? ""]) }
         matches.artists = LibrarySearch.filter(artists, words: words) { ($0.name, []) }
         return matches
     }

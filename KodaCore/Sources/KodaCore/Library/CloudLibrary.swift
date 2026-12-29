@@ -58,13 +58,13 @@ public enum CloudLibrary {
     @MainActor
     public static func state(of library: Library) -> [String: [String: Data]] {
         var likes: [String: Data] = [:]
-        for song in library.liked { likes["song:\(song.id)"] = encode(song) }
-        for album in library.albums { likes["album:\(album.id)"] = encode(album) }
+        for song in library.liked { likes["song:\(song.id)"] = encode(song.unmarked) }
+        for album in library.albums { likes["album:\(album.id)"] = encode(album.unmarked) }
         for playlist in library.playlists { likes["playlist:\(playlist.id)"] = encode(playlist) }
         for artist in library.artists { likes["artist:\(artist.id)"] = encode(artist) }
         var playlists: [String: Data] = [:]
         for p in library.userPlaylists {
-            playlists[p.id.uuidString] = encode(SyncedPlaylist(name: p.name, summary: p.summary, songs: p.songs, created: p.created))
+            playlists[p.id.uuidString] = encode(SyncedPlaylist(name: p.name, summary: p.summary, songs: p.songs.map(\.unmarked), created: p.created))
         }
         return ["likes": likes, "playlists": playlists]
     }

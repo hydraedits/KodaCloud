@@ -36,16 +36,17 @@ public enum LibraryAddition: Identifiable, Sendable {
 extension Library {
     /// Creation dates for local playlists, arrival dates for saved collections. Undated older
     /// saves stay last in their existing order; opening or editing a playlist doesn't re-add it.
+    /// Hidden playlists are left out.
     public var recentAdditions: [LibraryAddition] {
         var dated: [(LibraryAddition, Date)] = []
         for item in recentlyAdded {
             switch item {
             case .album(let album): dated.append((.album(album), savedDates["album:" + album.id] ?? .distantPast))
-            case .playlist(let playlist): dated.append((.playlist(playlist), savedDates["playlist:" + playlist.id] ?? .distantPast))
+            case .playlist(let playlist) where !isHidden(.playlist(playlist)): dated.append((.playlist(playlist), savedDates["playlist:" + playlist.id] ?? .distantPast))
             default: break
             }
         }
-        dated += userPlaylists.map { (.userPlaylist($0), $0.created) }
+        dated += visibleUserPlaylists.map { (.userPlaylist($0), $0.created) }
         return dated.enumerated().sorted {
             $0.element.1 == $1.element.1 ? $0.offset < $1.offset : $0.element.1 > $1.element.1
         }.map { $0.element.0 }
