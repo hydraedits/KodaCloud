@@ -202,6 +202,16 @@ public enum SoundCloudRules {
             .compactMap(URL.init(string:)).reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
     }
 
+    /// The same addresses in the order to try for a picture drawn at `pixels`. An original can be
+    /// several megabytes, and is missing for many tracks, so a row or card asks for the 500-pixel
+    /// copy first.
+    public static func artworkURLs(_ input: URL, pixels: Int) -> [URL] {
+        let all = artworkURLs(input)
+        guard pixels <= 500 else { return all }
+        let small = all.filter { $0.absoluteString.contains("-t500x500.") }
+        return small + all.filter { !small.contains($0) }
+    }
+
     public static func song(_ track: JSON) -> Song? {
         guard let numeric = track["id"].int, numeric > 0 else { return nil }
         let id = String(numeric)
@@ -212,7 +222,9 @@ public enum SoundCloudRules {
                     duration: (track["full_duration"].double ?? track["duration"].double).map { $0 / 1000 },
                     artwork: image.map { Artwork(url: artworkURLs($0).first ?? $0) },
                     soundCloud: SoundCloudIdentity(trackID: id, permalink: track["permalink_url"].string.flatMap(URL.init(string:)),
-                                                   policy: track["policy"].string))
+                                                   policy: track["policy"].string),
+                    // Only what a distributor delivered says so; a listener's own upload seldom does.
+                    isExplicit: track["publisher_metadata"]["explicit"].bool == true ? true : nil)
     }
 
     public static func renditionScore(_ rendition: JSON, durationMS: Double) -> Int? {
