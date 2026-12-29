@@ -193,6 +193,50 @@ final class PlayerZoomUITests: XCTestCase {
         XCTAssertTrue(first.isHittable)
     }
 
+    /// One song played before: it was under the heading, and the page went back as if there were none.
+    @MainActor func testShortQueueHistory() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["KODA_UI_SMOKE"] = "1"
+        app.launchEnvironment["KODA_UI_PLAYER"] = "1"
+        app.launchEnvironment["KODA_UI_QUEUE"] = "1"
+        app.launchEnvironment["KODA_UI_PLAYED"] = "1"
+        app.launch()
+        let title = app.staticTexts["Zoom Fixture"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 20))
+        title.tap()
+        XCTAssertTrue(app.buttons["Close"].firstMatch.waitForExistence(timeout: 6))
+        let queue = app.buttons["Queue"].firstMatch
+        let first = app.staticTexts["Queued 1"].firstMatch
+        for _ in 0..<4 where !queue.isSelected {
+            queue.tap()
+            _ = first.waitForExistence(timeout: 3)
+        }
+        XCTAssertTrue(first.waitForExistence(timeout: 6))
+        Thread.sleep(forTimeInterval: 1)
+        let rest = first.frame.midY
+        let clear = app.buttons["Clear History"].firstMatch
+        let played = app.staticTexts["Played 12"].firstMatch
+        let middle = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+        middle.press(forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: 0, dy: 130)),
+                     withVelocity: 600, thenHoldForDuration: 0.3)
+        XCTAssertTrue(clear.waitForExistence(timeout: 3))
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertGreaterThan(played.frame.minY, clear.frame.maxY, "The heading is over the only song")
+        XCTAssertFalse(app.staticTexts["Played 11"].firstMatch.exists)
+
+        played.press(forDuration: 1.2)
+        app.buttons["Play Next"].firstMatch.tap()
+        XCTAssertTrue(played.waitForExistence(timeout: 3))
+        played.press(forDuration: 1.2)
+        app.buttons["Remove from History"].firstMatch.tap()
+        XCTAssertTrue(clear.waitForNonExistence(timeout: 3))
+        Thread.sleep(forTimeInterval: 1)
+        // It is next now, where the first one was.
+        XCTAssertEqual(played.frame.midY, rest, accuracy: 1)
+        XCTAssertGreaterThan(first.frame.midY, rest)
+    }
+
     @MainActor func testPausedArtworkReturnsAfterDragAndReversal() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
