@@ -245,6 +245,55 @@ final class PlayerZoomUITests: XCTestCase {
         app.terminate()
     }
 
+    /// A song picked further on in the queue came to be halfway down the page, with History over it.
+    @MainActor func testQueueGoesToTheSongThatIsPicked() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["KODA_UI_SMOKE"] = "1"
+        app.launchEnvironment["KODA_UI_PLAYER"] = "1"
+        app.launchEnvironment["KODA_UI_QUEUE"] = "1"
+        app.launch()
+        let title = app.staticTexts["Zoom Fixture"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 20))
+        title.tap()
+        XCTAssertTrue(app.buttons["Close"].firstMatch.waitForExistence(timeout: 6))
+        let queue = app.buttons["Queue"].firstMatch
+        let first = app.staticTexts["Queued 1"].firstMatch
+        for _ in 0..<4 where !queue.isSelected {
+            queue.tap()
+            _ = first.waitForExistence(timeout: 3)
+        }
+        XCTAssertTrue(first.waitForExistence(timeout: 6))
+        Thread.sleep(forTimeInterval: 1)
+        let rest = first.frame.midY
+
+        // Moved up by its lines as far as they go, it is the first, not back where it was.
+        let second = app.staticTexts["Queued 2"].firstMatch
+        let lines = app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: app.frame.width - 29, dy: second.frame.midY + 8))
+        lines.press(forDuration: 0.3, thenDragTo: lines.withOffset(CGVector(dx: 0, dy: -150)),
+                    withVelocity: 300, thenHoldForDuration: 0.3)
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual(second.frame.midY, rest, accuracy: 1)
+        XCTAssertGreaterThan(first.frame.midY, rest)
+
+        let low = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.62))
+        low.press(forDuration: 0.02, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)),
+                  withVelocity: 1500, thenHoldForDuration: 0.3)
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertFalse(second.exists && second.isHittable, "The queue did not scroll")
+        let picked = app.staticTexts["Queued 10"].firstMatch
+        XCTAssertTrue(picked.isHittable)
+        picked.tap()
+        // It is the song at the top now, and the next one is where the first one was.
+        let next = app.staticTexts["Queued 11"].firstMatch
+        Thread.sleep(forTimeInterval: 0.8)
+        XCTAssertTrue(next.exists)
+        XCTAssertEqual(next.frame.midY, rest, accuracy: 1)
+        XCTAssertFalse(app.buttons["Clear History"].firstMatch.exists, "History came down with it")
+        app.terminate()
+    }
+
     /// One song played before: it was under the heading, and the page went back as if there were none.
     @MainActor func testShortQueueHistory() throws {
         continueAfterFailure = false
