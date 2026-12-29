@@ -11,6 +11,11 @@ enum UITestConfiguration {
         pausedPlayer && ProcessInfo.processInfo.environment["KODA_UI_QUEUE"] == "1"
     }
 
+    /// How many of those twelve the queue's History still has. All of them if not said.
+    static var played: Int? {
+        queue ? ProcessInfo.processInfo.environment["KODA_UI_PLAYED"].flatMap(Int.init) : nil
+    }
+
     static var enabled: Bool {
         #if DEBUG && targetEnvironment(simulator)
         ProcessInfo.processInfo.environment["KODA_UI_SMOKE"] == "1"
