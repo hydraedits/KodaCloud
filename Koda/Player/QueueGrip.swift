@@ -71,6 +71,7 @@ struct QueueGrip: UIViewRepresentable {
         /// From the finger to the middle of the row, which stays in its column.
         private var reach: CGFloat = 0
         private var middle: CGFloat = 0
+        private var height: CGFloat = 0
 
         /// Nothing else has a say in a finger on the lines. The row's menu came up under one that
         /// rested there, and took the row away from it: it snapped back once the finger moved.
@@ -85,6 +86,7 @@ struct QueueGrip: UIViewRepresentable {
                 self.list = list
                 reach = cell.center.y - list.convert(hold.start, from: nil).y
                 middle = cell.center.x
+                height = cell.bounds.height
                 grip?.lifted(true)
                 follow(press)
             case .changed:
@@ -101,11 +103,13 @@ struct QueueGrip: UIViewRepresentable {
         private func follow(_ press: UIGestureRecognizer) {
             guard let list, let rows = grip?.rows else { return }
             var y = press.location(in: list).y + reach
-            // Among the songs of the queue, not up into what is above them.
-            if let first = list.layoutAttributesForItem(at: IndexPath(item: rows.lowerBound, section: 0)),
-               let last = list.layoutAttributesForItem(at: IndexPath(item: rows.upperBound - 1, section: 0)) {
-                y = min(max(y, first.frame.minY), last.frame.maxY)
-            }
+            // Among the songs of the queue, not up into what is above them, where the list wouldn't have
+            // it and put it back, over and over: it flickered. Told by the rows around the songs. The
+            // first song's own place is the finger's once the held one is the first.
+            let top = rows.lowerBound == 0 ? 0 : list.layoutAttributesForItem(at: IndexPath(item: rows.lowerBound - 1, section: 0))?.frame.maxY
+            let bottom = rows.upperBound >= list.numberOfItems(inSection: 0) ? list.contentSize.height
+                : list.layoutAttributesForItem(at: IndexPath(item: rows.upperBound, section: 0))?.frame.minY
+            if let top, let bottom { y = max(min(y, bottom - height / 2), top + height / 2) }
             list.updateInteractiveMovementTargetPosition(CGPoint(x: middle, y: y))
         }
 

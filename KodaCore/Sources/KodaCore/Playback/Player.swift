@@ -1142,9 +1142,18 @@ public final class Player {
         self.standby = nil
     }
 
+    #if DEBUG
+    /// The songs of a UI test, which go on loading. YouTube has none of them, and when it said so
+    /// quickly the player had gone through the whole queue before the test could look at it.
+    @ObservationIgnored public var isMadeUp: ((Song) -> Bool)?
+    #endif
+
     /// The song's audio: its file when the phone holds all of it, else a stream from YouTube.
     private func audio(for song: Song, quality: StreamQuality, useIndex: Bool = true) async throws -> ResolvedStream {
         try Task.checkCancellation()
+        #if DEBUG
+        if isMadeUp?(song) == true { try await Task.sleep(for: .seconds(3600)) }
+        #endif
         if song.isSoundCloud {
             guard let externalStream else { throw SoundCloudError.unavailable }
             return try await externalStream(song, quality)

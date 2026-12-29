@@ -25,7 +25,7 @@ struct MiniPlayerHold: UIViewRepresentable {
     func updateUIView(_ layer: Layer, context: Context) {
         let model = model, song = song, isInline = isInline, open = open
         layer.host.rootView = AnyView(Color.clear.contentShape(.rect).contextMenu {
-            if let song { SongMenuItems(song: song) }
+            if let song { SongMenuItems(song: song, isNowPlaying: true) }
         } preview: {
             if let song { SongPreview(song: song, opens: true) }
         }.appEnvironment(model))

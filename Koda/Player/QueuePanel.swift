@@ -39,7 +39,11 @@ struct QueuePanel: View {
     /// The songs above, as they were when the page last came to rest: one more is put there once
     /// the queue has gone on, not while its rows move.
     @State private var past: [PlayedSong] = []
-    @State private var place = QueueScroll.Place()
+    @State private var whereabouts = Shown()
+    private var place: QueueScroll.Place {
+        get { whereabouts.place }
+        nonmutating set { whereabouts.place = newValue }
+    }
     @State private var asksToClear = false
     @AppStorage("queueHistoryClearedAt") private var clearedAt = 0.0
     #endif
@@ -65,6 +69,23 @@ struct QueuePanel: View {
         guard let first = next.first else { return seen.ids.count == 1 }
         return first != last && (seen.ids.contains(first) || next.contains(last))
     }
+
+    #if os(iOS)
+    /// Where the page is, for what lies over the list, and only that. When the list's own view read
+    /// it, the list was laid out again as the song went off the top, and a list that is pulled on
+    /// past its end is put back there each time: it jumped under the finger.
+    @Observable final class Shown {
+        var place = QueueScroll.Place()
+    }
+
+    /// Drawn again as the page moves, without what is around it.
+    private struct Following<Content: View>: View {
+        let shown: Shown
+        @ViewBuilder let content: (QueueScroll.Place) -> Content
+
+        var body: some View { content(shown.place) }
+    }
+    #endif
 
     private struct ScrollEdges: Equatable {
         var top = false
@@ -173,6 +194,7 @@ struct QueuePanel: View {
                 .contentShape(.rect)
                 .onTapGesture(coordinateSpace: .global) { point in
                     guard canInteract(), !isUnderHeading(point) else { return }
+                    comeToSong()
                     player.jump(to: item.id)
                 }
                 // The cover lines up with the toggles and the heading above.
@@ -182,16 +204,13 @@ struct QueuePanel: View {
                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                     Button("Remove", systemImage: "minus.circle", role: .destructive) { remove(item) }
                 }
-                .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                    Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { moveToTop(item) }
-                        .tint(.indigo)
-                }
                 .contextMenu {
                     menu(for: item)
                 } preview: {
                     SongPreview(song: item.song)
                 }
                 .accessibilityAction(named: "Remove from Queue") { remove(item) }
+                // For VoiceOver, which can't drag a row by its lines.
                 .accessibilityAction(named: "Play Next") { moveToTop(item) }
         }
         // On the phone a row is moved by the lines at its end (`QueueGrip`), on the Mac
@@ -201,6 +220,13 @@ struct QueuePanel: View {
             guard canInteract() else { return }
             player.moveUpcoming(fromOffsets: source, toOffset: destination)
         }
+    }
+
+    /// The song that was picked is about to play. The page goes to it.
+    private func comeToSong() {
+        #if os(iOS)
+        scroll?.comeToSong(glides: !reduceMotion)
+        #endif
     }
 
     /// The headings at the top are drawn over the rows, which are still there for a finger.
@@ -232,7 +258,10 @@ struct QueuePanel: View {
         GeometryReader { geometry in
             let height = geometry.size.height + page.foot
             let rows = page.headerHeight + barHeight + CGFloat(player.upcoming.count) * rowHeight
-            let rest = max(page.foot + 12, height - rows)
+            // How much further than to the song the page goes. If that is part of the way over the
+            // song, it goes all the way: the song isn't left half off the screen.
+            let further = rows + page.foot + 12 - height
+            let rest = max(page.foot + 12, height - rows) + (further > 0 ? max(0, page.headerHeight - further) : 0)
             // What of the page nothing is over.
             let shown = height - (page.isMovingRow.wrappedValue ? 0 : page.foot)
             ZStack(alignment: .top) {
@@ -269,8 +298,9 @@ struct QueuePanel: View {
                 .contentMargins(.bottom, page.foot, for: .scrollIndicators)
                 .scrollContentBackground(.hidden)
                 .scrollEdgeEffectHidden(true, for: .all)
-                .transaction(value: player.current?.id) { [hasStepped] in
-                    if hasStepped, !reduceMotion, !player.isSkippingRapidly { $0.animation = .smooth(duration: 0.35) }
+                .transaction(value: player.current?.id) { [hasStepped, scroll = page.scroll] in
+                    // The songs that come down with the one picked are there from the start.
+                    if hasStepped, !reduceMotion, !player.isSkippingRapidly, !scroll.comesDown { $0.animation = .smooth(duration: 0.35) }
                 }
                 .onChange(of: nextIDs, initial: true) { _, ids in seen.ids = ids }
                 // Shuffle reorders every row, and a move for each of hundreds of songs is no use to anyone.
@@ -293,23 +323,29 @@ struct QueuePanel: View {
                     // Nothing shows behind the headings, under which the songs fade out as they reach
                     // them, and the last row in sight fades out over the controls, or, while they are away, over the bottom of the screen. The last of
                     // the queue doesn't: nothing comes after it.
-                    VStack(spacing: 0) {
-                        Color.clear.frame(height: place.isPastSong ? barHeight : place.history)
-                        LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: place.above)
-                        Color.black
-                        LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: place.below)
-                        Color.clear.frame(height: page.isMovingRow.wrappedValue ? 0 : page.foot)
+                    Following(shown: whereabouts) { place in
+                        VStack(spacing: 0) {
+                            Color.clear.frame(height: place.isPastSong ? barHeight : place.history)
+                            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: place.above)
+                            Color.black
+                            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: place.below)
+                            Color.clear.frame(height: page.isMovingRow.wrappedValue ? 0 : page.foot)
+                        }
                     }
                 }
                 .frame(height: height)
                 .padding(.horizontal, -Self.margin)
 
-                if place.isPastSong { bar }
-                if place.history > 0 {
-                    pastHeading
-                        .frame(height: historyHeight)
-                        .offset(y: place.history - historyHeight)
-                        .transition(.offset(y: -historyHeight).combined(with: .opacity))
+                Following(shown: whereabouts) { place in
+                    ZStack(alignment: .top) {
+                        if place.isPastSong { bar }
+                        if place.history > 0 {
+                            pastHeading
+                                .frame(height: historyHeight)
+                                .offset(y: place.history - historyHeight)
+                                .transition(.offset(y: -historyHeight).combined(with: .opacity))
+                        }
+                    }
                 }
             }
         }
@@ -324,7 +360,7 @@ struct QueuePanel: View {
         // Once the queue has gone on, and not under a finger.
         .task(id: PastCheck(played: player.played.last?.id, count: player.played.count, isScrolling: isScrolling)) {
             guard !isScrolling else { return }
-            try? await Task.sleep(for: .milliseconds(500))
+            repeat { try? await Task.sleep(for: .milliseconds(500)) } while page.scroll.isSliding && !Task.isCancelled
             guard !Task.isCancelled else { return }
             showPast()
         }
@@ -360,6 +396,7 @@ struct QueuePanel: View {
             // Now, with the rest of the queue after it.
             .onTapGesture(coordinateSpace: .global) { point in
                 guard canInteract(), !isUnderHeading(point) else { return }
+                comeToSong()
                 player.playNext([past.song])
                 player.next()
             }
@@ -670,14 +707,17 @@ private struct QueueRow: View {
         }
         .foregroundStyle(Color.primary)
         // Out of the list at the touch, before it has gone anywhere: Music lays the song on a band
-        // right across the screen, through which the songs under it are a blur.
+        // right across the screen, through which the songs under it are a blur. Only then is it made:
+        // one out of sight in every row was most of what a row cost as the page went past.
         .background {
-            Rectangle()
-                .fill(.ultraThinMaterial)
-                .overlay { Color.white.opacity(0.05) }
-                .shadow(color: .black.opacity(0.18), radius: 6)
-                .padding(EdgeInsets(top: -6, leading: -QueuePanel.margin, bottom: -6, trailing: -QueuePanel.margin))
-                .opacity(isLifted ? 1 : 0)
+            if isLifted {
+                Rectangle()
+                    .fill(.ultraThinMaterial)
+                    .overlay { Color.white.opacity(0.05) }
+                    .shadow(color: .black.opacity(0.18), radius: 6)
+                    .padding(EdgeInsets(top: -6, leading: -QueuePanel.margin, bottom: -6, trailing: -QueuePanel.margin))
+                    .transition(.opacity)
+            }
         }
         .animation(.smooth(duration: isLifted ? 0.12 : 0.2), value: isLifted)
         .sensoryFeedback(.impact(weight: .medium), trigger: isLifted) { _, lifted in lifted }
