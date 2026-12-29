@@ -45,6 +45,18 @@ final class QueueScroll {
     /// The rows are closing up over one that was taken out.
     private(set) var closesUp = false
     private var slide: CADisplayLink?
+    /// The list goes somewhere by itself during a slide: with rows that changed it puts those in sight
+    /// back where they were, after it has said how long it is now. That was to be seen for a frame.
+    private var strays: NSKeyValueObservation?
+    /// What is left to do once the slide is over, or was cut short.
+    private var afterSlide: () -> Void = {}
+    /// How many rows the list had when a song further on in it was picked: until they have changed
+    /// it still is the old queue.
+    private var rowsBefore: Int?
+    /// The page is on its way back to the song from further on in the queue.
+    private(set) var comesDown = false
+    /// How often the page was put in its place since the main thread last had nothing else to do.
+    private var corrections = 0
     /// Told where the page is when that changes without it being scrolled.
     var moved: (Place) -> Void = { _ in }
     private var lastBelow: CGFloat = 0
@@ -116,7 +128,10 @@ final class QueueScroll {
     }
 
     /// Scrolled, by a finger or by a song that is held at the edge.
-    func letGo() { wanted = nil }
+    func letGo() {
+        endSlide()
+        wanted = nil
+    }
 
     /// At the song again, it stays there whatever becomes of the rows.
     func cameToRest() {
@@ -135,34 +150,74 @@ final class QueueScroll {
     /// Back to where the page rests, at once: for when it is out of sight.
     func returnToSong() {
         guard let list else { return }
+        endSlide()
         list.setContentOffset(list.contentOffset, animated: false)
         wanted = 0
         settle()
+    }
+
+    /// A song of the page was picked, and is about to play: the page goes to it. Left alone, the list
+    /// keeps the rows in sight where they are as those before them go, and the song came to be
+    /// halfway down with History over it. Music cuts to it. Here, from further on in the queue, it
+    /// comes down over its songs from just off the top, and from History the page goes up to it.
+    func comeToSong(glides: Bool) {
+        endSlide()
+        guard let list, let down, abs(down) >= 1 else { return wanted = 0 }
+        list.setContentOffset(list.contentOffset, animated: false)
+        rowsBefore = down < 0 ? list.numberOfItems(inSection: 0) : nil
+        comesDown = down < 0
+        slide(from: glides ? max(down, -header) : 0, over: glides ? 0.55 : 0.1, speed: 14) {}
     }
 
     /// The page slides up until the song is at the top, and then `done`. As Music's does, measured
     /// frame by frame; the list's own way there goes by the clock, and left out its first half when
     /// the app was still busy with the alert before it.
     func slideToSong(done: @escaping () -> Void) {
-        guard slide == nil, let list, let down, abs(down) >= 1 else { return done() }
-        wanted = nil
+        endSlide()
+        guard let list, let down, abs(down) >= 1 else { return done() }
         list.setContentOffset(list.contentOffset, animated: false)
         list.isUserInteractionEnabled = false
-        var time = 0.0
+        slide(from: down, over: 0.4, speed: 24, done: done)
+    }
+
+    /// The song goes from `down` below the top to the top, quickly at first and then ever slower.
+    private func slide(from down: CGFloat, over duration: Double, speed: Double, done: @escaping () -> Void) {
+        wanted = down
+        afterSlide = done
+        strays = list?.layer.observe(\.bounds) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.settle() }
+        }
+        var time = 0.0, waited = 0.0
         let link = CADisplayLink(target: Ticker { [weak self] link in
-            guard let self, let list = self.list, let song = self.song else { return link.invalidate() }
-            time += min(link.targetTimestamp - link.timestamp, 1.0 / 60)
-            let left = time < 0.4 ? (1 + 24 * time) * exp(-24 * time) : 0
-            list.contentOffset.y = song - down * left
-            guard left == 0 else { return }
-            link.invalidate()
-            self.slide = nil
-            list.isUserInteractionEnabled = true
-            done()
+            guard let self, let list = self.list else { return link.invalidate() }
+            let step = min(link.targetTimestamp - link.timestamp, 1.0 / 60)
+            if let before = self.rowsBefore {
+                waited += step
+                guard waited > 0.1 || list.numberOfItems(inSection: 0) != before else { return }
+                self.rowsBefore = nil
+            }
+            time += step
+            let left = time < duration ? (1 + speed * time) * exp(-speed * time) : 0
+            self.wanted = down * left
+            self.settle()
+            if left == 0 { self.endSlide() }
         }, selector: #selector(Ticker.tick))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         link.add(to: .main, forMode: .common)
         slide = link
+    }
+
+    private func endSlide() {
+        guard let slide else { return }
+        slide.invalidate()
+        self.slide = nil
+        strays = nil
+        rowsBefore = nil
+        comesDown = false
+        list?.isUserInteractionEnabled = true
+        let done = afterSlide
+        afterSlide = {}
+        done()
     }
 
     private final class Ticker: NSObject {
@@ -174,17 +229,30 @@ final class QueueScroll {
     private func settle() {
         guard let list, list.numberOfSections > 0 else { return }
         let rows = list.numberOfItems(inSection: 0)
+        if let rowsBefore, rows == rowsBefore { return }
         if let coming {
             guard rows == coming.rows else { return }
             arrive()
         }
         guard let wanted, rows >= rowsAbove + 2, let song else { return }
         // Nor further down than there are songs above it: that is an empty screen.
-        let offset = max(song - wanted, -list.adjustedContentInset.top)
+        let scale = max(1, list.traitCollection.displayScale)
+        let offset = (max(song - wanted, -list.adjustedContentInset.top) * scale).rounded() / scale
         // Rows the list hasn't sized yet can leave it too short for that at first. It sizes them as
         // it gets there, and this is asked again.
         if list.contentSize.height + list.adjustedContentInset.bottom - list.bounds.height >= offset - 1 { isReady = true }
-        if list.contentOffset.y != offset { list.contentOffset.y = offset }
+        // The list only goes to whole pixels, and lays its rows out again each time it is told to go
+        // anywhere, which brings it here again: asked for a place in between, it went round until
+        // UIKit put an end to the app. So as near as it gets is there, and it isn't asked for ever.
+        guard abs(list.contentOffset.y - offset) > 0.5 / scale, corrections < 8 else { return }
+        if corrections == 0 {
+            DispatchQueue.main.async { [weak self] in
+                self?.corrections = 0
+                self?.settle()
+            }
+        }
+        corrections += 1
+        list.contentOffset.y = offset
     }
 
     /// `below` is how far the end of the queue is under the last of it that can be in sight.

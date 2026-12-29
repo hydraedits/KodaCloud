@@ -36,6 +36,12 @@ struct NowPlayingView: View {
     @ScaledMetric(relativeTo: .title3) private var detailsHeight: CGFloat = 50
     /// The song's row over the queue: the cover at rest is in its middle.
     private var headerHeight: CGFloat { max(96, detailsHeight + 32) }
+    /// The title beside the small cover is one in the queue's page and one over the lyrics.
+    @State private var titlePass = MarqueePass()
+    @State private var bylinePass = MarqueePass()
+    /// The one over the lyrics stands in for the one in the queue's page, and is simply there: faded in,
+    /// the title was gone for a moment on the way from the queue to the lyrics.
+    @State private var titleTakesOver = false
     var flight: PlayerArtworkFlight
     @Namespace private var artworkSpace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -206,7 +212,7 @@ struct NowPlayingView: View {
             .opacity(flight.isMoving ? 0 : 1)
             .animation(nil, value: flight.isMoving)
             .accessibilityLabel("Show Album Artwork")
-            songLines(title: .headline, byline: .subheadline, isShown: true, fadesBetweenSongs: false)
+            songLines(title: .headline, byline: .subheadline, isShown: showsQueueSong, fadesBetweenSongs: false, isSmall: true)
                 .frame(height: detailsHeight)
         }
         .opacity(showsQueueSong ? 1 : 0)
@@ -288,7 +294,7 @@ struct NowPlayingView: View {
                 // A new song's is simply there: over the queue, which moves up by one, a fade as well
                 // was one thing too many.
                 songLines(title: .headline, byline: .subheadline, isShown: !expanded && !showsQueueSong && !coverFadesIn,
-                          fade: expanded || showsQueueSong ? nil : .easeInOut(duration: 0.17).delay(0.215), fadesBetweenSongs: false)
+                          fade: expanded || showsQueueSong || titleTakesOver ? nil : .easeInOut(duration: 0.17).delay(0.215), fadesBetweenSongs: false, isSmall: true)
                     .frame(width: max(0, width - 78), height: detailsHeight)
                     .position(x: (width + 78) / 2, y: headerHeight / 2 + songDrop + (expanded ? drop : 0))
 
@@ -399,7 +405,7 @@ struct NowPlayingView: View {
 
     private func moreMenu(for song: Song) -> some View {
         Menu {
-            SongMenuItems(song: song)
+            SongMenuItems(song: song, isInPlayer: true)
             Section {
                 SleepTimerMenu()
                 if panel == .lyrics { LyricsTimingMenu(songId: song.id) }
@@ -462,22 +468,22 @@ struct NowPlayingView: View {
     }
 
     /// The byline: one artist opens at a tap, several offer a choice.
-    private func artistButton(font: Font, isShown: Bool) -> some View {
+    private func artistButton(font: Font, isShown: Bool, pass: MarqueePass? = nil) -> some View {
         ArtistLinks(line: player.current?.artistLine ?? "", artists: player.current?.artists ?? [], open: { app.open(.artist($0)) }) {
-            MarqueeText(text: player.current?.artistLine ?? "", font: font, isStill: !isShown)
+            MarqueeText(text: player.current?.artistLine ?? "", font: font, isStill: !isShown, pass: pass)
                 .foregroundStyle(.white.opacity(0.7))
         }
     }
 
     /// Title, byline and like button. A new song's lines fade in over the last one's, and
     /// lines too long to fit scroll sideways, as in Music. `fade` is how they come and go, heart and all.
-    private func songLines(title: Font, byline: Font, isShown: Bool, fade: Animation? = nil, fadesBetweenSongs: Bool = true) -> some View {
+    private func songLines(title: Font, byline: Font, isShown: Bool, fade: Animation? = nil, fadesBetweenSongs: Bool = true, isSmall: Bool = false) -> some View {
         HStack(alignment: .center, spacing: 4) {
             ZStack {
                 HStack(alignment: .center, spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
-                        MarqueeText(text: player.current?.title ?? "", font: title, isStill: !isShown)
-                        artistButton(font: byline, isShown: isShown)
+                        MarqueeText(text: player.current?.title ?? "", font: title, isStill: !isShown, pass: isSmall ? titlePass : nil)
+                        artistButton(font: byline, isShown: isShown, pass: isSmall ? bylinePass : nil)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     if let song = player.current {
@@ -571,6 +577,7 @@ struct NowPlayingView: View {
             swap.disablesAnimations = true
             withTransaction(swap) {
                 isQueueSettled = false
+                titleTakesOver = true
                 // Further on in the queue the song has gone off the top. The cover comes down from
                 // there, as in Music: from just past the edge of the screen, however far it had gone,
                 // since from further away it would have to rush.
@@ -591,6 +598,7 @@ struct NowPlayingView: View {
     private func movePanel(to next: Panel, transition: Int) {
         let animation: Animation? = reduceMotion ? nil : .smooth(duration: 0.314)
         isPanelAnimating = !reduceMotion
+        titleTakesOver = showsQueueSong
         isQueueSettled = false
         withAnimation(animation, completionCriteria: .logicallyComplete) {
             if next != .artwork { contentPanel = next }
@@ -605,6 +613,10 @@ struct NowPlayingView: View {
             isPanelAnimating = false
             isPanelAtRest = true
             songDrop = 0
+            if next == .artwork {
+                titlePass.end()
+                bylinePass.end()
+            }
             #if os(iOS)
             if next != .queue { queueScroll.returnToSong() }
             #endif

@@ -173,6 +173,7 @@ struct QueuePanel: View {
                 .contentShape(.rect)
                 .onTapGesture(coordinateSpace: .global) { point in
                     guard canInteract(), !isUnderHeading(point) else { return }
+                    comeToSong()
                     player.jump(to: item.id)
                 }
                 // The cover lines up with the toggles and the heading above.
@@ -182,16 +183,13 @@ struct QueuePanel: View {
                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                     Button("Remove", systemImage: "minus.circle", role: .destructive) { remove(item) }
                 }
-                .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                    Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { moveToTop(item) }
-                        .tint(.indigo)
-                }
                 .contextMenu {
                     menu(for: item)
                 } preview: {
                     SongPreview(song: item.song)
                 }
                 .accessibilityAction(named: "Remove from Queue") { remove(item) }
+                // For VoiceOver, which can't drag a row by its lines.
                 .accessibilityAction(named: "Play Next") { moveToTop(item) }
         }
         // On the phone a row is moved by the lines at its end (`QueueGrip`), on the Mac
@@ -201,6 +199,13 @@ struct QueuePanel: View {
             guard canInteract() else { return }
             player.moveUpcoming(fromOffsets: source, toOffset: destination)
         }
+    }
+
+    /// The song that was picked is about to play. The page goes to it.
+    private func comeToSong() {
+        #if os(iOS)
+        scroll?.comeToSong(glides: !reduceMotion)
+        #endif
     }
 
     /// The headings at the top are drawn over the rows, which are still there for a finger.
@@ -269,8 +274,9 @@ struct QueuePanel: View {
                 .contentMargins(.bottom, page.foot, for: .scrollIndicators)
                 .scrollContentBackground(.hidden)
                 .scrollEdgeEffectHidden(true, for: .all)
-                .transaction(value: player.current?.id) { [hasStepped] in
-                    if hasStepped, !reduceMotion, !player.isSkippingRapidly { $0.animation = .smooth(duration: 0.35) }
+                .transaction(value: player.current?.id) { [hasStepped, scroll = page.scroll] in
+                    // The songs that come down with the one picked are there from the start.
+                    if hasStepped, !reduceMotion, !player.isSkippingRapidly, !scroll.comesDown { $0.animation = .smooth(duration: 0.35) }
                 }
                 .onChange(of: nextIDs, initial: true) { _, ids in seen.ids = ids }
                 // Shuffle reorders every row, and a move for each of hundreds of songs is no use to anyone.
@@ -360,6 +366,7 @@ struct QueuePanel: View {
             // Now, with the rest of the queue after it.
             .onTapGesture(coordinateSpace: .global) { point in
                 guard canInteract(), !isUnderHeading(point) else { return }
+                comeToSong()
                 player.playNext([past.song])
                 player.next()
             }
