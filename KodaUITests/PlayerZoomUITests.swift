@@ -193,6 +193,58 @@ final class PlayerZoomUITests: XCTestCase {
         XCTAssertTrue(first.isHittable)
     }
 
+    /// A song removed takes no other with it, and the queue opens at the song playing.
+    @MainActor func testQueueHistoryLosesOneSongAtATimeAndIsPutAway() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["KODA_UI_SMOKE"] = "1"
+        app.launchEnvironment["KODA_UI_PLAYER"] = "1"
+        app.launchEnvironment["KODA_UI_QUEUE"] = "1"
+        app.launch()
+        let title = app.staticTexts["Zoom Fixture"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 20))
+        title.tap()
+        XCTAssertTrue(app.buttons["Close"].firstMatch.waitForExistence(timeout: 6))
+        let queue = app.buttons["Queue"].firstMatch
+        let first = app.staticTexts["Queued 1"].firstMatch
+        for _ in 0..<4 where !queue.isSelected {
+            queue.tap()
+            _ = first.waitForExistence(timeout: 3)
+        }
+        XCTAssertTrue(first.waitForExistence(timeout: 6))
+        Thread.sleep(forTimeInterval: 1)
+        let rest = first.frame.midY
+        let clear = app.buttons["Clear History"].firstMatch
+        let middle = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+        middle.press(forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: 0, dy: 130)),
+                     withVelocity: 600, thenHoldForDuration: 0.3)
+        XCTAssertTrue(clear.waitForExistence(timeout: 3))
+        Thread.sleep(forTimeInterval: 1)
+
+        // The red button took the song under it along, and then the one playing.
+        let gone = app.staticTexts["Played 11"].firstMatch
+        let row = gone.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        row.withOffset(CGVector(dx: 150, dy: 0)).press(forDuration: 0.02, thenDragTo: row.withOffset(CGVector(dx: 30, dy: 0)),
+                                                      withVelocity: 700, thenHoldForDuration: 0.1)
+        app.buttons["Remove"].firstMatch.tap()
+        XCTAssertTrue(gone.waitForNonExistence(timeout: 3))
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertTrue(app.staticTexts["Played 10"].firstMatch.exists)
+        XCTAssertTrue(app.staticTexts["Played 12"].firstMatch.isHittable)
+
+        // From the cover back to the queue, the page is at the song again.
+        queue.tap()
+        Thread.sleep(forTimeInterval: 1)
+        // Its rows are still there, below the screen.
+        XCTAssertFalse(queue.isSelected)
+        queue.tap()
+        Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertTrue(queue.isSelected)
+        XCTAssertFalse(clear.exists, "History is still pulled down")
+        XCTAssertEqual(first.frame.midY, rest, accuracy: 2)
+        app.terminate()
+    }
+
     /// One song played before: it was under the heading, and the page went back as if there were none.
     @MainActor func testShortQueueHistory() throws {
         continueAfterFailure = false
