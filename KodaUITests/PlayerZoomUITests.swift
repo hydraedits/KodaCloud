@@ -140,6 +140,60 @@ final class PlayerZoomUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Play Next"].firstMatch.exists)
     }
 
+    /// The song playing is on already: its menu doesn't offer to put it next or last, or to pin it.
+    @MainActor func testMenuOfTheSongPlayingDoesNotQueueIt() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["KODA_UI_SMOKE"] = "1"
+        app.launchEnvironment["KODA_UI_PLAYER"] = "1"
+        app.launchEnvironment["KODA_UI_QUEUE"] = "1"
+        app.launch()
+        let title = app.staticTexts["Zoom Fixture"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 20))
+        title.tap()
+        XCTAssertTrue(app.buttons["Close"].firstMatch.waitForExistence(timeout: 6))
+        Thread.sleep(forTimeInterval: 1)
+        let more = app.buttons.matching(identifier: "More").allElementsBoundByIndex.first { $0.isHittable }
+        try XCTUnwrap(more).tap()
+        XCTAssertTrue(app.buttons["Start Radio"].firstMatch.waitForExistence(timeout: 5))
+        for title in ["Play Next", "Play Last", "Add to Queue", "Pin"] {
+            XCTAssertFalse(app.buttons[title].firstMatch.exists, title)
+        }
+    }
+
+    /// The page goes back down to the song that was picked, and History is off the screen again.
+    @MainActor func testPickingFromHistoryGoesToTheSong() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["KODA_UI_SMOKE"] = "1"
+        app.launchEnvironment["KODA_UI_PLAYER"] = "1"
+        app.launchEnvironment["KODA_UI_QUEUE"] = "1"
+        app.launch()
+        let title = app.staticTexts["Zoom Fixture"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 20))
+        title.tap()
+        XCTAssertTrue(app.buttons["Close"].firstMatch.waitForExistence(timeout: 6))
+        let queue = app.buttons["Queue"].firstMatch
+        let first = app.staticTexts["Queued 1"].firstMatch
+        for _ in 0..<4 where !queue.isSelected {
+            queue.tap()
+            _ = first.waitForExistence(timeout: 3)
+        }
+        Thread.sleep(forTimeInterval: 1)
+        let next = app.staticTexts["Up Next"].firstMatch
+        let rest = next.frame.midY
+        let clear = app.buttons["Clear History"].firstMatch
+        let middle = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+        middle.press(forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: 0, dy: 300)),
+                     withVelocity: 600, thenHoldForDuration: 0.3)
+        XCTAssertTrue(clear.waitForExistence(timeout: 3))
+        Thread.sleep(forTimeInterval: 1)
+        app.staticTexts["Played 11"].firstMatch.tap()
+        XCTAssertTrue(clear.waitForNonExistence(timeout: 4), "History is still there")
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual(next.frame.midY, rest, accuracy: 2, "The page didn't go to the song")
+    }
+
     /// The songs played before are above the one playing, out of sight until the page is pulled down.
     @MainActor func testQueueHistoryIsAboveTheSongPlaying() throws {
         continueAfterFailure = false
